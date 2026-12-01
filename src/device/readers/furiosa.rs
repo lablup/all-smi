@@ -82,10 +82,33 @@ struct FuriosaSmiStatusJson {
 }
 
 /// Memory info from RNGD status output
+///
+/// furiosa-smi 2026.x puts `used_size` / `total_size` directly under `memory`;
+/// older output nests them under a `DRAM` object. Both are accepted.
 #[derive(Debug, Deserialize)]
 struct FuriosaStatusMemory {
-    #[serde(alias = "DRAM")]
+    #[serde(default)]
+    used_size: Option<u64>,
+    #[serde(default)]
+    total_size: Option<u64>,
+    #[serde(default, alias = "DRAM")]
     dram: Option<FuriosaDramInfo>,
+}
+
+impl FuriosaStatusMemory {
+    /// Resolve `(used, total)` bytes: flat fields first, then the nested
+    /// `DRAM` object. Returns `None` when neither layout carried any size.
+    fn sizes(&self) -> Option<(u64, u64)> {
+        let used = self.used_size.or(self.dram.as_ref().map(|d| d.used_size));
+        let total = self.total_size.or(self.dram.as_ref().map(|d| d.total_size));
+        if used.is_none() && total.is_none() {
+            return None;
+        }
+        Some((
+            used.unwrap_or(0),
+            total.unwrap_or(FURIOSA_HBM3_MEMORY_BYTES),
+        ))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -513,6 +536,7 @@ fn create_gpu_info_from_cli_cached(
         0
     });
 
+    // The CLI path reports the busiest PE (the furiosa-smi-rs path averages).
     let utilization = status
         .and_then(|s| {
             s.pe_utilizations
@@ -530,16 +554,11 @@ fn create_gpu_info_from_cli_cached(
         })
         .unwrap_or(0.0);
 
-    // Get memory from status (RNGD provides per-device DRAM info), fall back to constant
-    let (used_memory, total_memory) = match status.and_then(|s| s.memory.as_ref()) {
-        Some(mem) => {
-            let dram = mem.dram.as_ref();
-            let used = dram.map_or(0, |d| d.used_size);
-            let total = dram.map_or(FURIOSA_HBM3_MEMORY_BYTES, |d| d.total_size);
-            (used, total)
-        }
-        None => (0, FURIOSA_HBM3_MEMORY_BYTES),
-    };
+    // Get memory from status (flat 2026.x layout or nested DRAM), fall back to constant
+    let (used_memory, total_memory) = status
+        .and_then(|s| s.memory.as_ref())
+        .and_then(FuriosaStatusMemory::sizes)
+        .unwrap_or((0, FURIOSA_HBM3_MEMORY_BYTES));
 
     Some(GpuInfo {
         uuid: static_info
@@ -742,18 +761,37 @@ mod tests {
     const STATUS_JSON: &str = r#"[{"arch":"rngd","device":"npu0","liveness":"alive",
         "pe_utilizations":[{"pe_core":0,"pe_utilization":12.5}]}]"#;
 
+    /// furiosa-smi 2026.x `status`: flat memory sizes, no `liveness`.
+    const STATUS_JSON_2026: &str = r#"[{"arch":"RNGD","device":"npu0",
+        "memory":{"used_size":49628814848,"total_size":51002736640,"used_ratio":0.973},
+        "pe_utilizations":[{"pe_core":0,"pe_occupancy":true,"pe_utilization":25.59},
+        {"pe_core":1,"pe_occupancy":false,"pe_utilization":10.0}]}]"#;
+
+    /// Older status shape with sizes nested under `memory.DRAM`.
+    const STATUS_JSON_NESTED: &str = r#"[{"arch":"rngd","device":"npu0",
+        "memory":{"DRAM":{"used_size":1000,"total_size":2000}},
+        "pe_utilizations":[{"pe_core":0,"pe_utilization":12.5}]}]"#;
+
     type CallLog = Arc<Mutex<Vec<String>>>;
 
     /// A reader whose `furiosa-smi` is a fake that logs each subcommand and
     /// answers `info` from `info_answers` in order (the last one repeats).
     fn fake_reader(info_answers: Vec<Option<&'static str>>) -> (FuriosaNpuReader, CallLog) {
+        fake_reader_with_status(info_answers, STATUS_JSON)
+    }
+
+    /// Like `fake_reader`, but `status` answers with `status_answer`.
+    fn fake_reader_with_status(
+        info_answers: Vec<Option<&'static str>>,
+        status_answer: &'static str,
+    ) -> (FuriosaNpuReader, CallLog) {
         let calls: CallLog = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&calls);
         let answers = Mutex::new(VecDeque::from(info_answers));
         let mut reader = FuriosaNpuReader::with_smi_runner(Box::new(move |subcommand: &str| {
             log.lock().unwrap().push(subcommand.to_string());
             match subcommand {
-                "status" => Some(STATUS_JSON.to_string()),
+                "status" => Some(status_answer.to_string()),
                 "info" => {
                     let mut answers = answers.lock().unwrap();
                     let answer = if answers.len() > 1 {
@@ -784,6 +822,55 @@ mod tests {
             .iter()
             .filter(|call| call.as_str() == subcommand)
             .count()
+    }
+
+    #[test]
+    fn status_2026_flat_memory_is_parsed_from_flat_fields() {
+        let status: Vec<FuriosaSmiStatusJson> = serde_json::from_str(STATUS_JSON_2026).unwrap();
+        let mem = status[0].memory.as_ref().unwrap();
+        assert!(mem.dram.is_none());
+        assert_eq!(mem.sizes(), Some((49_628_814_848, 51_002_736_640)));
+        assert_ne!(mem.sizes().unwrap().1, FURIOSA_HBM3_MEMORY_BYTES);
+        assert_eq!(status[0].pe_utilizations.len(), 2);
+    }
+
+    #[test]
+    fn status_nested_dram_memory_still_parses() {
+        let status: Vec<FuriosaSmiStatusJson> = serde_json::from_str(STATUS_JSON_NESTED).unwrap();
+        assert_eq!(
+            status[0].memory.as_ref().unwrap().sizes(),
+            Some((1000, 2000))
+        );
+    }
+
+    #[test]
+    fn memory_sizes_prefer_flat_and_fill_gaps_sensibly() {
+        let only_used: FuriosaStatusMemory = serde_json::from_str(r#"{"used_size":5}"#).unwrap();
+        assert_eq!(only_used.sizes(), Some((5, FURIOSA_HBM3_MEMORY_BYTES)));
+        let mixed: FuriosaStatusMemory =
+            serde_json::from_str(r#"{"used_size":5,"DRAM":{"used_size":1,"total_size":9}}"#)
+                .unwrap();
+        assert_eq!(mixed.sizes(), Some((5, 9)));
+        let empty: FuriosaStatusMemory = serde_json::from_str(r#"{"used_ratio":0.5}"#).unwrap();
+        assert_eq!(empty.sizes(), None);
+    }
+
+    #[test]
+    fn get_gpu_info_reports_2026_flat_memory() {
+        let (reader, _calls) = fake_reader_with_status(vec![Some(INFO_JSON)], STATUS_JSON_2026);
+        let rows = reader.get_gpu_info();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].used_memory, 49_628_814_848);
+        assert_eq!(rows[0].total_memory, 51_002_736_640);
+        assert!(rows[0].utilization > 0.0);
+    }
+
+    #[test]
+    fn get_gpu_info_reports_nested_dram_memory() {
+        let (reader, _calls) = fake_reader_with_status(vec![Some(INFO_JSON)], STATUS_JSON_NESTED);
+        let rows = reader.get_gpu_info();
+        assert_eq!(rows[0].used_memory, 1000);
+        assert_eq!(rows[0].total_memory, 2000);
     }
 
     #[test]
