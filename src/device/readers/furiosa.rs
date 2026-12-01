@@ -87,12 +87,29 @@ struct FuriosaSmiStatusJson {
 /// older output nests them under a `DRAM` object. Both are accepted.
 #[derive(Debug, Deserialize)]
 struct FuriosaStatusMemory {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_byte_size")]
     used_size: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_byte_size")]
     total_size: Option<u64>,
     #[serde(default, alias = "DRAM")]
     dram: Option<FuriosaDramInfo>,
+}
+
+/// Read an optional byte count without letting an unexpected value type fail
+/// the whole status list: a non-negative integer or a finite non-negative
+/// float (truncated) is accepted, anything else becomes `None`.
+fn lenient_byte_size<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|v| {
+        v.as_u64().or_else(|| {
+            v.as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0 && *f <= u64::MAX as f64)
+                .map(|f| f as u64)
+        })
+    }))
 }
 
 impl FuriosaStatusMemory {
@@ -853,6 +870,24 @@ mod tests {
         assert_eq!(mixed.sizes(), Some((5, 9)));
         let empty: FuriosaStatusMemory = serde_json::from_str(r#"{"used_ratio":0.5}"#).unwrap();
         assert_eq!(empty.sizes(), None);
+    }
+
+    #[test]
+    fn malformed_flat_memory_sizes_do_not_drop_the_status_list() {
+        let json = r#"[{"arch":"RNGD","device":"npu0",
+            "memory":{"used_size":"n/a","total_size":-1},
+            "pe_utilizations":[{"pe_core":0,"pe_utilization":25.0}]},
+            {"arch":"RNGD","device":"npu1",
+            "memory":{"used_size":1024.0,"total_size":4096},
+            "pe_utilizations":[{"pe_core":0,"pe_utilization":5.0}]}]"#;
+        let status: Vec<FuriosaSmiStatusJson> = serde_json::from_str(json).unwrap();
+        assert_eq!(status.len(), 2);
+        assert_eq!(status[0].memory.as_ref().unwrap().sizes(), None);
+        assert_eq!(status[0].pe_utilizations[0].utilization, 25.0);
+        assert_eq!(
+            status[1].memory.as_ref().unwrap().sizes(),
+            Some((1024, 4096))
+        );
     }
 
     #[test]
