@@ -149,6 +149,59 @@ mod tests {
         assert!(rendered.ends_with('\n'));
     }
 
+    /// Issue #536: per-PE Furiosa readings reach `all-smi snapshot` JSON
+    /// under `detail`, with the keys and two-decimal values the reader
+    /// writes, and stay off the identity fields.
+    #[test]
+    fn furiosa_pe_utilization_keys_serialize_under_detail() {
+        use crate::device::GpuInfo;
+        use std::collections::HashMap;
+
+        let gpu = GpuInfo {
+            uuid: "NPU-1".to_string(),
+            time: "2026-12-02 10:00:00".to_string(),
+            name: "Furiosa RNGD".to_string(),
+            device_type: "NPU".to_string(),
+            host_id: "rngd".to_string(),
+            hostname: "rngd".to_string(),
+            instance: "rngd".to_string(),
+            utilization: 17.8,
+            ane_utilization: 0.0,
+            dla_utilization: None,
+            tensorcore_utilization: None,
+            temperature: 40,
+            used_memory: 0,
+            total_memory: 4096,
+            frequency: 500,
+            power_consumption: 38.0,
+            gpu_core_count: None,
+            temperature_threshold_slowdown: None,
+            temperature_threshold_shutdown: None,
+            temperature_threshold_max_operating: None,
+            temperature_threshold_acoustic: None,
+            performance_state: None,
+            fan_speed_rpm: None,
+            numa_node_id: None,
+            gsp_firmware_mode: None,
+            gsp_firmware_version: None,
+            nvlink_remote_devices: Vec::new(),
+            gpm_metrics: None,
+            detail: HashMap::from([
+                ("pe_utilization_0".to_string(), "25.59".to_string()),
+                ("pe_utilization_1".to_string(), "10.00".to_string()),
+            ]),
+        };
+        let mut snap = minimal_snapshot();
+        snap.gpus = Some(vec![gpu]);
+
+        let rendered = render(std::slice::from_ref(&snap), false).unwrap();
+        let parsed: Value = serde_json::from_str(rendered.trim()).unwrap();
+        let detail = &parsed["gpus"][0]["detail"];
+        assert_eq!(detail["pe_utilization_0"], "25.59");
+        assert_eq!(detail["pe_utilization_1"], "10.00");
+        assert!(parsed["gpus"][0].get("pe_utilization_0").is_none());
+    }
+
     #[test]
     fn compact_output_ends_with_newline() {
         let snap = minimal_snapshot();

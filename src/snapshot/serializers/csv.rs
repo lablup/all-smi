@@ -242,6 +242,39 @@ mod tests {
         assert_eq!(lines.next(), Some("A100,,"));
     }
 
+    /// Issue #536: a CSV query reaches a Furiosa per-PE reading as
+    /// `detail.pe_utilization_<core>`; the underscore keeps the dot-path
+    /// resolver from splitting the core off.
+    #[test]
+    fn furiosa_pe_utilization_resolves_as_a_detail_column() {
+        let opts = SnapshotOptions {
+            format: SnapshotFormat::Csv,
+            query: vec![
+                "name".to_string(),
+                "detail.pe_utilization_0".to_string(),
+                "detail.pe_utilization_7".to_string(),
+            ],
+            includes: SnapshotIncludes {
+                gpu: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut npu = gpu("Furiosa RNGD", 17.8, 40);
+        npu.device_type = "NPU".to_string();
+        npu.detail
+            .insert("pe_utilization_0".to_string(), "25.59".to_string());
+        npu.detail
+            .insert("pe_utilization_7".to_string(), "100.00".to_string());
+        let rendered = render(&opts, &[snap_with_gpus(vec![npu])]).unwrap();
+        let mut lines = rendered.lines();
+        assert_eq!(
+            lines.next(),
+            Some("name,detail.pe_utilization_0,detail.pe_utilization_7")
+        );
+        assert_eq!(lines.next(), Some("Furiosa RNGD,25.59,100.00"));
+    }
+
     #[test]
     fn default_columns_when_no_query() {
         let opts = SnapshotOptions {

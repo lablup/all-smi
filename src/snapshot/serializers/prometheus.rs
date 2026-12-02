@@ -206,6 +206,38 @@ mod tests {
         assert!(rendered.contains("all_smi_gpu_temperature_celsius"));
     }
 
+    /// Issue #536: `snapshot --format prometheus` goes through the same
+    /// exporters as API mode, so a Furiosa NPU's per-PE readings appear as
+    /// `all_smi_furiosa_pe_utilization_percent` rows.
+    #[test]
+    fn furiosa_snapshot_emits_the_pe_utilization_gauge() {
+        let mut npu = make_gpu();
+        npu.name = "Furiosa RNGD".to_string();
+        npu.device_type = "NPU".to_string();
+        npu.detail
+            .insert("pe_utilization_0".to_string(), "25.59".to_string());
+        npu.detail
+            .insert("pe_utilization_1".to_string(), "10.00".to_string());
+        let snap = Snapshot {
+            schema: 1,
+            timestamp: "2026-04-20T00:00:00Z".to_string(),
+            hostname: "host0".to_string(),
+            gpus: Some(vec![npu]),
+            cpus: None,
+            memory: None,
+            chassis: None,
+            processes: None,
+            storage: None,
+            errors: Vec::new(),
+        };
+        let rendered = render(&[snap]).unwrap();
+        let rows = rendered
+            .lines()
+            .filter(|l| l.starts_with("all_smi_furiosa_pe_utilization_percent{"))
+            .count();
+        assert_eq!(rows, 2, "{rendered}");
+    }
+
     #[test]
     fn empty_inputs_return_error() {
         let result = render(&[]);

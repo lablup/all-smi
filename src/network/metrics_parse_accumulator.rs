@@ -170,6 +170,7 @@ impl ParseAccumulator {
             || metric_name.starts_with("nvlink_")
             || metric_name == "ane_utilization"
             || metric_name.starts_with("dla_")
+            || metric_name == "furiosa_pe_utilization_percent"
         {
             if self.gpu_info_map.len() < MAX_DEVICES_PER_TYPE {
                 parser.process_gpu_metrics(
