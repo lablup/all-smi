@@ -771,10 +771,13 @@ fn render_hardware_details_row<W: Write>(stdout: &mut W, info: &GpuInfo) {
 /// Render the optional GPU diagnostic rows without the live-value header or
 /// gauges. Local mode uses this after its compact inventory row so NVML
 /// health/topology data remains available while current values stay owned by
-/// the summary and Activity panel.
-pub(crate) fn print_gpu_diagnostic_rows<W: Write>(stdout: &mut W, info: &GpuInfo) {
+/// the summary and Activity panel. The Furiosa per-PE row (issue #536) is
+/// drawn here too: the Activity panel shows only the card average, and the
+/// local layout reserves the PE line through the shared line count.
+pub(crate) fn print_gpu_diagnostic_rows<W: Write>(stdout: &mut W, info: &GpuInfo, width: usize) {
     render_thermal_pstate_row(stdout, info);
     render_hardware_details_row(stdout, info);
+    render_pe_utilization_row(stdout, info, width);
 }
 
 /// Tally NvLinks by remote-type classification for the summary column.
@@ -989,6 +992,36 @@ mod tests {
         }
         // At 80 columns all eight fit with no marker.
         assert!(!render_row_at(&gpu, 80).contains("more"));
+    }
+
+    /// Issue #536: local mode draws the compact inventory row plus the
+    /// diagnostic rows instead of `print_gpu_info`, and the layout reserves
+    /// the general count minus the replaced gauge row. The PE row must be
+    /// drawn there too, or `all-smi local` reserves a line it never fills.
+    #[test]
+    fn furiosa_pe_row_renders_in_local_mode_and_matches_the_line_count() {
+        let pes: Vec<(u32, &str)> = (0..8).map(|core| (core, "25.59")).collect();
+        let with_pes = furiosa_with_pes(&pes);
+        let bare = furiosa_with_pes(&[]);
+        let mut other = with_pes.clone();
+        other.name = "NVIDIA H100".to_string();
+        other.device_type = "GPU".to_string();
+
+        for width in [40, 120] {
+            for (gpu, expect_pe) in [(&with_pes, true), (&bare, false), (&other, false)] {
+                let mut buf: Vec<u8> = Vec::new();
+                crate::ui::local_details::print_gpu_details(&mut buf, gpu, width);
+                print_gpu_diagnostic_rows(&mut buf, gpu, width);
+                let rendered = String::from_utf8_lossy(&buf).into_owned();
+                assert_eq!(
+                    rendered.matches("\r\n").count(),
+                    gpu_render_line_count(gpu, &[], &[]) - 1,
+                    "{}: {rendered:?}",
+                    gpu.name
+                );
+                assert_eq!(rendered.contains("PE"), expect_pe, "{rendered:?}");
+            }
+        }
     }
 
     /// Issue #459: a GPU row carrying a DLA reading (RTX Spark N1X NPU,

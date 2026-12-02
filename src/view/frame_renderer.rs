@@ -391,7 +391,7 @@ impl FrameRenderer {
                 // Fast path: no filter mismatch, no flash — emit directly.
                 if snapshot.is_local_mode {
                     print_gpu_details(buffer, gpu_info, cols as usize);
-                    print_gpu_diagnostic_rows(buffer, gpu_info);
+                    print_gpu_diagnostic_rows(buffer, gpu_info, cols as usize);
                 } else {
                     print_gpu_info(
                         buffer,
@@ -420,7 +420,7 @@ impl FrameRenderer {
                 let mut scratch = BufferWriter::new();
                 if snapshot.is_local_mode {
                     print_gpu_details(&mut scratch, gpu_info, cols as usize);
-                    print_gpu_diagnostic_rows(&mut scratch, gpu_info);
+                    print_gpu_diagnostic_rows(&mut scratch, gpu_info, cols as usize);
                 } else {
                     print_gpu_info(
                         &mut scratch,
