@@ -163,14 +163,19 @@ where
 
 /// Card utilization as the mean of the per-PE readings.
 ///
-/// Non-finite readings are ignored; `0.0` when no finite reading remains.
+/// Non-finite readings are ignored and each finite reading is clamped to
+/// `0.0..=100.0` first, the same rule the per-PE detail keys use, so the card
+/// value stays in range and equals the mean of the displayed per-PE values.
+/// `0.0` when no finite reading remains.
 /// Both collection paths report the card through this function, so a card
 /// reads the same whichever backend sampled it.
 pub(crate) fn mean_pe_utilization(values: impl IntoIterator<Item = f64>) -> f64 {
     let (sum, count) = values
         .into_iter()
         .filter(|v| v.is_finite())
-        .fold((0.0, 0usize), |(sum, count), v| (sum + v, count + 1));
+        .fold((0.0, 0usize), |(sum, count), v| {
+            (sum + v.clamp(0.0, 100.0), count + 1)
+        });
     if count == 0 { 0.0 } else { sum / count as f64 }
 }
 
@@ -1076,6 +1081,14 @@ mod tests {
         assert_eq!(mean_pe_utilization([]), 0.0);
         assert_eq!(mean_pe_utilization([f64::NAN, f64::INFINITY]), 0.0);
         assert_eq!(mean_pe_utilization([10.0, 20.0]), 15.0);
+    }
+
+    #[test]
+    fn furiosa_mean_pe_utilization_clamps_out_of_range_readings() {
+        // 150 -> 100 and -5 -> 0, matching the per-PE detail keys.
+        assert_eq!(mean_pe_utilization([150.0, -5.0]), 50.0);
+        assert_eq!(mean_pe_utilization([150.0]), 100.0);
+        assert_eq!(mean_pe_utilization([-5.0, f64::NAN]), 0.0);
     }
 
     /// Issue #536: an empty or missing PE list reads as an idle card with no

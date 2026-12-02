@@ -645,7 +645,7 @@ so every ATOM+ device reports its own power and publishes no
 | `all_smi_furiosa_firmware_info`          | NPU firmware version                             | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `version`   |
 | `all_smi_furiosa_pe_utilization_percent` | Utilization of one Processing Element (PE), one row per PE in ascending core order | percent | `npu`, `instance`, `npu_uuid`, `npu_index`, `pe` |
 
-Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_utilization` for a Furiosa NPU is the average of its PE readings on both collection paths (the `furiosa-smi` CLI and the `furiosa` feature's furiosa-smi-rs backend). Because PEs are allocated to workloads in groups, a fully busy allocation can read as a low card average; `all_smi_furiosa_pe_utilization_percent` shows each PE. The per-PE readings are never labels on `all_smi_gpu_info`.
+Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_utilization` for a Furiosa NPU is the average of its PE readings (each clamped to 0-100, non-finite readings ignored) on both collection paths (the `furiosa-smi` CLI and the `furiosa` feature's furiosa-smi-rs backend). Because PEs are allocated to workloads in groups, a fully busy allocation can read as a low card average; `all_smi_furiosa_pe_utilization_percent` shows each PE. The per-PE readings are never labels on `all_smi_gpu_info`.
 
 ### Intel Gaudi NPU Metrics
 

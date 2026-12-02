@@ -682,8 +682,7 @@ impl MetricsParser {
             // same `pe_utilization_<core>` key and two-decimal format the
             // reader writes. Bounded like the NvLink arm: a `pe` label that
             // is not a core index below the cap, or a value outside
-            // `0..=100`, is dropped rather than clamped, and a new key is
-            // only added while the device holds fewer than the cap.
+            // `0..=100`, is dropped rather than clamped.
             "furiosa_pe_utilization_percent"
                 if value.is_finite() && (0.0..=100.0).contains(&value) =>
             {
@@ -695,17 +694,8 @@ impl MetricsParser {
                 else {
                     return;
                 };
+                // The index bound above caps the number of distinct keys.
                 let key = detail_keys::pe_utilization_detail_key(core);
-                if !gpu_info.detail.contains_key(&key)
-                    && gpu_info
-                        .detail
-                        .keys()
-                        .filter(|k| k.starts_with(detail_keys::PE_UTILIZATION_DETAIL_KEY_PREFIX))
-                        .count()
-                        >= detail_keys::MAX_PE_UTILIZATION_ENTRIES
-                {
-                    return;
-                }
                 gpu_info.detail.insert(key, format!("{value:.2}"));
             }
             _ => {}
