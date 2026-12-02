@@ -114,7 +114,7 @@ Configuration is optional. To keep an exporter running across reboots, follow th
 
 ## Recent Updates
 
-- **v0.29.1 (2026/11/24):** Stopped publishing the Intel macOS archive so releases no longer wait on the self-hosted Intel Mac, moved CI to the Node 24 releases of GitHub Actions, and brings the 0.29 changes to Homebrew.
+- **v0.30.0 (2026/12/02):** Reported Furiosa utilization as the PE average with per-PE values, read furiosa-smi 2026.x memory, decoded Tenstorrent limits and firmware, and matched every mock platform to the real exporter.
 
 ## Documentation
 

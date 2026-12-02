@@ -1,3 +1,20 @@
+all-smi (0.30.0-0) jammy; urgency=medium
+
+  * Reported Furiosa card utilization as the PE average on both collection paths (#536, #537).
+  * Added per-PE Furiosa utilization as detail keys, a Prometheus gauge and a TUI row (#536, #537).
+  * Removed Furiosa vendor series that were never emitted (#536, #537).
+  * Fixed Furiosa RNGD memory on furiosa-smi 2026.x flat memory sizes (#534, #535).
+  * Decoded Tenstorrent TDP, TDC and thermal limits and the ARC firmware version (#539, #540).
+  * Kept Tenstorrent limit registers off the all_smi_gpu_info labels (#539, #540).
+  * Reported Tenstorrent Wormhole memory and TDP per ASIC (#539, #540).
+  * Made every all-smi-mock-server platform serve what the real exporter serves (#538).
+  * Clamped the recorder interval to at least 100 ms (#531).
+  * Built the all-smi binary on the library crate and feature-gated CLI-only dependencies (#519, #529).
+  * Removed unused library scaffolding, the TPU PJRT backend and dead code (#521, #526, #527, #528).
+  * Made the library-only build's tests compile and run them in CI (#533).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Wed, 02 Dec 2026 00:00:00 +0900
+
 all-smi (0.29.1-0) jammy; urgency=medium
 
   * Stopped building and publishing the Intel macOS archive (#518).
