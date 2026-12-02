@@ -113,7 +113,7 @@ fn detail_of(telem: &Telemetry) -> HashMap<String, String> {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     build_device_details(&static_info, &tenstorrent_info, telem)
 }
@@ -128,7 +128,7 @@ fn full_device() -> GpuInfo {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     let detail = build_device_details(&static_info, &tenstorrent_info, &wormhole_telemetry());
     device_with(detail)
@@ -432,7 +432,7 @@ fn a_board_without_a_dram_speed_sensor_publishes_no_dram_info() {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     let telem = Telemetry {
         ddr_speed: None,
