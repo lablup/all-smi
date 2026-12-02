@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::common::CommonNpuExporter;
 use super::exporter_trait::NpuExporter;
 use crate::api::metrics::MetricBuilder;
 use crate::device::GpuInfo;
+use crate::device::readers::detail_keys;
 
-/// Furiosa AI NPU-specific metric exporter
-/// Currently uses common NPU metrics as Furiosa-specific metrics are not yet implemented
+/// Furiosa AI NPU-specific metric exporter.
+///
+/// Card-level readings (utilization, memory, clock, power, temperature)
+/// travel through the generic `all_smi_gpu_*` series. This exporter adds
+/// only what the Furiosa reader writes and the generic series cannot carry:
+/// the firmware version and the per-PE utilization.
 pub struct FuriosaExporter;
 
 impl FuriosaExporter {
@@ -26,55 +30,7 @@ impl FuriosaExporter {
         Self
     }
 
-    fn export_device_info(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
-        // Export Furiosa-specific device information
-        if let Some(device_name) = info.detail.get("device_name") {
-            let device_labels = [
-                ("npu", info.name.as_str()),
-                ("instance", info.instance.as_str()),
-                ("npu_uuid", info.uuid.as_str()),
-                ("npu_index", &index.to_string()),
-                ("device_name", device_name.as_str()),
-            ];
-            builder
-                .help("all_smi_furiosa_device_info", "Furiosa device information")
-                .type_("all_smi_furiosa_device_info", "gauge")
-                .metric("all_smi_furiosa_device_info", &device_labels, 1);
-        }
-
-        // Export chip information if available
-        if let Some(chip_name) = info.detail.get("chip_name") {
-            let chip_labels = [
-                ("npu", info.name.as_str()),
-                ("instance", info.instance.as_str()),
-                ("npu_uuid", info.uuid.as_str()),
-                ("npu_index", &index.to_string()),
-                ("chip", chip_name.as_str()),
-            ];
-            builder
-                .help("all_smi_furiosa_chip_info", "Furiosa chip information")
-                .type_("all_smi_furiosa_chip_info", "gauge")
-                .metric("all_smi_furiosa_chip_info", &chip_labels, 1);
-        }
-    }
-
     fn export_firmware_info(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
-        // Export Furiosa driver version if available
-        if let Some(driver_version) = info.detail.get("driver_version") {
-            let driver_labels = [
-                ("npu", info.name.as_str()),
-                ("instance", info.instance.as_str()),
-                ("npu_uuid", info.uuid.as_str()),
-                ("npu_index", &index.to_string()),
-                ("version", driver_version.as_str()),
-            ];
-            builder
-                .help("all_smi_furiosa_driver_info", "Furiosa driver version")
-                .type_("all_smi_furiosa_driver_info", "gauge")
-                .metric("all_smi_furiosa_driver_info", &driver_labels, 1);
-        }
-
-        // Export firmware version if available
         if let Some(firmware_version) = info.detail.get("firmware_version") {
             let fw_labels = [
                 ("npu", info.name.as_str()),
@@ -90,145 +46,29 @@ impl FuriosaExporter {
         }
     }
 
-    fn export_utilization_metrics(
-        &self,
-        builder: &mut MetricBuilder,
-        info: &GpuInfo,
-        index: usize,
-    ) {
-        let base_labels = [
-            ("npu", info.name.as_str()),
-            ("instance", info.instance.as_str()),
-            ("npu_uuid", info.uuid.as_str()),
-            ("npu_index", &index.to_string()),
-        ];
-
-        // Export NPU utilization if available
-        if let Some(util_str) = info.detail.get("utilization")
-            && let Some(util) = CommonNpuExporter::parse_numeric_value(util_str)
-        {
-            builder
-                .help(
-                    "all_smi_furiosa_utilization_percent",
-                    "NPU utilization percentage",
-                )
-                .type_("all_smi_furiosa_utilization_percent", "gauge")
-                .metric("all_smi_furiosa_utilization_percent", &base_labels, util);
+    /// One `all_smi_furiosa_pe_utilization_percent` row per PE, in ascending
+    /// core order, read from the `pe_utilization_<core>` detail family.
+    fn export_pe_utilization(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
+        const NAME: &str = "all_smi_furiosa_pe_utilization_percent";
+        let pes = detail_keys::pe_utilizations(&info.detail);
+        if pes.is_empty() {
+            return;
         }
-
-        // Export compute utilization if available
-        if let Some(compute_util_str) = info.detail.get("compute_utilization")
-            && let Some(compute_util) = CommonNpuExporter::parse_numeric_value(compute_util_str)
-        {
-            builder
-                .help(
-                    "all_smi_furiosa_compute_utilization_percent",
-                    "NPU compute utilization percentage",
-                )
-                .type_("all_smi_furiosa_compute_utilization_percent", "gauge")
-                .metric(
-                    "all_smi_furiosa_compute_utilization_percent",
-                    &base_labels,
-                    compute_util,
-                );
+        let index = index.to_string();
+        builder
+            .help(NAME, "Furiosa PE utilization percentage, one row per PE")
+            .type_(NAME, "gauge");
+        for (core, pct) in pes {
+            let core = core.to_string();
+            let labels = [
+                ("npu", info.name.as_str()),
+                ("instance", info.instance.as_str()),
+                ("npu_uuid", info.uuid.as_str()),
+                ("npu_index", index.as_str()),
+                ("pe", core.as_str()),
+            ];
+            builder.metric(NAME, &labels, pct);
         }
-    }
-
-    fn export_memory_metrics(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
-        let base_labels = [
-            ("npu", info.name.as_str()),
-            ("instance", info.instance.as_str()),
-            ("npu_uuid", info.uuid.as_str()),
-            ("npu_index", &index.to_string()),
-        ];
-
-        // Export memory usage if available
-        if let Some(mem_used_str) = info.detail.get("memory_used")
-            && let Some(mem_used) = CommonNpuExporter::parse_numeric_value(mem_used_str)
-        {
-            builder
-                .help(
-                    "all_smi_furiosa_memory_used_bytes",
-                    "NPU memory used in bytes",
-                )
-                .type_("all_smi_furiosa_memory_used_bytes", "gauge")
-                .metric("all_smi_furiosa_memory_used_bytes", &base_labels, mem_used);
-        }
-
-        // Export memory total if available
-        if let Some(mem_total_str) = info.detail.get("memory_total")
-            && let Some(mem_total) = CommonNpuExporter::parse_numeric_value(mem_total_str)
-        {
-            builder
-                .help(
-                    "all_smi_furiosa_memory_total_bytes",
-                    "NPU total memory in bytes",
-                )
-                .type_("all_smi_furiosa_memory_total_bytes", "gauge")
-                .metric(
-                    "all_smi_furiosa_memory_total_bytes",
-                    &base_labels,
-                    mem_total,
-                );
-        }
-    }
-
-    fn export_clock_metrics(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
-        let base_labels = [
-            ("npu", info.name.as_str()),
-            ("instance", info.instance.as_str()),
-            ("npu_uuid", info.uuid.as_str()),
-            ("npu_index", &index.to_string()),
-        ];
-
-        // Export clock frequencies if available
-        if let Some(clock_str) = info.detail.get("clock_mhz")
-            && let Some(clock) = CommonNpuExporter::parse_numeric_value(clock_str)
-        {
-            builder
-                .help("all_smi_furiosa_clock_mhz", "NPU clock frequency in MHz")
-                .type_("all_smi_furiosa_clock_mhz", "gauge")
-                .metric("all_smi_furiosa_clock_mhz", &base_labels, clock);
-        }
-
-        // Export memory clock if available
-        if let Some(mem_clock_str) = info.detail.get("memory_clock_mhz")
-            && let Some(mem_clock) = CommonNpuExporter::parse_numeric_value(mem_clock_str)
-        {
-            builder
-                .help(
-                    "all_smi_furiosa_memory_clock_mhz",
-                    "NPU memory clock frequency in MHz",
-                )
-                .type_("all_smi_furiosa_memory_clock_mhz", "gauge")
-                .metric("all_smi_furiosa_memory_clock_mhz", &base_labels, mem_clock);
-        }
-    }
-
-    fn export_device_status(&self, builder: &mut MetricBuilder, info: &GpuInfo, index: usize) {
-        use super::common::status_values;
-
-        // Export device status using common helper
-        CommonNpuExporter::export_status_metric(
-            builder,
-            info,
-            index,
-            "all_smi_furiosa_status",
-            "Device operational status",
-            "status",
-            status_values::NORMAL,
-        );
-
-        // Export ready state if available
-        CommonNpuExporter::export_status_metric(
-            builder,
-            info,
-            index,
-            "all_smi_furiosa_ready",
-            "Device ready state",
-            "ready",
-            status_values::READY,
-        );
     }
 }
 
@@ -254,12 +94,165 @@ impl NpuExporter for FuriosaExporter {
             return;
         }
 
-        // Export all Furiosa-specific metrics
-        self.export_device_info(builder, info, index);
         self.export_firmware_info(builder, info, index);
-        self.export_utilization_metrics(builder, info, index);
-        self.export_memory_metrics(builder, info, index);
-        self.export_clock_metrics(builder, info, index);
-        self.export_device_status(builder, info, index);
+        self.export_pe_utilization(builder, info, index);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
+    use crate::device::GpuInfo;
+    use crate::utils::RuntimeEnvironment;
+    use std::collections::HashMap;
+
+    fn furiosa_npu(detail: &[(&str, &str)]) -> GpuInfo {
+        GpuInfo {
+            uuid: "09512C86-0702-4303-8F43-434445434443".to_string(),
+            time: "2026-12-02 10:00:00".to_string(),
+            name: "Furiosa RNGD".to_string(),
+            device_type: "NPU".to_string(),
+            host_id: "node01".to_string(),
+            hostname: "node01".to_string(),
+            instance: "node01".to_string(),
+            utilization: 17.8,
+            ane_utilization: 0.0,
+            dla_utilization: None,
+            tensorcore_utilization: None,
+            temperature: 40,
+            used_memory: 1024,
+            total_memory: 4096,
+            frequency: 500,
+            power_consumption: 38.0,
+            gpu_core_count: None,
+            temperature_threshold_slowdown: None,
+            temperature_threshold_shutdown: None,
+            temperature_threshold_max_operating: None,
+            temperature_threshold_acoustic: None,
+            performance_state: None,
+            fan_speed_rpm: None,
+            numa_node_id: None,
+            gsp_firmware_mode: None,
+            gsp_firmware_version: None,
+            nvlink_remote_devices: Vec::new(),
+            gpm_metrics: None,
+            detail: detail
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>(),
+        }
+    }
+
+    /// The full `/metrics` body, as API mode and `snapshot --format
+    /// prometheus` render it.
+    fn exposition(devices: &[GpuInfo]) -> String {
+        let env = RuntimeEnvironment::default();
+        render_prometheus_exposition(&MetricsRenderInputs {
+            gpu_info: devices,
+            process_info: &[],
+            cpu_info: &[],
+            memory_info: &[],
+            storage_info: &[],
+            runtime_environment: &env,
+            chassis_info: &[],
+            vgpu_info: &[],
+            mig_info: &[],
+            energy_integrator: None,
+            ready: true,
+        })
+    }
+
+    /// Issue #536: one gauge row per PE, in numeric core order, and no PE
+    /// key leaks onto the identity series as a churning label.
+    #[test]
+    fn furiosa_pe_utilization_gauge_has_one_row_per_pe() {
+        let output = exposition(&[furiosa_npu(&[
+            ("firmware_version", "2025.3.0"),
+            ("pe_utilization_10", "5.00"),
+            ("pe_utilization_0", "25.59"),
+            ("pe_utilization_1", "10.00"),
+        ])]);
+
+        let rows: Vec<&str> = output
+            .lines()
+            .filter(|l| l.starts_with("all_smi_furiosa_pe_utilization_percent{"))
+            .collect();
+        assert_eq!(rows.len(), 3, "{output}");
+        assert!(
+            rows[0].contains(r#"pe="0""#) && rows[0].ends_with(" 25.59"),
+            "{}",
+            rows[0]
+        );
+        assert!(
+            rows[1].contains(r#"pe="1""#) && rows[1].ends_with(" 10"),
+            "{}",
+            rows[1]
+        );
+        assert!(
+            rows[2].contains(r#"pe="10""#) && rows[2].ends_with(" 5"),
+            "{}",
+            rows[2]
+        );
+        assert!(rows[0].contains(r#"npu_index="0""#), "{}", rows[0]);
+        assert!(output.contains(
+            "# HELP all_smi_furiosa_pe_utilization_percent Furiosa PE utilization percentage, one row per PE"
+        ));
+
+        let info_line = output
+            .lines()
+            .find(|l| l.starts_with("all_smi_gpu_info{"))
+            .expect("identity series");
+        assert!(!info_line.contains("pe_utilization"), "{info_line}");
+        assert!(info_line.contains("firmware_version"), "{info_line}");
+    }
+
+    #[test]
+    fn furiosa_without_pe_keys_emits_no_pe_series() {
+        let output = exposition(&[furiosa_npu(&[("firmware_version", "2025.3.0")])]);
+        assert!(!output.contains("all_smi_furiosa_pe_utilization_percent"));
+    }
+
+    /// Issue #536: the vendor series that read `detail` keys no Furiosa
+    /// reader writes are gone, even when a row carries those keys; the
+    /// firmware series stays.
+    #[test]
+    fn furiosa_dead_vendor_series_are_not_emitted() {
+        let output = exposition(&[furiosa_npu(&[
+            ("firmware_version", "2025.3.0"),
+            ("utilization", "50"),
+            ("compute_utilization", "50"),
+            ("memory_used", "1024"),
+            ("memory_total", "4096"),
+            ("clock_mhz", "500"),
+            ("memory_clock_mhz", "1000"),
+            ("status", "normal"),
+            ("ready", "true"),
+            ("driver_version", "1.0"),
+            ("device_name", "rngd"),
+            ("chip_name", "rngd"),
+        ])]);
+
+        for removed in [
+            "all_smi_furiosa_utilization_percent",
+            "all_smi_furiosa_compute_utilization_percent",
+            "all_smi_furiosa_memory_used_bytes",
+            "all_smi_furiosa_memory_total_bytes",
+            "all_smi_furiosa_clock_mhz",
+            "all_smi_furiosa_memory_clock_mhz",
+            "all_smi_furiosa_status",
+            "all_smi_furiosa_ready",
+            "all_smi_furiosa_driver_info",
+            "all_smi_furiosa_device_info",
+            "all_smi_furiosa_chip_info",
+        ] {
+            assert!(
+                !output.lines().any(|l| l.contains(removed)),
+                "`{removed}` must not appear: {output}"
+            );
+        }
+        assert!(
+            output.contains("all_smi_furiosa_firmware_info{"),
+            "{output}"
+        );
     }
 }

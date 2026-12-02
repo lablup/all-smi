@@ -21,6 +21,7 @@ use crate::device::common::parsers::{
 use crate::device::readers::common_cache::{
     COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
 };
+use crate::device::readers::detail_keys::{MAX_PE_UTILIZATION_ENTRIES, pe_utilization_detail_key};
 use crate::device::types::{GpuInfo, ProcessInfo};
 use crate::utils::get_hostname;
 use chrono::Local;
@@ -136,9 +137,75 @@ struct FuriosaDramInfo {
 
 #[derive(Debug, Deserialize)]
 struct FuriosaPeUtilization {
+    /// PE core index (RNGD). Absent on layouts that do not report it, and
+    /// `None` when it is not a non-negative integer; the entry's position in
+    /// the list stands in for it then.
+    #[serde(default, deserialize_with = "lenient_pe_core")]
+    pe_core: Option<u32>,
     /// Warboy uses "utilization", RNGD uses "pe_utilization"
     #[serde(alias = "pe_utilization")]
     utilization: f64,
+}
+
+/// Read an optional PE core index without letting an unexpected value type
+/// fail the whole status list: a non-negative integer that fits `u32` is
+/// accepted, anything else (a string, a negative or fractional number)
+/// becomes `None`.
+fn lenient_pe_core<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .and_then(|v| v.as_u64())
+        .and_then(|core| u32::try_from(core).ok()))
+}
+
+/// Card utilization as the mean of the per-PE readings.
+///
+/// Non-finite readings are ignored and each finite reading is clamped to
+/// `0.0..=100.0` first, the same rule the per-PE detail keys use, so the card
+/// value stays in range and equals the mean of the displayed per-PE values.
+/// `0.0` when no finite reading remains.
+/// Both collection paths report the card through this function, so a card
+/// reads the same whichever backend sampled it.
+pub(crate) fn mean_pe_utilization(values: impl IntoIterator<Item = f64>) -> f64 {
+    let (sum, count) = values
+        .into_iter()
+        .filter(|v| v.is_finite())
+        .fold((0.0, 0usize), |(sum, count), v| {
+            (sum + v.clamp(0.0, 100.0), count + 1)
+        });
+    if count == 0 { 0.0 } else { sum / count as f64 }
+}
+
+/// Write one `pe_utilization_<core>` entry per PE into `detail`.
+///
+/// Shared by the CLI and furiosa-smi-rs paths so both fill the same keys:
+/// non-finite readings and cores at or above
+/// [`MAX_PE_UTILIZATION_ENTRIES`] are skipped, values are clamped to
+/// `0.0..=100.0` and written with two decimals, and a repeated core keeps
+/// the later reading.
+fn insert_pe_utilization_details(
+    detail: &mut HashMap<String, String>,
+    pes: impl IntoIterator<Item = (u32, f64)>,
+) {
+    for (core, pct) in pes {
+        if !pct.is_finite() || core as usize >= MAX_PE_UTILIZATION_ENTRIES {
+            continue;
+        }
+        let pct = pct.clamp(0.0, 100.0);
+        detail.insert(pe_utilization_detail_key(core), format!("{pct:.2}"));
+    }
+}
+
+/// The `(core, percent)` pairs of one `furiosa-smi status` entry, with the
+/// list position standing in for a missing `pe_core`.
+fn cli_pe_pairs(pes: &[FuriosaPeUtilization]) -> impl Iterator<Item = (u32, f64)> + '_ {
+    pes.iter().enumerate().filter_map(|(position, pe)| {
+        let core = pe.pe_core.or_else(|| u32::try_from(position).ok())?;
+        Some((core, pe.utilization))
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -553,23 +620,11 @@ fn create_gpu_info_from_cli_cached(
         0
     });
 
-    // The CLI path reports the busiest PE (the furiosa-smi-rs path averages).
-    let utilization = status
-        .and_then(|s| {
-            s.pe_utilizations
-                .iter()
-                .map(|pe| pe.utilization)
-                .max_by(|a, b| {
-                    // Safe comparison handling NaN values
-                    match (a.is_nan(), b.is_nan()) {
-                        (true, true) => std::cmp::Ordering::Equal,
-                        (true, false) => std::cmp::Ordering::Less,
-                        (false, true) => std::cmp::Ordering::Greater,
-                        (false, false) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
-                    }
-                })
-        })
-        .unwrap_or(0.0);
+    // Card utilization is the PE average, as on the furiosa-smi-rs path;
+    // the per-PE readings ride along in `detail`.
+    let pes = status.map_or(&[][..], |s| s.pe_utilizations.as_slice());
+    let utilization = mean_pe_utilization(pes.iter().map(|pe| pe.utilization));
+    insert_pe_utilization_details(&mut detail, cli_pe_pairs(pes));
 
     // Get memory from status (flat 2026.x layout or nested DRAM), fall back to constant
     let (used_memory, total_memory) = status
@@ -627,13 +682,8 @@ fn extract_first_device_name(dev_name: &str) -> &str {
 
 /// Helper to compute average PE utilization from CoreUtilization (RS API)
 #[cfg(all(target_os = "linux", feature = "furiosa-smi-rs"))]
-fn compute_avg_pe_utilization(utilization: &furiosa_smi_rs::CoreUtilization) -> f64 {
-    let pe_utils = utilization.pe_utilization();
-    if pe_utils.is_empty() {
-        return 0.0;
-    }
-    let sum: f64 = pe_utils.iter().map(|pe| pe.pe_usage_percentage()).sum();
-    sum / pe_utils.len() as f64
+fn compute_avg_pe_utilization(pe_utils: &[furiosa_smi_rs::PeUtilization]) -> f64 {
+    mean_pe_utilization(pe_utils.iter().map(|pe| pe.pe_usage_percentage()))
 }
 
 /// Helper to get the first PE frequency in MHz from CoreFrequency (RS API)
@@ -670,7 +720,14 @@ fn create_gpu_info_from_device_2025_cached(
     detail.insert("governor".to_string(), format!("{governor}"));
     detail.insert("frequency".to_string(), format!("{freq_mhz}MHz"));
 
-    let avg_util = compute_avg_pe_utilization(utilization);
+    let pe_utils = utilization.pe_utilization();
+    let avg_util = compute_avg_pe_utilization(&pe_utils);
+    insert_pe_utilization_details(
+        &mut detail,
+        pe_utils
+            .iter()
+            .map(|pe| (pe.core(), pe.pe_usage_percentage())),
+    );
 
     // TODO: Get memory info - not directly available in 2025.3.0 API
     let (used_memory, total_memory) = (0u64, FURIOSA_HBM3_MEMORY_BYTES);
@@ -968,6 +1025,162 @@ mod tests {
 
         assert!(reader.get_gpu_info().is_empty());
         assert!(reader.device_static_info_cli.get().is_none());
+    }
+
+    fn status_with(pes: Vec<FuriosaPeUtilization>) -> FuriosaSmiStatusJson {
+        FuriosaSmiStatusJson {
+            device: "npu0".to_string(),
+            memory: None,
+            pe_utilizations: pes,
+        }
+    }
+
+    fn pe(core: Option<u32>, utilization: f64) -> FuriosaPeUtilization {
+        FuriosaPeUtilization {
+            pe_core: core,
+            utilization,
+        }
+    }
+
+    /// Build one CLI row from `status` with the `INFO_JSON` device.
+    fn cli_row(status: Option<&FuriosaSmiStatusJson>) -> GpuInfo {
+        let devices: Vec<FuriosaSmiInfoJson> = serde_json::from_str(INFO_JSON).unwrap();
+        let static_map = build_static_info_cli(&devices);
+        create_gpu_info_from_cli_cached(&static_map["npu0"], &devices[0], status, "t", "host")
+            .unwrap()
+    }
+
+    /// Issue #536: both paths report the card as the PE average. The CLI
+    /// builder and `mean_pe_utilization` (which the furiosa-smi-rs wrapper
+    /// maps `pe_usage_percentage()` into) agree on the same readings,
+    /// including a NaN, and neither reports the busiest PE.
+    #[test]
+    fn furiosa_cli_average_equals_rs_average_and_skips_nan() {
+        let values = [25.59, 10.0, f64::NAN, 80.0];
+        let status = status_with(
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| pe(Some(i as u32), *v))
+                .collect(),
+        );
+        let row = cli_row(Some(&status));
+        let rs_average = mean_pe_utilization(values.iter().copied());
+
+        let expected = (25.59 + 10.0 + 80.0) / 3.0;
+        assert!((rs_average - expected).abs() < 1e-9, "{rs_average}");
+        assert_eq!(row.utilization, rs_average);
+        assert_ne!(
+            row.utilization, 80.0,
+            "the card must not read as its busiest PE"
+        );
+    }
+
+    #[test]
+    fn furiosa_mean_pe_utilization_is_zero_without_a_finite_reading() {
+        assert_eq!(mean_pe_utilization([]), 0.0);
+        assert_eq!(mean_pe_utilization([f64::NAN, f64::INFINITY]), 0.0);
+        assert_eq!(mean_pe_utilization([10.0, 20.0]), 15.0);
+    }
+
+    #[test]
+    fn furiosa_mean_pe_utilization_clamps_out_of_range_readings() {
+        // 150 -> 100 and -5 -> 0, matching the per-PE detail keys.
+        assert_eq!(mean_pe_utilization([150.0, -5.0]), 50.0);
+        assert_eq!(mean_pe_utilization([150.0]), 100.0);
+        assert_eq!(mean_pe_utilization([-5.0, f64::NAN]), 0.0);
+    }
+
+    /// Issue #536: an empty or missing PE list reads as an idle card with no
+    /// per-PE keys.
+    #[test]
+    fn furiosa_empty_pe_utilizations_report_zero_utilization() {
+        for row in [cli_row(Some(&status_with(Vec::new()))), cli_row(None)] {
+            assert_eq!(row.utilization, 0.0);
+            assert!(
+                !row.detail.keys().any(|k| k.starts_with("pe_utilization_")),
+                "{:?}",
+                row.detail
+            );
+        }
+    }
+
+    /// Issue #536: the CLI path writes one two-decimal key per `pe_core`.
+    #[test]
+    fn furiosa_cli_writes_per_pe_detail_keys() {
+        let (reader, _calls) = fake_reader_with_status(vec![Some(INFO_JSON)], STATUS_JSON_2026);
+        let rows = reader.get_gpu_info();
+        let detail = &rows[0].detail;
+        assert_eq!(detail["pe_utilization_0"], "25.59");
+        assert_eq!(detail["pe_utilization_1"], "10.00");
+        assert_eq!(rows[0].utilization, (25.59 + 10.0) / 2.0);
+    }
+
+    /// Without `pe_core` (unverified Warboy layout) the list position names
+    /// the PE; a malformed `pe_core` falls back the same way and does not
+    /// drop the status list.
+    #[test]
+    fn furiosa_cli_uses_list_position_when_pe_core_is_absent_or_malformed() {
+        let json = r#"[{"device":"npu0","pe_utilizations":[
+            {"utilization":30.0},{"utilization":40.0},
+            {"pe_core":"x","utilization":50.0},{"pe_core":-1,"utilization":60.0}]}]"#;
+        let status: Vec<FuriosaSmiStatusJson> = serde_json::from_str(json).unwrap();
+        assert_eq!(status[0].pe_utilizations.len(), 4);
+        assert!(
+            status[0]
+                .pe_utilizations
+                .iter()
+                .all(|pe| pe.pe_core.is_none())
+        );
+
+        let row = cli_row(Some(&status[0]));
+        assert_eq!(row.detail["pe_utilization_0"], "30.00");
+        assert_eq!(row.detail["pe_utilization_1"], "40.00");
+        assert_eq!(row.detail["pe_utilization_2"], "50.00");
+        assert_eq!(row.detail["pe_utilization_3"], "60.00");
+    }
+
+    /// The shared `(core, pct)` builder the furiosa-smi-rs path feeds from
+    /// `PeUtilization::core()` / `pe_usage_percentage()`: clamps, skips
+    /// non-finite readings and out-of-range cores, and keeps the later of a
+    /// repeated core.
+    #[test]
+    fn furiosa_rs_pe_builder_applies_the_shared_rules() {
+        let mut detail = HashMap::new();
+        insert_pe_utilization_details(
+            &mut detail,
+            [
+                (0, 25.594),
+                (1, 150.0),
+                (2, -5.0),
+                (3, f64::NAN),
+                (4, 1.0),
+                (4, 2.0),
+                (MAX_PE_UTILIZATION_ENTRIES as u32, 9.0),
+            ],
+        );
+        let mut keys: Vec<_> = detail.iter().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![
+                (&"pe_utilization_0".to_string(), &"25.59".to_string()),
+                (&"pe_utilization_1".to_string(), &"100.00".to_string()),
+                (&"pe_utilization_2".to_string(), &"0.00".to_string()),
+                (&"pe_utilization_4".to_string(), &"2.00".to_string()),
+            ]
+        );
+    }
+
+    /// A core at or above the cap gets no key but still counts toward the
+    /// card average.
+    #[test]
+    fn furiosa_out_of_range_core_counts_toward_the_average_only() {
+        let status = status_with(vec![pe(Some(0), 10.0), pe(Some(500), 30.0)]);
+        let row = cli_row(Some(&status));
+        assert_eq!(row.utilization, 20.0);
+        assert!(row.detail.contains_key("pe_utilization_0"));
+        assert!(!row.detail.contains_key("pe_utilization_500"));
     }
 
     #[test]

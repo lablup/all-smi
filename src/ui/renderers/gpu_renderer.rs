@@ -26,6 +26,10 @@ use crate::ui::renderers::utils::SUB_ITEM_INDENT;
 use crate::ui::text::print_colored_text;
 use crate::ui::widgets::draw_bar;
 
+#[path = "gpu_pe_row.rs"]
+mod pe_row;
+use pe_row::{gpu_has_pe_utilization_row, render_pe_utilization_row};
+
 /// Compute the number of terminal lines [`print_gpu_info`] will emit for a
 /// single GPU, including any optional thermal/fan/P-state row, the extended
 /// hardware-details row (issue #132), and any nested vGPU / MIG section.
@@ -37,10 +41,14 @@ use crate::ui::widgets::draw_bar;
 ///      0 otherwise).
 ///   3. The optional hardware-details row (1 line when NUMA, GSP firmware,
 ///      or NvLink topology is populated; 0 otherwise).
-///   4. The gauge row (always 1 line).
-///   5. A nested vGPU section, when a matching [`VgpuHostInfo`] is present
+///   4. The optional per-PE utilization row (1 line for a Furiosa NPU that
+///      carries `pe_utilization_<core>` readings; 0 otherwise). It is
+///      truncated to the terminal width, never wrapped, so it is always
+///      exactly one line.
+///   5. The gauge row (always 1 line).
+///   6. A nested vGPU section, when a matching [`VgpuHostInfo`] is present
 ///      and the host is "active": 1 header line + 1 line per vGPU instance.
-///   6. A nested MIG section, when a matching [`MigGpuInfo`] is present and
+///   7. A nested MIG section, when a matching [`MigGpuInfo`] is present and
 ///      the host is "active": 1 header line + 1 line per MIG instance.
 ///
 /// The vGPU/MIG matching here mirrors `find_matching_vgpu_host` /
@@ -87,6 +95,11 @@ pub fn gpu_render_line_count_with_lookup(
     // only inline on the same row if NUMA/GSP/NvLink is also present, so
     // they don't by themselves trigger the row.
     if gpu_has_hardware_details_row(gpu) {
+        lines += 1;
+    }
+
+    // Optional per-PE utilization row (Furiosa; issue #536).
+    if gpu_has_pe_utilization_row(gpu) {
         lines += 1;
     }
 
@@ -406,6 +419,10 @@ pub fn print_gpu_info<W: Write>(
     // Rendered when NUMA placement, GSP firmware, or NvLink topology is
     // reported. Uses the shared SUB_ITEM_INDENT like the thermal row above.
     render_hardware_details_row(stdout, info);
+
+    // Optional per-PE utilization row (Furiosa; issue #536). The gauge row
+    // shows the PE average, which hides a saturated subset of PEs.
+    render_pe_utilization_row(stdout, info, width);
 
     // Calculate gauge widths with 5 char padding on each side and 2 space separation
     let available_width = width.saturating_sub(10); // 5 padding each side
@@ -754,10 +771,13 @@ fn render_hardware_details_row<W: Write>(stdout: &mut W, info: &GpuInfo) {
 /// Render the optional GPU diagnostic rows without the live-value header or
 /// gauges. Local mode uses this after its compact inventory row so NVML
 /// health/topology data remains available while current values stay owned by
-/// the summary and Activity panel.
-pub(crate) fn print_gpu_diagnostic_rows<W: Write>(stdout: &mut W, info: &GpuInfo) {
+/// the summary and Activity panel. The Furiosa per-PE row (issue #536) is
+/// drawn here too: the Activity panel shows only the card average, and the
+/// local layout reserves the PE line through the shared line count.
+pub(crate) fn print_gpu_diagnostic_rows<W: Write>(stdout: &mut W, info: &GpuInfo, width: usize) {
     render_thermal_pstate_row(stdout, info);
     render_hardware_details_row(stdout, info);
+    render_pe_utilization_row(stdout, info, width);
 }
 
 /// Tally NvLinks by remote-type classification for the summary column.
@@ -847,8 +867,13 @@ mod tests {
     /// sequences `print_colored_text` emits, so assertions can look at what
     /// an operator actually reads on screen.
     fn render_row(info: &GpuInfo) -> String {
+        render_row_at(info, 120)
+    }
+
+    /// [`render_row`] at a given terminal width.
+    fn render_row_at(info: &GpuInfo, width: usize) -> String {
         let mut buf: Vec<u8> = Vec::new();
-        print_gpu_info(&mut buf, 0, info, 120, 0, 0, false);
+        print_gpu_info(&mut buf, 0, info, width, 0, 0, false);
         let raw = String::from_utf8_lossy(&buf).into_owned();
         let mut out = String::with_capacity(raw.len());
         let mut chars = raw.chars().peekable();
@@ -868,6 +893,135 @@ mod tests {
             out.push(c);
         }
         out
+    }
+
+    fn furiosa_with_pes(pes: &[(u32, &str)]) -> GpuInfo {
+        let mut gpu = make_gpu(40);
+        gpu.name = "Furiosa RNGD".to_string();
+        gpu.device_type = "NPU".to_string();
+        // Furiosa reports no NVML thresholds, P-state, or hardware details.
+        gpu.temperature_threshold_slowdown = None;
+        gpu.temperature_threshold_shutdown = None;
+        gpu.temperature_threshold_max_operating = None;
+        gpu.temperature_threshold_acoustic = None;
+        gpu.performance_state = None;
+        gpu.fan_speed_rpm = None;
+        gpu.numa_node_id = None;
+        gpu.gsp_firmware_mode = None;
+        gpu.gsp_firmware_version = None;
+        gpu.nvlink_remote_devices.clear();
+        for (core, pct) in pes {
+            gpu.detail.insert(
+                detail_keys::pe_utilization_detail_key(*core),
+                pct.to_string(),
+            );
+        }
+        gpu
+    }
+
+    /// The `\r\n` lines `print_gpu_info` emits at `width` must equal the
+    /// count the layout reserves.
+    fn assert_line_count_matches(gpu: &GpuInfo, width: usize) {
+        let rendered = render_row_at(gpu, width);
+        assert_eq!(
+            rendered.matches("\r\n").count(),
+            gpu_render_line_count(gpu, &[], &[]),
+            "{rendered}"
+        );
+    }
+
+    /// Issue #536: a Furiosa row with per-PE readings shows a `PE` row in
+    /// core order; a non-Furiosa device with the same keys, and a Furiosa
+    /// device without them, show none. The reserved line count agrees in
+    /// every case.
+    #[test]
+    fn furiosa_pe_row_renders_only_for_furiosa_with_readings() {
+        let furiosa = furiosa_with_pes(&[(1, "10.00"), (0, "25.59"), (10, "5.00")]);
+        let rendered = render_row(&furiosa);
+        let pe_line = rendered
+            .split("\r\n")
+            .find(|l| l.trim_start().starts_with("PE "))
+            .expect("PE row");
+        assert_eq!(pe_line, "      PE  0:25.6%  1:10.0%  10:5.0%", "{rendered}");
+        // The PE row sits between the info line and the gauge row.
+        let lines: Vec<&str> = rendered.split("\r\n").collect();
+        assert_eq!(lines[1], pe_line);
+        assert!(lines[2].contains("Util"), "{rendered}");
+        assert_line_count_matches(&furiosa, 120);
+
+        let mut other = furiosa.clone();
+        other.name = "NVIDIA H100".to_string();
+        other.device_type = "GPU".to_string();
+        assert!(
+            !render_row(&other).contains("PE "),
+            "{}",
+            render_row(&other)
+        );
+        assert_line_count_matches(&other, 120);
+
+        let bare = furiosa_with_pes(&[]);
+        assert!(!render_row(&bare).contains("PE "));
+        assert_line_count_matches(&bare, 120);
+
+        // Keys that hold no valid reading do not trigger the row either.
+        let invalid = furiosa_with_pes(&[(0, "NaN"), (99, "10.00")]);
+        assert!(!render_row(&invalid).contains("PE "));
+        assert_line_count_matches(&invalid, 120);
+    }
+
+    /// Issue #536: on a narrow terminal the row is truncated to one line
+    /// ending in ` +N more`, N being the PEs it dropped.
+    #[test]
+    fn furiosa_pe_row_truncates_to_one_line_at_narrow_widths() {
+        let pes: Vec<(u32, &str)> = (0..8).map(|core| (core, "25.59")).collect();
+        let gpu = furiosa_with_pes(&pes);
+        let rendered = render_row_at(&gpu, 40);
+        let pe_lines: Vec<&str> = rendered
+            .split("\r\n")
+            .filter(|l| l.trim_start().starts_with("PE"))
+            .collect();
+        assert_eq!(pe_lines.len(), 1, "{rendered}");
+        let line = pe_lines[0];
+        assert!(line.chars().count() <= 40, "{line:?}");
+        let shown = line.matches(":25.6%").count();
+        assert!(line.ends_with(&format!(" +{} more", 8 - shown)), "{line:?}");
+        assert_eq!(shown, 2, "{line:?}");
+
+        for width in [0, 10, 40, 79, 80, 200] {
+            assert_line_count_matches(&gpu, width);
+        }
+        // At 80 columns all eight fit with no marker.
+        assert!(!render_row_at(&gpu, 80).contains("more"));
+    }
+
+    /// Issue #536: local mode draws the compact inventory row plus the
+    /// diagnostic rows instead of `print_gpu_info`, and the layout reserves
+    /// the general count minus the replaced gauge row. The PE row must be
+    /// drawn there too, or `all-smi local` reserves a line it never fills.
+    #[test]
+    fn furiosa_pe_row_renders_in_local_mode_and_matches_the_line_count() {
+        let pes: Vec<(u32, &str)> = (0..8).map(|core| (core, "25.59")).collect();
+        let with_pes = furiosa_with_pes(&pes);
+        let bare = furiosa_with_pes(&[]);
+        let mut other = with_pes.clone();
+        other.name = "NVIDIA H100".to_string();
+        other.device_type = "GPU".to_string();
+
+        for width in [40, 120] {
+            for (gpu, expect_pe) in [(&with_pes, true), (&bare, false), (&other, false)] {
+                let mut buf: Vec<u8> = Vec::new();
+                crate::ui::local_details::print_gpu_details(&mut buf, gpu, width);
+                print_gpu_diagnostic_rows(&mut buf, gpu, width);
+                let rendered = String::from_utf8_lossy(&buf).into_owned();
+                assert_eq!(
+                    rendered.matches("\r\n").count(),
+                    gpu_render_line_count(gpu, &[], &[]) - 1,
+                    "{}: {rendered:?}",
+                    gpu.name
+                );
+                assert_eq!(rendered.contains("PE"), expect_pe, "{rendered:?}");
+            }
+        }
     }
 
     /// Issue #459: a GPU row carrying a DLA reading (RTX Spark N1X NPU,

@@ -640,23 +640,12 @@ so every ATOM+ device reports its own power and publishes no
 | `all_smi_gpu_info`                    | NPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
 
 #### Furiosa-Specific Metrics
-| Metric                                      | Description                            | Unit    | Labels                                                               |
-|---------------------------------------------|----------------------------------------|---------|----------------------------------------------------------------------|
-| `all_smi_furiosa_device_info`               | Device architecture and model info     | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `architecture`, `model`         |
-| `all_smi_furiosa_firmware_info`             | NPU firmware version                   | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `firmware_version`              |
-| `all_smi_furiosa_pert_info`                 | PERT (runtime) version                 | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `pert_version`                  |
-| `all_smi_furiosa_liveness_status`           | Device liveness status                 | gauge   | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
-| `all_smi_furiosa_core_count`                | Number of cores in NPU                 | gauge   | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
-| `all_smi_furiosa_core_status`               | Core availability status               | gauge   | `npu`, `instance`, `npu_uuid`, `npu_index`, `core`                          |
-| `all_smi_furiosa_pe_utilization`            | Processing Element utilization         | percent | `npu`, `instance`, `npu_uuid`, `npu_index`, `core`                          |
-| `all_smi_furiosa_core_frequency_mhz`        | Per-core frequency                     | MHz     | `npu`, `instance`, `npu_uuid`, `npu_index`, `core`                          |
-| `all_smi_furiosa_power_governor_info`       | Power governor mode                    | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `governor`                      |
-| `all_smi_furiosa_error_count`               | Cumulative error count                 | counter | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
-| `all_smi_furiosa_pcie_generation`           | PCIe generation                        | gauge   | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
-| `all_smi_furiosa_pcie_width`                | PCIe link width                        | gauge   | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
-| `all_smi_furiosa_memory_bandwidth_utilization` | Memory bandwidth utilization        | percent | `npu`, `instance`, `npu_uuid`, `npu_index`                                  |
+| Metric                                   | Description                                      | Unit    | Labels                                                  |
+|------------------------------------------|--------------------------------------------------|---------|---------------------------------------------------------|
+| `all_smi_furiosa_firmware_info`          | NPU firmware version                             | info    | `npu`, `instance`, `npu_uuid`, `npu_index`, `version`   |
+| `all_smi_furiosa_pe_utilization_percent` | Utilization of one Processing Element (PE), one row per PE in ascending core order | percent | `npu`, `instance`, `npu_uuid`, `npu_index`, `pe` |
 
-Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. Each core contains multiple Processing Elements (PEs) that handle neural network computations. The power governor supports OnDemand mode for dynamic power management.
+Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_utilization` for a Furiosa NPU is the average of its PE readings (each clamped to 0-100, non-finite readings ignored) on both collection paths (the `furiosa-smi` CLI and the `furiosa` feature's furiosa-smi-rs backend). Because PEs are allocated to workloads in groups, a fully busy allocation can read as a low card average; `all_smi_furiosa_pe_utilization_percent` shows each PE. The per-PE readings are never labels on `all_smi_gpu_info`.
 
 ### Intel Gaudi NPU Metrics
 
@@ -1028,20 +1017,14 @@ all_smi_rebellions_status == 0
 
 ### Furiosa NPU Specific
 ```promql
-# NPUs with unavailable cores
-all_smi_furiosa_core_status == 0
+# Busiest PE of each NPU (the card utilization is the PE average)
+max by (instance, npu_index) (all_smi_furiosa_pe_utilization_percent)
 
-# Average PE utilization across all cores
-avg by (instance) (all_smi_furiosa_pe_utilization)
+# PEs saturated while the card average stays low
+all_smi_furiosa_pe_utilization_percent > 95
 
-# NPUs with high error rates
-rate(all_smi_furiosa_error_count[5m]) > 0.1
-
-# Power governor not in OnDemand mode
-all_smi_furiosa_power_governor_info{governor!="OnDemand"}
-
-# Memory bandwidth bottleneck detection
-all_smi_furiosa_memory_bandwidth_utilization > 80
+# Firmware version per NPU
+all_smi_furiosa_firmware_info
 ```
 
 ### Intel Gaudi NPU Specific
@@ -1195,21 +1178,13 @@ groups:
         annotations:
           summary: "Rebellions NPU {{ $labels.instance }} stuck in low performance state {{ $labels.pstate }}"
           
-      - alert: FuriosaNPUCoreFailure
-        expr: all_smi_furiosa_core_status == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Furiosa NPU {{ $labels.instance }} has unavailable core {{ $labels.core }}"
-          
-      - alert: FuriosaNPUHighErrorRate
-        expr: rate(all_smi_furiosa_error_count[5m]) > 1
-        for: 5m
+      - alert: FuriosaNPUPeSaturated
+        expr: all_smi_furiosa_pe_utilization_percent > 98
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Furiosa NPU {{ $labels.instance }} experiencing high error rate"
+          summary: "Furiosa NPU {{ $labels.instance }} PE {{ $labels.pe }} saturated"
 
       - alert: GaudiNPUHighTemperature
         expr: all_smi_gaudi_temperature_celsius > 80

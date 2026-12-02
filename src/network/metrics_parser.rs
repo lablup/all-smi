@@ -678,6 +678,26 @@ impl MetricsParser {
                     format!("{:.0}", value.round()),
                 );
             }
+            // Furiosa per-PE utilization (issue #536), stored under the
+            // same `pe_utilization_<core>` key and two-decimal format the
+            // reader writes. Bounded like the NvLink arm: a `pe` label that
+            // is not a core index below the cap, or a value outside
+            // `0..=100`, is dropped rather than clamped.
+            "furiosa_pe_utilization_percent"
+                if value.is_finite() && (0.0..=100.0).contains(&value) =>
+            {
+                use crate::device::readers::detail_keys;
+                let Some(core) = labels
+                    .get("pe")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|&core| (core as usize) < detail_keys::MAX_PE_UTILIZATION_ENTRIES)
+                else {
+                    return;
+                };
+                // The index bound above caps the number of distinct keys.
+                let key = detail_keys::pe_utilization_detail_key(core);
+                gpu_info.detail.insert(key, format!("{value:.2}"));
+            }
             _ => {}
         }
     }
@@ -1855,6 +1875,146 @@ all_smi_ane_utilization{gpu="NVIDIA H200 141GB HBM3", instance="node-0058", uuid
                 .map(String::as_str),
             Some("1562")
         );
+    }
+
+    /// A Furiosa RNGD row as the local reader builds it, carrying per-PE
+    /// utilization keys.
+    fn furiosa_npu_with_pes(pes: &[(u32, &str)]) -> GpuInfo {
+        let mut detail: HashMap<String, String> = HashMap::new();
+        detail.insert("firmware_version".to_string(), "2025.3.0".to_string());
+        for (core, pct) in pes {
+            detail.insert(
+                crate::device::readers::detail_keys::pe_utilization_detail_key(*core),
+                pct.to_string(),
+            );
+        }
+        GpuInfo {
+            uuid: "09512C86-0702-4303-8F43-434445434443".to_string(),
+            time: "2026-12-02 10:00:00".to_string(),
+            name: "Furiosa RNGD".to_string(),
+            device_type: "NPU".to_string(),
+            host_id: "rngd".to_string(),
+            hostname: "rngd".to_string(),
+            instance: "rngd".to_string(),
+            utilization: 17.8,
+            ane_utilization: 0.0,
+            dla_utilization: None,
+            tensorcore_utilization: None,
+            temperature: 40,
+            used_memory: 1024,
+            total_memory: 4096,
+            frequency: 500,
+            power_consumption: 38.0,
+            gpu_core_count: None,
+            temperature_threshold_slowdown: None,
+            temperature_threshold_shutdown: None,
+            temperature_threshold_max_operating: None,
+            temperature_threshold_acoustic: None,
+            performance_state: None,
+            fan_speed_rpm: None,
+            numa_node_id: None,
+            gsp_firmware_mode: None,
+            gsp_firmware_version: None,
+            nvlink_remote_devices: Vec::new(),
+            gpm_metrics: None,
+            detail,
+        }
+    }
+
+    fn pe_keys(gpu: &GpuInfo) -> Vec<(String, String)> {
+        let mut keys: Vec<(String, String)> = gpu
+            .detail
+            .iter()
+            .filter(|(k, _)| k.starts_with("pe_utilization_"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    /// Issue #536: per-PE utilization survives the API exposition and the
+    /// remote parse under the same keys and two-decimal format the reader
+    /// writes, so the remote TUI shows what the local one does.
+    #[test]
+    fn test_furiosa_pe_metrics_round_trip_through_the_exporter() {
+        use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
+        use crate::utils::RuntimeEnvironment;
+
+        let parser = create_test_parser();
+        let re = create_test_regex();
+        let local = furiosa_npu_with_pes(&[(0, "25.59"), (1, "10.00"), (7, "100.00"), (3, "0.00")]);
+
+        let env = RuntimeEnvironment::default();
+        let exposition = render_prometheus_exposition(&MetricsRenderInputs {
+            gpu_info: std::slice::from_ref(&local),
+            process_info: &[],
+            cpu_info: &[],
+            memory_info: &[],
+            storage_info: &[],
+            runtime_environment: &env,
+            chassis_info: &[],
+            vgpu_info: &[],
+            mig_info: &[],
+            energy_integrator: None,
+            ready: true,
+        });
+        assert!(
+            exposition.contains("all_smi_furiosa_pe_utilization_percent{"),
+            "{exposition}"
+        );
+
+        let parsed = parser.parse_metrics(&exposition, "rngd:9090", &re);
+        assert_eq!(parsed.gpu_info.len(), 1);
+        let remote = &parsed.gpu_info[0];
+        assert_eq!(remote.name, "Furiosa RNGD");
+        assert_eq!(pe_keys(remote), pe_keys(&local));
+    }
+
+    /// Issue #536: the parser arm bounds what a remote exporter can plant in
+    /// `detail`. A `pe` label that is not a core index below the cap, or a
+    /// value outside `0..=100`, is dropped, and a flood of distinct cores
+    /// stops at the cap.
+    #[test]
+    fn test_furiosa_pe_metrics_reject_bad_labels_values_and_floods() {
+        use crate::device::readers::detail_keys::MAX_PE_UTILIZATION_ENTRIES;
+
+        let parser = create_test_parser();
+        let re = create_test_regex();
+        let line = |pe: &str, value: &str| {
+            format!(
+                r#"all_smi_furiosa_pe_utilization_percent{{npu="Furiosa RNGD", instance="rngd", npu_uuid="NPU-1", npu_index="0", pe="{pe}"}} {value}"#
+            )
+        };
+        let base = r#"all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="rngd", gpu_uuid="NPU-1", gpu_index="0"} 5"#;
+
+        let rejected = [
+            line("x", "10"),
+            line("-1", "10"),
+            line("64", "10"),
+            line("4294967296", "10"),
+            line("1", "NaN"),
+            line("2", "-1"),
+            line("3", "101"),
+            line("4", "+Inf"),
+        ];
+        let text = format!("{base}\n{}\n{}\n", rejected.join("\n"), line("5", "42.5"));
+        let parsed = parser.parse_metrics(&text, "rngd:9090", &re);
+        assert_eq!(parsed.gpu_info.len(), 1);
+        assert_eq!(
+            pe_keys(&parsed.gpu_info[0]),
+            vec![("pe_utilization_5".to_string(), "42.50".to_string())]
+        );
+
+        // Latest sample wins for a repeated core.
+        let text = format!("{base}\n{}\n{}\n", line("5", "10"), line("5", "20"));
+        let parsed = parser.parse_metrics(&text, "rngd:9090", &re);
+        assert_eq!(parsed.gpu_info[0].detail["pe_utilization_5"], "20.00");
+
+        // 1000 distinct valid-looking labels leave at most the cap.
+        let flood: Vec<String> = (0..1000).map(|i| line(&i.to_string(), "1")).collect();
+        let text = format!("{base}\n{}\n", flood.join("\n"));
+        let parsed = parser.parse_metrics(&text, "rngd:9090", &re);
+        assert!(pe_keys(&parsed.gpu_info[0]).len() <= MAX_PE_UTILIZATION_ENTRIES);
     }
 
     #[test]
