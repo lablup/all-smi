@@ -28,20 +28,6 @@ pub const VGPU_ENV_VAR: &str = "ALL_SMI_MOCK_VGPU";
 /// Number of synthetic vGPU instances per GPU when the feature is enabled.
 const VGPUS_PER_GPU: usize = 4;
 
-/// Append vGPU metric families to the NVIDIA mock template when the feature
-/// is enabled via [`VGPU_ENV_VAR`]. No-op on bare-metal mocks.
-pub fn maybe_add_vgpu_template(
-    template: &mut String,
-    instance_name: &str,
-    gpu_name: &str,
-    gpus: &[GpuMetrics],
-) {
-    if !is_vgpu_enabled() {
-        return;
-    }
-    add_vgpu_template(template, instance_name, gpu_name, gpus);
-}
-
 /// Append vGPU metric families unconditionally. Exposed for unit tests.
 pub fn add_vgpu_template(
     template: &mut String,
@@ -85,62 +71,68 @@ pub fn add_vgpu_template(
     }
 
     // Per-instance metrics -----------------------------------------------------
-    template
-        .push_str("# HELP all_smi_vgpu_utilization Per-vGPU GPU utilization percentage (0-100)\n");
+    // NVML has an accounting sample only for an active vGPU, so the real
+    // exporter writes the two utilization rows for active instances only.
+    template.push_str(
+        "# HELP all_smi_vgpu_utilization Per-vGPU GPU utilization percentage (0-100) as reported by NVML accounting\n",
+    );
     template.push_str("# TYPE all_smi_vgpu_utilization gauge\n");
     emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
+        if !is_instance_active(i, j) {
+            return String::new();
+        }
         format!(
             "all_smi_vgpu_utilization{{{}}} {{{{VGPU_UTIL_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
+            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i])
         )
     });
 
     template.push_str(
-        "# HELP all_smi_vgpu_memory_utilization Per-vGPU memory bandwidth utilization percentage\n",
+        "# HELP all_smi_vgpu_memory_utilization Per-vGPU memory bandwidth utilization percentage (0-100)\n",
     );
     template.push_str("# TYPE all_smi_vgpu_memory_utilization gauge\n");
     emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
+        if !is_instance_active(i, j) {
+            return String::new();
+        }
         format!(
             "all_smi_vgpu_memory_utilization{{{}}} {{{{VGPU_MEMUTIL_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
+            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i])
         )
     });
 
-    template.push_str("# HELP all_smi_vgpu_memory_used_bytes Per-vGPU framebuffer memory used\n");
+    template.push_str(
+        "# HELP all_smi_vgpu_memory_used_bytes Per-vGPU framebuffer memory used in bytes\n",
+    );
     template.push_str("# TYPE all_smi_vgpu_memory_used_bytes gauge\n");
     emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
         format!(
             "all_smi_vgpu_memory_used_bytes{{{}}} {{{{VGPU_MEMUSED_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
+            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i])
         )
     });
 
-    template.push_str("# HELP all_smi_vgpu_memory_total_bytes Per-vGPU framebuffer budget\n");
+    template.push_str(
+        "# HELP all_smi_vgpu_memory_total_bytes Per-vGPU framebuffer memory budget in bytes\n",
+    );
     template.push_str("# TYPE all_smi_vgpu_memory_total_bytes gauge\n");
     emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
         format!(
             "all_smi_vgpu_memory_total_bytes{{{}}} {{{{VGPU_MEMTOTAL_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
+            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i])
         )
     });
 
-    template.push_str("# HELP all_smi_vgpu_active Per-vGPU liveness (1=active, 0=idle)\n");
+    template.push_str(
+        "# HELP all_smi_vgpu_active Per-vGPU liveness (1=accounting PID active, 0=idle)\n",
+    );
     template.push_str("# TYPE all_smi_vgpu_active gauge\n");
     emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
         format!(
             "all_smi_vgpu_active{{{}}} {{{{VGPU_ACTIVE_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
+            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i])
         )
     });
-}
-
-/// Replace per-instance vGPU placeholders with synthetic values. Call from
-/// the NVIDIA response renderer after the regular metric substitutions.
-pub fn maybe_render_vgpu_response(response: String, gpus: &[GpuMetrics]) -> String {
-    if !is_vgpu_enabled() {
-        return response;
-    }
-    render_vgpu_response(response, gpus)
 }
 
 /// Unconditional renderer; used by tests.
@@ -149,29 +141,26 @@ pub fn render_vgpu_response(mut response: String, gpus: &[GpuMetrics]) -> String
     let mut rng = rng();
 
     for (i, gpu) in gpus.iter().enumerate() {
-        // Slice the GPU's framebuffer evenly across the synthetic vGPUs so
-        // the totals are consistent with the parent GPU.
-        let per_total = gpu.memory_total_bytes / VGPUS_PER_GPU as u64;
+        // Every vGPU on a board has the same type here, so each gets an even
+        // share of the parent framebuffer.
+        let per_total = vgpu_framebuffer_bytes(gpu);
+        // A vGPU holds part of what the parent GPU reports used, in
+        // proportion to its framebuffer, so the vGPUs never add up to more
+        // than the parent.
+        let per_used = gpu.memory_used_bytes.min(gpu.memory_total_bytes) / VGPUS_PER_GPU as u64;
         for j in 0..VGPUS_PER_GPU {
             // Active vGPUs get a realistic utilization + memory footprint;
-            // inactive ones produce zeros.
-            let active = rng.random_bool(0.7);
-            let util = if active {
-                rng.random_range(10..90_u32)
+            // an idle one has no accounting sample and no framebuffer use.
+            let active = is_instance_active(i, j);
+            let (util, mem_util, used) = if active {
+                (
+                    rng.random_range(10..90_u32),
+                    rng.random_range(5..60_u32),
+                    rng.random_range((per_used / 2)..=per_used),
+                )
             } else {
-                0
+                (0, 0, 0)
             };
-            let mem_util = if active {
-                rng.random_range(5..60_u32)
-            } else {
-                0
-            };
-            let used = if active {
-                rng.random_range((per_total / 10)..(per_total * 9 / 10))
-            } else {
-                0
-            };
-            let active_flag = if active { 1 } else { 0 };
 
             response = response
                 .replace(&format!("{{{{VGPU_UTIL_{i}_{j}}}}}"), &util.to_string())
@@ -186,7 +175,7 @@ pub fn render_vgpu_response(mut response: String, gpus: &[GpuMetrics]) -> String
                 )
                 .replace(
                     &format!("{{{{VGPU_ACTIVE_{i}_{j}}}}}"),
-                    &active_flag.to_string(),
+                    &u8::from(active).to_string(),
                 );
         }
     }
@@ -201,19 +190,32 @@ pub fn is_vgpu_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether vGPU `j` on GPU `i` has a VM running work. Fixed per instance so
+/// the utilization rows, which exist only for active vGPUs, do not come and
+/// go between scrapes: one vGPU in four is idle.
+fn is_instance_active(i: usize, j: usize) -> bool {
+    (i + j) % VGPUS_PER_GPU != VGPUS_PER_GPU - 1
+}
+
+/// Framebuffer of one vGPU: an even share of the parent GPU.
+fn vgpu_framebuffer_bytes(gpu: &GpuMetrics) -> u64 {
+    gpu.memory_total_bytes / VGPUS_PER_GPU as u64
+}
+
 fn format_instance_labels(
     i: usize,
     j: usize,
     instance_name: &str,
     gpu_name: &str,
-    gpu_uuid: &str,
+    gpu: &GpuMetrics,
 ) -> String {
-    let vgpu_type = synth_vgpu_type(j);
+    let vgpu_type = synth_vgpu_type(gpu_name, gpu);
     // Keep vgpu_vm_id in the mock labels so integration tests exercising the
     // exporter -> parser round-trip see the same label set the real reader
     // now emits (see api/metrics/vgpu.rs).
     format!(
         "gpu_index=\"{i}\", gpu_uuid=\"{gpu_uuid}\", gpu=\"{gpu_name}\", instance=\"{instance_name}\", host=\"{instance_name}\", vgpu_id=\"{vgpu_id}\", vgpu_uuid=\"GRID-mock-{i}-{j}\", vgpu_type=\"{vgpu_type}\", vgpu_vm_id=\"vm-mock-{i}-{j}\"",
+        gpu_uuid = gpu.uuid,
         vgpu_id = synth_vgpu_id(i, j)
     )
 }
@@ -236,14 +238,19 @@ fn synth_vgpu_id(gpu_index: usize, vgpu_index: usize) -> u32 {
     (gpu_index as u32) * 100 + vgpu_index as u32
 }
 
-fn synth_vgpu_type(vgpu_index: usize) -> String {
-    let profiles = [
-        "GRID A100-2C",
-        "GRID A100-4C",
-        "GRID A100-8C",
-        "GRID A100-10C",
-    ];
-    profiles[vgpu_index % profiles.len()].to_string()
+/// vGPU type name in NVIDIA's `GRID <board>-<GiB>C` form (compute profile),
+/// sized to the even framebuffer share: `GRID H100-20C` on an 80 GiB H100.
+fn synth_vgpu_type(gpu_name: &str, gpu: &GpuMetrics) -> String {
+    let board = gpu_name
+        .split([' ', '-'])
+        .find(|token| {
+            let mut chars = token.chars();
+            chars.next().is_some_and(|c| c.is_ascii_uppercase())
+                && chars.next().is_some_and(|c| c.is_ascii_digit())
+        })
+        .unwrap_or("GPU");
+    let gib = vgpu_framebuffer_bytes(gpu) >> 30;
+    format!("GRID {board}-{gib}C")
 }
 
 #[cfg(test)]
@@ -293,7 +300,55 @@ mod tests {
         assert!(template.contains("gpu_uuid=\"GPU-7\""));
         assert!(template.contains("vgpu_id=\"0\""));
         assert!(template.contains("vgpu_uuid=\"GRID-mock-0-0\""));
-        assert!(template.contains("vgpu_type=\"GRID A100-2C\""));
+        assert!(template.contains("vgpu_type=\"GRID A100-20C\""));
+    }
+
+    /// The vGPUs' memory use never exceeds the parent GPU's.
+    #[test]
+    fn vgpu_memory_fits_inside_the_parent_use() {
+        let gpus = vec![fake_gpu("GPU-1")];
+        let mut template = String::new();
+        add_vgpu_template(&mut template, "node", "NVIDIA H100 80GB HBM3", &gpus);
+        let rendered = render_vgpu_response(template, &gpus);
+        let used: u64 = rendered
+            .lines()
+            .filter(|l| l.starts_with("all_smi_vgpu_memory_used_bytes{"))
+            .map(|l| l.rsplit(' ').next().unwrap().parse::<u64>().unwrap())
+            .sum();
+        assert!(used > 0 && used <= gpus[0].memory_used_bytes, "{used}");
+    }
+
+    /// An idle vGPU has no accounting sample, so it has no utilization rows
+    /// but keeps its memory and liveness rows, as in the real exporter.
+    #[test]
+    fn idle_instances_have_no_utilization_rows() {
+        let gpus = vec![fake_gpu("GPU-1")];
+        let mut template = String::new();
+        add_vgpu_template(&mut template, "node", "NVIDIA H100 80GB HBM3", &gpus);
+        let rendered = render_vgpu_response(template, &gpus);
+        let count = |prefix: &str| rendered.lines().filter(|l| l.starts_with(prefix)).count();
+        assert_eq!(count("all_smi_vgpu_utilization{"), VGPUS_PER_GPU - 1);
+        assert_eq!(count("all_smi_vgpu_memory_utilization{"), VGPUS_PER_GPU - 1);
+        assert_eq!(count("all_smi_vgpu_memory_used_bytes{"), VGPUS_PER_GPU);
+        assert_eq!(count("all_smi_vgpu_active{"), VGPUS_PER_GPU);
+        let idle = rendered
+            .lines()
+            .find(|l| l.starts_with("all_smi_vgpu_active{") && l.ends_with(" 0"))
+            .expect("one idle vGPU");
+        let id = idle
+            .split("vgpu_id=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(
+            !rendered
+                .lines()
+                .any(|l| l.starts_with("all_smi_vgpu_utilization{")
+                    && l.contains(&format!("vgpu_id=\"{id}\"")))
+        );
+        assert!(rendered.contains("vgpu_type=\"GRID H100-20C\""));
     }
 
     #[test]

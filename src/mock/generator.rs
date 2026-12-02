@@ -49,11 +49,18 @@ pub fn generate_gpus(gpu_name: &str, platform: &PlatformType) -> Vec<GpuMetrics>
         PlatformType::AmdGpu => extract_gpu_memory_gb(gpu_name), // AMD GPUs have varying memory sizes
         _ => extract_gpu_memory_gb(gpu_name),
     };
-    let memory_total_bytes = gpu_memory_gb * 1024 * 1024 * 1024;
+    let memory_total_bytes = match platform {
+        // The default MI300X name carries no size, so the AMD template
+        // resolves its usable VRAM; `--gpu-name` sizes still parse.
+        PlatformType::AmdGpu => crate::mock::templates::amd_gpu::amd_memory_total_bytes(gpu_name),
+        // Jetson's GPU reports the module's unified system memory.
+        PlatformType::Jetson => crate::mock::templates::jetson::JETSON_MEMORY_TOTAL_BYTES,
+        _ => gpu_memory_gb * 1024 * 1024 * 1024,
+    };
     let mut rng = rng();
 
     (0..NUM_GPUS)
-        .map(|_| {
+        .map(|index| {
             let utilization = match platform {
                 PlatformType::Furiosa => {
                     // Furiosa can be idle (0%) or running workloads
@@ -100,6 +107,15 @@ pub fn generate_gpus(gpu_name: &str, platform: &PlatformType) -> Vec<GpuMetrics>
                     // Furiosa at idle is around 40-41W
                     40.0 + rng.random_range(-1.0..2.0) + (utilization * 0.01 * 140.0)
                 }
+                PlatformType::AmdGpu => {
+                    crate::mock::templates::amd_gpu::amd_power_watts(utilization, &mut rng)
+                }
+                PlatformType::Gaudi => {
+                    crate::mock::templates::gaudi::gaudi_power_watts(utilization, &mut rng)
+                }
+                PlatformType::Jetson => {
+                    crate::mock::templates::jetson::jetson_power_watts(utilization, &mut rng)
+                }
                 _ => (base_power + util_power_contribution + memory_power_contribution + gpu_bias)
                     .clamp(80.0, max_power),
             };
@@ -110,6 +126,12 @@ pub fn generate_gpus(gpu_name: &str, platform: &PlatformType) -> Vec<GpuMetrics>
                     // Furiosa runs cooler, 35-39°C at idle
                     (35.0 + rng.random_range(0.0..4.0) + (utilization * 0.01 * 20.0))
                         .clamp(35.0, 70.0) as u32
+                }
+                PlatformType::AmdGpu => {
+                    crate::mock::templates::amd_gpu::amd_temperature_celsius(utilization, &mut rng)
+                }
+                PlatformType::Gaudi => {
+                    crate::mock::templates::gaudi::gaudi_temperature_celsius(utilization, &mut rng)
                 }
                 _ => {
                     let base_temp = 45.0;
@@ -125,6 +147,9 @@ pub fn generate_gpus(gpu_name: &str, platform: &PlatformType) -> Vec<GpuMetrics>
                 PlatformType::Furiosa => {
                     // Furiosa RNGD runs at fixed 500MHz
                     500
+                }
+                PlatformType::Jetson => {
+                    crate::mock::templates::jetson::jetson_frequency_mhz(utilization, &mut rng)
                 }
                 _ => {
                     let base_freq = 1200.0;
@@ -160,8 +185,19 @@ pub fn generate_gpus(gpu_name: &str, platform: &PlatformType) -> Vec<GpuMetrics>
                 None
             };
 
+            let uuid = match platform {
+                PlatformType::AmdGpu => crate::mock::templates::amd_gpu::amd_uuid(index),
+                PlatformType::Gaudi => crate::mock::templates::gaudi::gaudi_uuid(&mut rng),
+                // `--platform amd` serves the NVIDIA template as well.
+                PlatformType::Nvidia | PlatformType::Amd => {
+                    crate::mock::templates::nvidia::nvidia_uuid(&mut rng)
+                }
+                PlatformType::Jetson => crate::mock::templates::jetson::JETSON_UUID.to_string(),
+                _ => generate_uuid(),
+            };
+
             GpuMetrics {
-                uuid: generate_uuid(),
+                uuid,
                 utilization,
                 memory_used_bytes,
                 memory_total_bytes,
@@ -353,20 +389,11 @@ pub fn generate_cpu_metrics(platform: &PlatformType) -> CpuMetrics {
             }
         }
         PlatformType::Jetson => {
-            // NVIDIA Jetson platforms
-            let models = [
-                "NVIDIA Jetson AGX Orin",
-                "NVIDIA Jetson Xavier NX",
-                "NVIDIA Jetson Nano",
-            ];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let (cores, threads) = match model.as_str() {
-                "NVIDIA Jetson AGX Orin" => (12, 12),
-                "NVIDIA Jetson Xavier NX" => (6, 6),
-                "NVIDIA Jetson Nano" => (4, 4),
-                _ => (6, 6),
-            };
+            // Jetson AGX Orin: 12 Cortex-A78AE cores. aarch64 `/proc/cpuinfo`
+            // has no `model name`, so the Linux reader synthesizes the model
+            // from `CPU implementer` (0x41, ARM) and `CPU part` (0xd42).
+            let model = crate::mock::templates::jetson::JETSON_CPU_MODEL.to_string();
+            let (cores, threads) = (12, 12);
 
             let per_core_utilization: Vec<f32> =
                 (0..cores).map(|_| rng.random_range(15.0..75.0)).collect();
@@ -395,12 +422,16 @@ pub fn generate_cpu_metrics(platform: &PlatformType) -> CpuMetrics {
             }
         }
         PlatformType::Nvidia => {
-            // Default NVIDIA GPU server (Intel/AMD CPU)
-            let models = ["Intel Xeon Gold 6248R", "AMD EPYC 7742"];
-            let model = models[rng.random_range(0..models.len())].to_string();
+            // Default NVIDIA GPU server (Intel/AMD CPU), with the `model name`
+            // line of `/proc/cpuinfo` and each model's cores per socket.
+            let models = [
+                ("Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", 24),
+                ("AMD EPYC 7742 64-Core Processor", 64),
+            ];
+            let (model, cores_per_socket) = models[rng.random_range(0..models.len())];
+            let model = model.to_string();
 
             let socket_count = 2;
-            let cores_per_socket = rng.random_range(16..32);
             let total_cores = socket_count * cores_per_socket;
             let total_threads = total_cores * 2;
 

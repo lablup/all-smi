@@ -240,10 +240,12 @@ mod tests {
         // Check for Apple-specific metrics
         assert!(response.contains("all_smi_ane_utilization"));
         assert!(response.contains("all_smi_ane_power_watts"));
-        assert!(response.contains("all_smi_thermal_pressure_level"));
-        // Apple CPU metrics are generated in the template
-        assert!(response.contains("core_type=\"performance\""));
-        assert!(response.contains("core_type=\"efficiency\""));
+        assert!(response.contains("all_smi_thermal_pressure_info"));
+        // Apple CPU metrics follow the macOS reader: P/E counts and
+        // per-core rows tagged with the tier letter.
+        assert!(response.contains("all_smi_cpu_p_core_count"));
+        assert!(response.contains("core_type=\"P\""));
+        assert!(response.contains("core_type=\"E\""));
         assert!(response.contains("all_smi_cpu_utilization"));
     }
 

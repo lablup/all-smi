@@ -1,95 +1,155 @@
-# HELP all_smi_gpu_utilization GPU utilization percentage
+# HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", gpu_index="0"} 84.33
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", gpu_index="1"} 86.44
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", gpu_index="2"} 41.33
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", gpu_index="3"} 81.76
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", gpu_index="4"} 54.82
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", gpu_index="5"} 43.46
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", gpu_index="6"} 51.26
-all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", gpu_index="7"} 28.11
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc0", gpu_index="0"} 26.48
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc1", gpu_index="1"} 38.57
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc2", gpu_index="2"} 67.82
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc3", gpu_index="3"} 86.98
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc4", gpu_index="4"} 50.61
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc5", gpu_index="5"} 52.68
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc6", gpu_index="6"} 63.37
+all_smi_gpu_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc7", gpu_index="7"} 84.42
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", gpu_index="0"} 8495185951
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", gpu_index="1"} 14592515028
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", gpu_index="2"} 4361084719
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", gpu_index="3"} 17550159145
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", gpu_index="4"} 20600342717
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", gpu_index="5"} 7937434186
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", gpu_index="6"} 15272600600
-all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", gpu_index="7"} 24061432653
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc0", gpu_index="0"} 3622437750
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc1", gpu_index="1"} 13066457150
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc2", gpu_index="2"} 7840508314
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc3", gpu_index="3"} 11201264223
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc4", gpu_index="4"} 16479537654
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc5", gpu_index="5"} 34043068
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc6", gpu_index="6"} 15153728454
+all_smi_gpu_memory_used_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc7", gpu_index="7"} 13136731628
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", gpu_index="0"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", gpu_index="1"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", gpu_index="2"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", gpu_index="3"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", gpu_index="4"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", gpu_index="5"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", gpu_index="6"} 25769803776
-all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", gpu_index="7"} 25769803776
-# HELP all_smi_neuron_device_index Driver enumeration index of the Neuron device
-# TYPE all_smi_neuron_device_index gauge
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", npu_index="0"} 0
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", npu_index="1"} 0
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", npu_index="2"} 1
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", npu_index="3"} 1
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", npu_index="4"} 2
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", npu_index="5"} 2
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", npu_index="6"} 3
-all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", npu_index="7"} 3
-# HELP all_smi_neuron_core_index Global flat NeuronCore index
-# TYPE all_smi_neuron_core_index gauge
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", npu_index="0"} 0
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", npu_index="1"} 1
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", npu_index="2"} 2
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", npu_index="3"} 3
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", npu_index="4"} 4
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", npu_index="5"} 5
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", npu_index="6"} 6
-all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", npu_index="7"} 7
-# HELP all_smi_neuron_core_count NeuronCores on the parent Neuron device
-# TYPE all_smi_neuron_core_count gauge
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", npu_index="0"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", npu_index="1"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", npu_index="2"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", npu_index="3"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", npu_index="4"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", npu_index="5"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", npu_index="6"} 2
-all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", npu_index="7"} 2
-# HELP all_smi_neuron_device_memory_bytes HBM on the parent Neuron device in bytes
-# TYPE all_smi_neuron_device_memory_bytes gauge
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", npu_index="0"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", npu_index="1"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", npu_index="2"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", npu_index="3"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", npu_index="4"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", npu_index="5"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", npu_index="6"} 34359738368
-all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", npu_index="7"} 34359738368
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc0", gpu_index="0"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc1", gpu_index="1"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc2", gpu_index="2"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc3", gpu_index="3"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc4", gpu_index="4"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc5", gpu_index="5"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc6", gpu_index="6"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc7", gpu_index="7"} 17179869184
+# HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
+# TYPE all_smi_ane_utilization gauge
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc0", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc1", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc2", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc3", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc4", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc5", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc6", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc7", gpu_index="7"} 0
+# HELP all_smi_gpu_info GPU/NPU device information
+# TYPE all_smi_gpu_info gauge
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc0", gpu_index="0", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="0", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="0", neuroncore_local_index="0", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:00:1e.0", serial_number="6a90cb1fe1da5776", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-6a90cb1fe1da5776-nc1", gpu_index="1", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="0", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="1", neuroncore_local_index="1", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:00:1e.0", serial_number="6a90cb1fe1da5776", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc2", gpu_index="2", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="1", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="2", neuroncore_local_index="0", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:01:1e.0", serial_number="a6f3a4d8b9171009", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a6f3a4d8b9171009-nc3", gpu_index="3", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="1", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="3", neuroncore_local_index="1", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:01:1e.0", serial_number="a6f3a4d8b9171009", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc4", gpu_index="4", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="2", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="4", neuroncore_local_index="0", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:02:1e.0", serial_number="a1a445d9fee1742a", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-a1a445d9fee1742a-nc5", gpu_index="5", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="2", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="5", neuroncore_local_index="1", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:02:1e.0", serial_number="a1a445d9fee1742a", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc6", gpu_index="6", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="3", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="6", neuroncore_local_index="0", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:03:1e.0", serial_number="e9f1e998276e400a", utilization_source="neuron-monitor"} 1
+all_smi_gpu_info{gpu="AWS Trainium1", instance="node-0001", gpu_uuid="neuron-e9f1e998276e400a-nc7", gpu_index="7", type="NPU", architecture="NDv2", cpu_affinity="0-7", device_memory_bytes="34359738368", device_name="Trainium1", driver_version="2.26.5.0", instance_type="Trn1", logical_neuroncore_config="1", memory_usage_source="sysfs", neuron_device_index="3", neuron_device_type="trainium", neuron_device_version="v2", neuron_version="2.26.5.0", neuroncore_count="2", neuroncore_index="7", neuroncore_local_index="1", neuroncore_version="v2", numa_node="-1", pci_bdf="0000:03:1e.0", serial_number="e9f1e998276e400a", utilization_source="neuron-monitor"} 1
+# HELP all_smi_neuron_device_info AWS Neuron device identity
+# TYPE all_smi_neuron_device_info gauge
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0", bdf="0000:00:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1", bdf="0000:00:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2", bdf="0000:01:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3", bdf="0000:01:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4", bdf="0000:02:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5", bdf="0000:02:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6", bdf="0000:03:1e.0"} 1
+all_smi_neuron_device_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7", bdf="0000:03:1e.0"} 1
+# HELP all_smi_neuron_serial_info AWS Neuron device identity
+# TYPE all_smi_neuron_serial_info gauge
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0", serial_number="6a90cb1fe1da5776"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1", serial_number="6a90cb1fe1da5776"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2", serial_number="a6f3a4d8b9171009"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3", serial_number="a6f3a4d8b9171009"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4", serial_number="a1a445d9fee1742a"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5", serial_number="a1a445d9fee1742a"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6", serial_number="e9f1e998276e400a"} 1
+all_smi_neuron_serial_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7", serial_number="e9f1e998276e400a"} 1
+# HELP all_smi_neuron_arch_info AWS Neuron device identity
+# TYPE all_smi_neuron_arch_info gauge
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6", architecture="NDv2"} 1
+all_smi_neuron_arch_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7", architecture="NDv2"} 1
+# HELP all_smi_neuron_instance_info AWS Neuron device identity
+# TYPE all_smi_neuron_instance_info gauge
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6", instance_type="Trn1"} 1
+all_smi_neuron_instance_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7", instance_type="Trn1"} 1
 # HELP all_smi_neuron_driver_info AWS Neuron kernel driver version
 # TYPE all_smi_neuron_driver_info gauge
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="2FC6DAAD-8FA5-B4EF-26F9-096175D0DD7E", npu_index="0", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="7EA3FA3E-AA95-4DCA-CC55-8FD76FC3923C", npu_index="1", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="4214790A-EA6E-90D2-C434-E1B2921DD8A6", npu_index="2", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="A3AA8B8F-F935-9EC8-9A16-F4C2AE611E34", npu_index="3", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="7F15A7EE-FA4A-4906-75E0-A77F8492B58C", npu_index="4", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="A75CA3B8-FC4B-1D0A-CCD0-F844DEBE3AAF", npu_index="5", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="A5DDDE3B-799F-4F1C-D516-3AE97DBFBBE1", npu_index="6", version="2.26.5.0"} 1
-all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="1E13A5AE-CEC4-018C-04D7-EA0B064E833C", npu_index="7", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6", version="2.26.5.0"} 1
+all_smi_neuron_driver_info{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7", version="2.26.5.0"} 1
+# HELP all_smi_neuron_device_index Driver enumeration index of the Neuron device
+# TYPE all_smi_neuron_device_index gauge
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0"} 0
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1"} 0
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2"} 1
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3"} 1
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4"} 2
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5"} 2
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6"} 3
+all_smi_neuron_device_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7"} 3
+# HELP all_smi_neuron_core_index Global flat NeuronCore index
+# TYPE all_smi_neuron_core_index gauge
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0"} 0
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1"} 1
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2"} 2
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3"} 3
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4"} 4
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5"} 5
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6"} 6
+all_smi_neuron_core_index{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7"} 7
+# HELP all_smi_neuron_core_count NeuronCores on the parent Neuron device
+# TYPE all_smi_neuron_core_count gauge
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6"} 2
+all_smi_neuron_core_count{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7"} 2
+# HELP all_smi_neuron_device_memory_bytes HBM on the parent Neuron device in bytes
+# TYPE all_smi_neuron_device_memory_bytes gauge
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc0", npu_index="0"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-6a90cb1fe1da5776-nc1", npu_index="1"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc2", npu_index="2"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a6f3a4d8b9171009-nc3", npu_index="3"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc4", npu_index="4"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-a1a445d9fee1742a-nc5", npu_index="5"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc6", npu_index="6"} 34359738368
+all_smi_neuron_device_memory_bytes{npu="AWS Trainium1", instance="node-0001", npu_uuid="neuron-e9f1e998276e400a-nc7", npu_index="7"} 34359738368
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 87.92
+all_smi_cpu_utilization{instance="node-0001"} 16.81
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
 all_smi_cpu_core_count{instance="node-0001"} 128
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 50
+all_smi_cpu_temperature_celsius{instance="node-0001"} 51
 # HELP all_smi_memory_used_bytes System memory used in bytes
 # TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 295916116895
+all_smi_memory_used_bytes{instance="node-0001"} 321646829023
 # HELP all_smi_memory_total_bytes System memory total in bytes
 # TYPE all_smi_memory_total_bytes gauge
 all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
@@ -98,13 +158,13 @@ all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
 all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 595549088562
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 300390224904
 # HELP all_smi_disk_utilization_percent Disk utilization percentage
 # TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 45.84
+all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 72.68
 # HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
 # TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 69268655
+all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 14308772
 # HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
 # TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 23774034
+all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 4022914

@@ -212,8 +212,11 @@ pub async fn start_servers(args: Args) -> Result<()> {
             }
             PlatformType::Furiosa => crate::mock::constants::DEFAULT_FURIOSA_NAME.to_string(),
             PlatformType::Neuron => crate::mock::constants::DEFAULT_NEURON_NAME.to_string(),
+            PlatformType::Rebellions => crate::mock::constants::DEFAULT_REBELLIONS_NAME.to_string(),
             PlatformType::AmdGpu => crate::mock::constants::DEFAULT_AMD_GPU_NAME.to_string(),
+            PlatformType::Gaudi => crate::mock::constants::DEFAULT_GAUDI_NAME.to_string(),
             PlatformType::Intel => crate::mock::constants::DEFAULT_INTEL_GPU_NAME.to_string(),
+            PlatformType::Jetson => crate::mock::constants::DEFAULT_JETSON_NAME.to_string(),
             _ => args.gpu_name.clone(),
         }
     } else {

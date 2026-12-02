@@ -26,108 +26,140 @@ use crate::mock::metrics::GpuMetrics;
 /// Environment variable that gates MIG emission in mock responses.
 pub const MIG_ENV_VAR: &str = "ALL_SMI_MOCK_MIG";
 
-/// Realistic MIG profiles spanning the full A100/H100 spectrum. The choice
-/// of 5 instances per GPU (1+2+3+1=7-slot equivalent) matches a typical
-/// "1g.5gb x4 + 3g.20gb x1" partitioning that fills an A100. This is one of
-/// the configurations the issue asked for; switching profiles at runtime
-/// can be done by adjusting the `MIG_PROFILES` slice below.
-const MIG_PROFILES: &[(u32, u64, &str)] = &[
-    // (instance_id, fb_total_bytes, profile_name)
-    (0, 5 * (1 << 30), "1g.5gb"),
-    (1, 5 * (1 << 30), "1g.5gb"),
-    (2, 10 * (1 << 30), "2g.10gb"),
-    (3, 20 * (1 << 30), "3g.20gb"),
-    (4, 40 * (1 << 30), "7g.40gb"),
-];
+/// The MIG layout every mock GPU is partitioned into, as
+/// `(compute slices, memory eighths)`: one 3g, one 2g and two 1g instances.
+/// That fills all 7 compute slices and all 8 memory slices of an
+/// A100 / H100 / B200, the way `3g.40gb + 2g.20gb + 1g.10gb x2` fills an
+/// H100 80GB. Profile names and memory sizes follow the board's memory.
+const MIG_LAYOUT: &[(u32, u64)] = &[(3, 4), (2, 2), (1, 1), (1, 1)];
 
-/// Append MIG metric families to the NVIDIA mock template when the feature
-/// is enabled via [`MIG_ENV_VAR`]. No-op on bare-metal mocks.
-pub fn maybe_add_mig_template(
+/// One provisioned MIG instance of a mock GPU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MigSlot {
+    /// NVML slot index, the `mig_instance` label.
+    slot: usize,
+    /// Profile name as NVML spells it (`3g.40gb`).
+    profile: String,
+    /// Framebuffer carve-out in bytes.
+    memory_total_bytes: u64,
+}
+
+/// The [`MIG_LAYOUT`] instances for a GPU with `memory_total_bytes`.
+fn mig_slots(memory_total_bytes: u64) -> Vec<MigSlot> {
+    let eighth = memory_total_bytes / 8;
+    let eighth_gib = (eighth as f64 / f64::from(1u32 << 30)).round() as u64;
+    MIG_LAYOUT
+        .iter()
+        .enumerate()
+        .map(|(slot, &(compute, eighths))| MigSlot {
+            slot,
+            profile: format!("{compute}g.{}gb", eighth_gib * eighths),
+            memory_total_bytes: eighth * eighths,
+        })
+        .collect()
+}
+
+/// `all_smi_gpu_mig_mode` for every GPU: `1` with MIG enabled, `0` without.
+/// The MIG reader reports every board whose `mig_mode()` answers, so a
+/// MIG-capable GPU with MIG off still has this row.
+pub fn add_mig_mode_rows(
     template: &mut String,
     instance_name: &str,
     gpu_name: &str,
     gpus: &[GpuMetrics],
+    enabled: bool,
 ) {
-    if !is_mig_enabled() {
-        return;
+    template.push_str(
+        "# HELP all_smi_gpu_mig_mode NVIDIA MIG mode (1=enabled, 0=disabled) per parent GPU\n",
+    );
+    template.push_str("# TYPE all_smi_gpu_mig_mode gauge\n");
+    let mode = u8::from(enabled);
+    for (i, gpu) in gpus.iter().enumerate() {
+        let labels = format!(
+            "gpu_index=\"{i}\", gpu_uuid=\"{}\", gpu=\"{gpu_name}\", instance=\"{instance_name}\", host=\"{instance_name}\"",
+            gpu.uuid
+        );
+        template.push_str(&format!("all_smi_gpu_mig_mode{{{labels}}} {mode}\n"));
     }
-    add_mig_template(template, instance_name, gpu_name, gpus);
 }
 
-/// Append MIG metric families unconditionally. Exposed for unit tests.
+/// Append MIG metric families unconditionally: MIG mode 1 on every GPU and
+/// the [`MIG_LAYOUT`] instances under each. Exposed for unit tests.
 pub fn add_mig_template(
     template: &mut String,
     instance_name: &str,
     gpu_name: &str,
     gpus: &[GpuMetrics],
 ) {
-    // Host-level: gpu_mig_mode --------------------------------------------
-    template.push_str(
-        "# HELP all_smi_gpu_mig_mode NVIDIA MIG mode (1=enabled, 0=disabled) per parent GPU\n",
-    );
-    template.push_str("# TYPE all_smi_gpu_mig_mode gauge\n");
-    for (i, gpu) in gpus.iter().enumerate() {
-        let labels = format!(
-            "gpu_index=\"{i}\", gpu_uuid=\"{}\", gpu=\"{gpu_name}\", instance=\"{instance_name}\", host=\"{instance_name}\"",
-            gpu.uuid
-        );
-        template.push_str(&format!("all_smi_gpu_mig_mode{{{labels}}} 1\n"));
-    }
+    add_mig_mode_rows(template, instance_name, gpu_name, gpus, true);
 
-    // Per-instance metrics -------------------------------------------------
     template.push_str(
         "# HELP all_smi_mig_instance_utilization_gpu Per-MIG-instance GPU SM utilization percentage (0-100)\n",
     );
     template.push_str("# TYPE all_smi_mig_instance_utilization_gpu gauge\n");
-    emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
-        format!(
-            "all_smi_mig_instance_utilization_gpu{{{}}} {{{{MIG_UTIL_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
-        )
-    });
+    emit_instance_family(
+        template,
+        instance_name,
+        gpu_name,
+        gpus,
+        |i, slot, labels| {
+            format!(
+                "all_smi_mig_instance_utilization_gpu{{{labels}}} {{{{MIG_UTIL_{i}_{}}}}}\n",
+                slot.slot
+            )
+        },
+    );
 
     template.push_str(
         "# HELP all_smi_mig_instance_utilization_memory Per-MIG-instance memory bandwidth utilization percentage (0-100)\n",
     );
     template.push_str("# TYPE all_smi_mig_instance_utilization_memory gauge\n");
-    emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
-        format!(
-            "all_smi_mig_instance_utilization_memory{{{}}} {{{{MIG_MEMUTIL_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
-        )
-    });
+    emit_instance_family(
+        template,
+        instance_name,
+        gpu_name,
+        gpus,
+        |i, slot, labels| {
+            format!(
+                "all_smi_mig_instance_utilization_memory{{{labels}}} {{{{MIG_MEMUTIL_{i}_{}}}}}\n",
+                slot.slot
+            )
+        },
+    );
 
     template.push_str(
-        "# HELP all_smi_mig_instance_memory_used_bytes Per-MIG-instance framebuffer memory used\n",
+        "# HELP all_smi_mig_instance_memory_used_bytes Per-MIG-instance framebuffer memory used in bytes\n",
     );
     template.push_str("# TYPE all_smi_mig_instance_memory_used_bytes gauge\n");
-    emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
-        format!(
-            "all_smi_mig_instance_memory_used_bytes{{{}}} {{{{MIG_MEMUSED_{i}_{j}}}}}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid)
-        )
-    });
+    emit_instance_family(
+        template,
+        instance_name,
+        gpu_name,
+        gpus,
+        |i, slot, labels| {
+            format!(
+                "all_smi_mig_instance_memory_used_bytes{{{labels}}} {{{{MIG_MEMUSED_{i}_{}}}}}\n",
+                slot.slot
+            )
+        },
+    );
 
     template.push_str(
-        "# HELP all_smi_mig_instance_memory_total_bytes Per-MIG-instance framebuffer total carve-out\n",
+        "# HELP all_smi_mig_instance_memory_total_bytes Per-MIG-instance framebuffer memory total carve-out in bytes\n",
     );
     template.push_str("# TYPE all_smi_mig_instance_memory_total_bytes gauge\n");
-    emit_instance_family(template, instance_name, gpu_name, gpus, |i, j| {
-        format!(
-            "all_smi_mig_instance_memory_total_bytes{{{}}} {}\n",
-            format_instance_labels(i, j, instance_name, gpu_name, &gpus[i].uuid),
-            MIG_PROFILES[j].1
-        )
-    });
-}
-
-/// Replace per-instance MIG placeholders with synthetic values. Call from
-/// the NVIDIA response renderer after the regular metric substitutions.
-pub fn maybe_render_mig_response(response: String, gpus: &[GpuMetrics]) -> String {
-    if !is_mig_enabled() {
-        return response;
-    }
-    render_mig_response(response, gpus)
+    emit_instance_family(
+        template,
+        instance_name,
+        gpu_name,
+        gpus,
+        |_, slot, labels| {
+            format!(
+                "all_smi_mig_instance_memory_total_bytes{{{labels}}} {}\n",
+                slot.memory_total_bytes
+            )
+        },
+    );
 }
 
 /// Unconditional renderer; used by tests.
@@ -135,11 +167,9 @@ pub fn render_mig_response(mut response: String, gpus: &[GpuMetrics]) -> String 
     use rand::{RngExt, rng};
     let mut rng = rng();
 
-    for (i, _gpu) in gpus.iter().enumerate() {
-        for (j, &(_, fb_total, _)) in MIG_PROFILES.iter().enumerate() {
-            // Active instances get realistic utilization + memory footprint;
-            // a small fraction stay idle to exercise the "no util reported"
-            // path on the consumer side.
+    for (i, gpu) in gpus.iter().enumerate() {
+        for slot in mig_slots(gpu.memory_total_bytes) {
+            let fb_total = slot.memory_total_bytes;
             let active = rng.random_bool(0.7);
             let util = if active {
                 rng.random_range(10..90_u32)
@@ -151,11 +181,22 @@ pub fn render_mig_response(mut response: String, gpus: &[GpuMetrics]) -> String 
             } else {
                 0
             };
-            let used = if active {
-                rng.random_range((fb_total / 10)..(fb_total * 9 / 10))
+            // An instance holds part of what the parent GPU reports used, in
+            // proportion to its carve-out, so the instances never add up to
+            // more than the parent.
+            let share = if gpu.memory_total_bytes == 0 {
+                0
+            } else {
+                (u128::from(gpu.memory_used_bytes.min(gpu.memory_total_bytes))
+                    * u128::from(fb_total)
+                    / u128::from(gpu.memory_total_bytes)) as u64
+            };
+            let used = if active && share >= 2 {
+                rng.random_range((share / 2)..=share)
             } else {
                 0
             };
+            let j = slot.slot;
 
             response = response
                 .replace(&format!("{{{{MIG_UTIL_{i}_{j}}}}}"), &util.to_string())
@@ -179,30 +220,31 @@ pub fn is_mig_enabled() -> bool {
 
 fn format_instance_labels(
     i: usize,
-    j: usize,
+    slot: &MigSlot,
     instance_name: &str,
     gpu_name: &str,
     gpu_uuid: &str,
 ) -> String {
-    let (mig_instance, _, profile) = MIG_PROFILES[j];
-    // Synthesize plausible IDs: gi=mig_instance+1, ci=0 (single compute slice).
+    let mig_instance = slot.slot;
+    let profile = &slot.profile;
     let gi = mig_instance + 1;
     let ci = 0_u32;
     format!(
-        "gpu_index=\"{i}\", gpu_uuid=\"{gpu_uuid}\", gpu=\"{gpu_name}\", instance=\"{instance_name}\", host=\"{instance_name}\", mig_instance=\"{mig_instance}\", mig_uuid=\"MIG-mock-{i}-{j}\", mig_profile=\"{profile}\", gpu_instance_id=\"{gi}\", compute_instance_id=\"{ci}\""
+        "gpu_index=\"{i}\", gpu_uuid=\"{gpu_uuid}\", gpu=\"{gpu_name}\", instance=\"{instance_name}\", host=\"{instance_name}\", mig_instance=\"{mig_instance}\", mig_uuid=\"MIG-mock-{i}-{mig_instance}\", mig_profile=\"{profile}\", gpu_instance_id=\"{gi}\", compute_instance_id=\"{ci}\""
     )
 }
 
 fn emit_instance_family(
     template: &mut String,
-    _instance_name: &str,
-    _gpu_name: &str,
+    instance_name: &str,
+    gpu_name: &str,
     gpus: &[GpuMetrics],
-    render_line: impl Fn(usize, usize) -> String,
+    render_line: impl Fn(usize, &MigSlot, &str) -> String,
 ) {
-    for i in 0..gpus.len() {
-        for j in 0..MIG_PROFILES.len() {
-            template.push_str(&render_line(i, j));
+    for (i, gpu) in gpus.iter().enumerate() {
+        for slot in mig_slots(gpu.memory_total_bytes) {
+            let labels = format_instance_labels(i, &slot, instance_name, gpu_name, &gpu.uuid);
+            template.push_str(&render_line(i, &slot, &labels));
         }
     }
 }
@@ -246,25 +288,63 @@ mod tests {
     fn template_uses_expected_instance_labels() {
         let gpus = vec![fake_gpu("GPU-7")];
         let mut template = String::new();
-        add_mig_template(&mut template, "node-42", "NVIDIA A100", &gpus);
+        add_mig_template(&mut template, "node-42", "NVIDIA H100 80GB HBM3", &gpus);
         assert!(template.contains("host=\"node-42\""));
         assert!(template.contains("gpu_uuid=\"GPU-7\""));
         assert!(template.contains("mig_instance=\"0\""));
         assert!(template.contains("mig_uuid=\"MIG-mock-0-0\""));
-        assert!(template.contains("mig_profile=\"1g.5gb\""));
+        assert!(template.contains("mig_profile=\"3g.40gb\""));
     }
 
     #[test]
-    fn template_emits_one_row_per_profile_per_gpu() {
+    fn template_emits_one_row_per_instance_per_gpu() {
         let gpus = vec![fake_gpu("GPU-1"), fake_gpu("GPU-2")];
         let mut template = String::new();
         add_mig_template(&mut template, "node", "NVIDIA A100", &gpus);
 
-        // 2 GPUs * 5 profiles = 10 placeholder rows in the utilization family.
         let count = template
             .matches("all_smi_mig_instance_utilization_gpu{")
             .count();
-        assert_eq!(count, 10);
+        assert_eq!(count, 2 * MIG_LAYOUT.len());
+    }
+
+    /// The layout is one a real board can hold: at most 7 compute slices,
+    /// and the carve-outs add up to no more than the GPU's memory.
+    #[test]
+    fn layout_fits_the_board() {
+        let compute: u32 = MIG_LAYOUT.iter().map(|(c, _)| c).sum();
+        assert!(compute <= 7);
+        let total = 80 * (1u64 << 30);
+        let slots = mig_slots(total);
+        let carved: u64 = slots.iter().map(|s| s.memory_total_bytes).sum();
+        assert!(carved <= total);
+        let names: Vec<&str> = slots.iter().map(|s| s.profile.as_str()).collect();
+        assert_eq!(names, vec!["3g.40gb", "2g.20gb", "1g.10gb", "1g.10gb"]);
+    }
+
+    #[test]
+    fn mode_rows_follow_the_enabled_flag() {
+        let gpus = vec![fake_gpu("GPU-1")];
+        let mut template = String::new();
+        add_mig_mode_rows(&mut template, "node", "NVIDIA H100", &gpus, false);
+        assert!(template.contains("all_smi_gpu_mig_mode{"));
+        assert!(template.trim_end().ends_with(" 0"));
+        assert!(!template.contains("all_smi_mig_instance_"));
+    }
+
+    /// The instances' memory use never exceeds the parent GPU's.
+    #[test]
+    fn instance_memory_fits_inside_the_parent_use() {
+        let gpus = vec![fake_gpu("GPU-1")];
+        let mut template = String::new();
+        add_mig_template(&mut template, "node", "NVIDIA H100", &gpus);
+        let rendered = render_mig_response(template, &gpus);
+        let used: u64 = rendered
+            .lines()
+            .filter(|l| l.starts_with("all_smi_mig_instance_memory_used_bytes{"))
+            .map(|l| l.rsplit(' ').next().unwrap().parse::<u64>().unwrap())
+            .sum();
+        assert!(used <= gpus[0].memory_used_bytes, "{used}");
     }
 
     #[test]
@@ -283,24 +363,25 @@ mod tests {
     #[test]
     fn is_mig_enabled_reflects_env_var() {
         let prior = std::env::var(MIG_ENV_VAR).ok();
-        // SAFETY: Single-threaded test harness for this specific test; env
-        // mutation is confined to this scope. Same rationale as the vGPU
-        // mock's `is_vgpu_enabled_reflects_env_var` test.
+        // SAFETY: test-only env mutation; only this test writes the variable.
         unsafe {
             std::env::remove_var(MIG_ENV_VAR);
         }
         assert!(!is_mig_enabled());
 
+        // SAFETY: see above.
         unsafe {
             std::env::set_var(MIG_ENV_VAR, "1");
         }
         assert!(is_mig_enabled());
 
+        // SAFETY: see above.
         unsafe {
             std::env::set_var(MIG_ENV_VAR, "");
         }
         assert!(!is_mig_enabled());
 
+        // SAFETY: see above.
         unsafe {
             match prior {
                 Some(v) => std::env::set_var(MIG_ENV_VAR, v),

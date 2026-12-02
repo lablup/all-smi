@@ -14,21 +14,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Topology mock template — synthesizes a DGX-style topology graph so
-//! the Topology tab can be exercised without real NVIDIA hardware.
+//! Topology mock template: synthesizes an HGX-style topology so the
+//! Topology tab can be exercised without real NVIDIA hardware.
 //!
 //! Gated by [`TOPOLOGY_ENV_VAR`] (`ALL_SMI_MOCK_TOPOLOGY=1`). When
-//! enabled, produces:
+//! enabled, produces the two families `HardwareMetricExporter` writes for
+//! the topology:
 //!
-//! * `numa_node_id`: GPUs 0–3 → NUMA 0, GPUs 4–7 → NUMA 1.
-//! * `nvlink_remote_device_type`: 7 GPU-to-GPU links per GPU (full mesh
-//!   inside the node) plus 1 GPU-to-switch link per GPU — 64 total
-//!   links across 8 GPUs, mirroring the DGX H100/H200 layout.
-//! * `bandwidth_mb_s`: 50 000 MB/s (≈50 GB/s) — NvLink 5 speed.
+//! * `all_smi_gpu_numa_node_id`: the first half of the GPUs on NUMA 0, the
+//!   rest on NUMA 1, as on a two-socket HGX host.
+//! * `all_smi_nvlink_remote_device_type`: one row per active link, every
+//!   link to an NvSwitch (the HGX layout), [`LINKS_PER_GPU`] links per GPU.
 //!
-//! Unlike the legacy `ALL_SMI_MOCK_HARDWARE_DETAILS` gate, this template
-//! targets exactly what the Topology tab needs so operators can enable
-//! it independently of the broader hardware-detail mock.
+//! The NvLink rows carry no `bandwidth_mb_s` label: the NVML reader never
+//! fills the per-link bandwidth, so a real host never serves it, and the
+//! Topology tab falls back to its generic `NV` label.
+//!
+//! The NVIDIA template calls [`add_numa_rows`] and [`add_nvlink_rows`] for
+//! both this switch and `ALL_SMI_MOCK_HARDWARE_DETAILS`, so the two share one
+//! source and each family is emitted once.
 
 use crate::mock::metrics::GpuMetrics;
 
@@ -42,34 +46,20 @@ pub fn is_topology_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// Number of links per GPU in the synthetic DGX topology: 7 direct GPU
-/// remotes (full mesh) + 1 switch remote = 8 links. NvSwitch overlay on
-/// top of the full mesh keeps the graph legend honest.
-pub const LINKS_PER_GPU: u32 = 8;
+/// Active NvLinks per GPU on an HGX H100 / B200 board, every one to an
+/// NvSwitch. NVML caps the link count at 18 (`NVML_NVLINK_MAX_LINKS`).
+pub const LINKS_PER_GPU: u32 = 18;
 
-/// Per-link bandwidth hint in MB/s used by the mock template. 50 000
-/// MB/s (≈50 GB/s) maps to the NvLink-5 tier in the edge classifier,
-/// which yields "NV5" labels in the graph and matrix.
-pub const LINK_BANDWIDTH_MB_S: u32 = 50_000;
-
-/// Append topology-specific metric rows to the template when the env
-/// var is set. No-op otherwise so the default mock output is unchanged.
-pub fn maybe_add_topology_template(
-    template: &mut String,
-    gpu_name: &str,
-    instance_name: &str,
-    gpus: &[GpuMetrics],
-) {
-    if !is_topology_enabled() {
-        return;
-    }
-    add_topology_template(template, gpu_name, instance_name, gpus);
+fn base_labels(gpu_name: &str, instance_name: &str, i: usize, gpu: &GpuMetrics) -> String {
+    format!(
+        "gpu=\"{gpu_name}\", instance=\"{instance_name}\", gpu_uuid=\"{}\", gpu_index=\"{i}\"",
+        gpu.uuid
+    )
 }
 
-/// Append the DGX-like topology rows unconditionally. Split out so
-/// tests can exercise the emission without racing on the shared
-/// `ALL_SMI_MOCK_TOPOLOGY` env var.
-pub fn add_topology_template(
+/// `all_smi_gpu_numa_node_id`: the first half of the GPUs on NUMA 0, the
+/// rest on NUMA 1. No-op for an empty GPU list.
+pub fn add_numa_rows(
     template: &mut String,
     gpu_name: &str,
     instance_name: &str,
@@ -78,46 +68,44 @@ pub fn add_topology_template(
     if gpus.is_empty() {
         return;
     }
-
-    // --- NUMA node id: GPUs 0..mid go to NUMA 0, rest to NUMA 1. ---
-    // Two-NUMA split mirrors the typical DGX H100 layout; a single-NUMA
-    // layout tests the graceful-degradation path in the graph renderer.
-    template.push_str("# HELP all_smi_gpu_numa_node_id NUMA node the GPU is attached to\n");
+    template.push_str(
+        "# HELP all_smi_gpu_numa_node_id NUMA node the GPU is attached to (metric is omitted \
+         when the host has no NUMA topology or the driver does not report one)\n",
+    );
     template.push_str("# TYPE all_smi_gpu_numa_node_id gauge\n");
     let mid = gpus.len() / 2;
     for (i, gpu) in gpus.iter().enumerate() {
         let numa = if i < mid { 0 } else { 1 };
-        let labels = format!(
-            "gpu=\"{gpu_name}\", instance=\"{instance_name}\", gpu_uuid=\"{}\", gpu_index=\"{i}\"",
-            gpu.uuid
-        );
+        let labels = base_labels(gpu_name, instance_name, i, gpu);
         template.push_str(&format!("all_smi_gpu_numa_node_id{{{labels}}} {numa}\n"));
     }
+}
 
-    // --- NvLink topology: 7 GPU + 1 switch link per GPU. ---
+/// `all_smi_nvlink_remote_device_type`: `links_per_gpu` active links per
+/// GPU, every one to an NvSwitch. No-op for an empty GPU list or no links.
+pub fn add_nvlink_rows(
+    template: &mut String,
+    gpu_name: &str,
+    instance_name: &str,
+    gpus: &[GpuMetrics],
+    links_per_gpu: u32,
+) {
+    if gpus.is_empty() || links_per_gpu == 0 {
+        return;
+    }
     template.push_str(
         "# HELP all_smi_nvlink_remote_device_type NvLink remote endpoint classification per \
          active link. Value is always 1; classification is carried in the `remote_type` label \
          (gpu / switch / ibmnpu / unknown). Optional `bandwidth_mb_s` label carries the \
-         per-link bandwidth hint used by the topology tab's NVn classifier.\n",
+         per-link bandwidth hint used by the topology tab's NVn classifier (omitted when the \
+         driver does not report it).\n",
     );
     template.push_str("# TYPE all_smi_nvlink_remote_device_type gauge\n");
-
     for (i, gpu) in gpus.iter().enumerate() {
-        for link in 0..LINKS_PER_GPU {
-            let remote_type = if link == LINKS_PER_GPU - 1 {
-                "switch"
-            } else {
-                "gpu"
-            };
-            let labels = format!(
-                "gpu=\"{gpu_name}\", instance=\"{instance_name}\", gpu_uuid=\"{}\", \
-                 gpu_index=\"{i}\", link_index=\"{link}\", remote_type=\"{remote_type}\", \
-                 bandwidth_mb_s=\"{LINK_BANDWIDTH_MB_S}\"",
-                gpu.uuid
-            );
+        let labels = base_labels(gpu_name, instance_name, i, gpu);
+        for link in 0..links_per_gpu {
             template.push_str(&format!(
-                "all_smi_nvlink_remote_device_type{{{labels}}} 1\n"
+                "all_smi_nvlink_remote_device_type{{{labels}, link_index=\"{link}\", remote_type=\"switch\"}} 1\n"
             ));
         }
     }
@@ -144,6 +132,16 @@ mod tests {
             .collect()
     }
 
+    fn add_topology_template(
+        out: &mut String,
+        gpu_name: &str,
+        instance_name: &str,
+        gpus: &[GpuMetrics],
+    ) {
+        add_numa_rows(out, gpu_name, instance_name, gpus);
+        add_nvlink_rows(out, gpu_name, instance_name, gpus, LINKS_PER_GPU);
+    }
+
     // Env-var-driven tests are intentionally omitted because rust-test
     // parallelism races on `std::env::set_var`. The gating behaviour
     // is a one-line check (`is_topology_enabled`) and is exercised
@@ -157,14 +155,29 @@ mod tests {
             out.contains("all_smi_gpu_numa_node_id"),
             "missing NUMA metric: {out}",
         );
-        // 8 GPUs * 8 links = 64 nvlink rows
-        let link_rows = out
+        // 8 GPUs * 18 links, every one to an NvSwitch.
+        let link_rows: Vec<&str> = out
             .lines()
             .filter(|l| l.starts_with("all_smi_nvlink_remote_device_type{"))
-            .count();
-        assert_eq!(link_rows, 64, "{out}");
-        assert!(out.contains("bandwidth_mb_s=\"50000\""), "{out}");
-        assert!(out.contains("remote_type=\"switch\""), "{out}");
+            .collect();
+        assert_eq!(link_rows.len(), 8 * 18, "{out}");
+        assert!(
+            link_rows
+                .iter()
+                .all(|l| l.ends_with("remote_type=\"switch\"} 1")),
+            "{out}"
+        );
+    }
+
+    /// The reader never fills the per-link bandwidth, so the label a real
+    /// host never serves stays out.
+    #[test]
+    fn nvlink_rows_carry_no_bandwidth_label() {
+        let mut out = String::new();
+        add_topology_template(&mut out, "NVIDIA H100", "mock-0", &mk_mock_gpus(2));
+        for line in out.lines().filter(|l| !l.starts_with('#')) {
+            assert!(!line.contains("bandwidth_mb_s"), "{line}");
+        }
     }
 
     #[test]

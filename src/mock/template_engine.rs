@@ -63,14 +63,15 @@ pub fn build_response_template(
             );
             let mut template = generator.build_apple_template(gpus, cpu, memory);
 
-            // Add disk metrics
+            // Disk, then chassis: the real exporter's family order.
             crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
+            generator.add_chassis_metrics(&mut template);
             template
         }
         PlatformType::Jetson => {
             let generator =
                 JetsonMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_jetson_template(gpus);
+            let mut template = generator.build_jetson_template(gpus, cpu);
 
             // Add disk metrics
             crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
@@ -137,8 +138,9 @@ pub fn build_response_template(
                 IntelGpuMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
             let mut template = generator.build_intel_template(gpus, cpu, memory);
 
-            // Add disk metrics
+            // Disk, then chassis: the real exporter's family order.
             crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
+            generator.add_chassis_metrics(&mut template);
             template
         }
         _ => {
@@ -165,7 +167,12 @@ pub fn render_response(
     platform: &PlatformType,
 ) -> String {
     let mut response = match platform {
-        PlatformType::Nvidia => {
+        // `--platform amd` (an NVIDIA GPU host with an AMD CPU) is built
+        // from the NVIDIA template by the fallback arm of
+        // `build_response_template`, so it must be rendered by the NVIDIA
+        // renderer too. It used to fall through to a catch-all that
+        // returned the template with every placeholder still in it.
+        PlatformType::Nvidia | PlatformType::Amd => {
             let generator = NvidiaMockGenerator::new(None, "".to_string());
             generator.render_nvidia_response(template, gpus, cpu, memory)
         }
@@ -175,7 +182,7 @@ pub fn render_response(
         }
         PlatformType::Jetson => {
             let generator = JetsonMockGenerator::new(None, "".to_string());
-            generator.render_jetson_response(template, gpus)
+            generator.render_jetson_response(template, gpus, cpu)
         }
         PlatformType::Tenstorrent => {
             let generator = TenstorrentMockGenerator::new(None, "".to_string());
@@ -205,7 +212,6 @@ pub fn render_response(
             let generator = IntelGpuMockGenerator::new(None, "".to_string());
             generator.render_intel_response(template, gpus, cpu, memory)
         }
-        _ => template.to_string(),
     };
 
     // Render CPU and memory metrics for platforms that don't handle them

@@ -1,104 +1,197 @@
-# HELP all_smi_gpu_utilization GPU utilization percentage
+# HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 41.83
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 18.80
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 58.26
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 46.53
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 41.46
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 63.23
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 82.88
-all_smi_gpu_utilization{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 84.42
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 44.94
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 81.79
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 24.41
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 37.21
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 27.01
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 43.67
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 15.27
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 37.22
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 184135509938
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 209733363215
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 198763728974
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 201640825509
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 225494534915
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 210277155501
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 246478694452
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 73217194538
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 61210477329
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 85885149849
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 150837630279
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 61088587970
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 162489677423
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 96644815949
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 174036282895
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 88609761702
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 309237645312
-all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 309237645312
-# HELP all_smi_gpu_temperature_celsius GPU temperature in celsius
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 205822885888
+all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 205822885888
+# HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 66
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 51
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 72
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 64
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 62
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 71
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 85
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 82
-# HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 46
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 53
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 43
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 45
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 45
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 48
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 41
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 45
+# HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 414.756
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 252.637
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 486.136
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 399.560
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 390.688
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 466.618
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 662.262
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 554.089
-# HELP all_smi_gpu_frequency_mhz GPU frequency in MHz
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 416
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 644
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 289
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 373
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 311
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 414
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 238
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 372
+# HELP all_smi_gpu_frequency_mhz GPU frequency in MHz (omitted when the device exposes no clock probe)
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 1490
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 1319
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 1596
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 1434
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 1389
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 1521
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 1769
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 1649
-# HELP all_smi_gpu_info GPU device information
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 1398
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 1730
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 1387
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 1433
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 1296
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 1554
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 1318
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 1439
+# HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
+# TYPE all_smi_ane_utilization gauge
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 0
+# HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-all_smi_gpu_info{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7", type="GPU", driver_version="30.10.1", rocm_version="7.0.2", lib_name="ROCm", lib_version="7.0.2"} 1
-# HELP all_smi_amd_rocm_version AMD ROCm version
-# TYPE all_smi_amd_rocm_version gauge
-all_smi_amd_rocm_version{instance="node-0001"} 1
-# HELP all_smi_gpu_fan_speed_rpm GPU fan speed in RPM
-# TYPE all_smi_gpu_fan_speed_rpm gauge
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="428A8115-84CB-BB67-298B-0B904D412E00", gpu_index="0"} 1271
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="79803882-1301-970B-4AE3-852520D6B3FD", gpu_index="1"} 1843
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DBFE951F-31B2-A330-C15B-236D154E8BEF", gpu_index="2"} 2077
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="D30901B5-2CC0-167F-325A-8D75408BC98A", gpu_index="3"} 1995
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="ADD49060-DEFB-3F4F-194E-D745656A3330", gpu_index="4"} 1457
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="7B07E298-8D2F-BEC2-910E-1C9CF2762A80", gpu_index="5"} 2201
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="DA9286F2-B4E8-B7B5-A8E9-3CFE0460AA01", gpu_index="6"} 2043
-all_smi_gpu_fan_speed_rpm{gpu="AMD Instinct MI355X 288GB HBM3", instance="node-0001", gpu_uuid="E75377E7-E8A4-6FA9-912D-B0FF402EF46D", gpu_index="7"} 2308
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:0c:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:0d:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:0e:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:0f:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:10:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:11:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:12:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+all_smi_gpu_info{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7", type="GPU", asic_name="GFX940/MI300", device_id="0x74a1", device_name="AMD Instinct MI300X", driver_version="3.61.0", lib_name="ROCm", lib_version="7.0.2", max_dpm_link="Gen5 x16", max_gpu_link="Gen5 x16", max_system_link="Gen5 x16", min_dpm_link="Gen1 x16", pci_bus="0000:13:00.0", power_cap="750 W", power_cap__max_="750 W", power_cap__min_="0 W", revision_id="0x00", rocm_version="7.0.2", vbios_date="2024/02/16 09:57", vbios_version="113-M3000100-104"} 1
+# HELP all_smi_gpu_pcie_gen_current Current PCIe generation
+# TYPE all_smi_gpu_pcie_gen_current gauge
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 5
+all_smi_gpu_pcie_gen_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 5
+# HELP all_smi_gpu_pcie_width_current Current PCIe link width
+# TYPE all_smi_gpu_pcie_width_current gauge
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 16
+all_smi_gpu_pcie_width_current{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 16
+# HELP all_smi_gpu_clock_memory_current_mhz Current memory clock in MHz
+# TYPE all_smi_gpu_clock_memory_current_mhz gauge
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 1300
+all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 1300
+# HELP all_smi_process_memory_used_bytes Process GPU memory used in bytes
+# TYPE all_smi_process_memory_used_bytes gauge
+all_smi_process_memory_used_bytes{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 60505601597
+all_smi_process_memory_used_bytes{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 41510168653
+all_smi_process_memory_used_bytes{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 41510168653
+all_smi_process_memory_used_bytes{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="node /workspace/run-agent.js --env prod"} 50052916371
+all_smi_process_memory_used_bytes{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 50052916371
+all_smi_process_memory_used_bytes{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 50052916371
+all_smi_process_memory_used_bytes{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 14978919932
+all_smi_process_memory_used_bytes{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 14978919932
+all_smi_process_memory_used_bytes{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 14978919932
+all_smi_process_memory_used_bytes{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="node /workspace/run-agent.js --env prod"} 14978919932
+all_smi_process_memory_used_bytes{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="GPU-0000:10:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 163041965865
+all_smi_process_memory_used_bytes{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 47304326706
+all_smi_process_memory_used_bytes{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 47304326706
+all_smi_process_memory_used_bytes{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 57614396421
+all_smi_process_memory_used_bytes{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 57614396421
+all_smi_process_memory_used_bytes{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="node /workspace/run-agent.js --env prod"} 57614396421
+all_smi_process_memory_used_bytes{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="node /workspace/run-agent.js --env prod"} 22373314575
+all_smi_process_memory_used_bytes{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 22373314575
+all_smi_process_memory_used_bytes{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 22373314575
+all_smi_process_memory_used_bytes{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 22373314575
+# HELP all_smi_process_start_time_seconds Wall-clock seconds since the process started (TIME+ equivalent)
+# TYPE all_smi_process_start_time_seconds gauge
+all_smi_process_start_time_seconds{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 60
+all_smi_process_start_time_seconds{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 480
+all_smi_process_start_time_seconds{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 540
+all_smi_process_start_time_seconds{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="node /workspace/run-agent.js --env prod"} 900
+all_smi_process_start_time_seconds{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 960
+all_smi_process_start_time_seconds{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1020
+all_smi_process_start_time_seconds{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1320
+all_smi_process_start_time_seconds{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 1380
+all_smi_process_start_time_seconds{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 1440
+all_smi_process_start_time_seconds{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="node /workspace/run-agent.js --env prod"} 1500
+all_smi_process_start_time_seconds{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="GPU-0000:10:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 1740
+all_smi_process_start_time_seconds{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 2160
+all_smi_process_start_time_seconds{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 2220
+all_smi_process_start_time_seconds{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 2580
+all_smi_process_start_time_seconds{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 2640
+all_smi_process_start_time_seconds{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="node /workspace/run-agent.js --env prod"} 2700
+all_smi_process_start_time_seconds{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="node /workspace/run-agent.js --env prod"} 3000
+all_smi_process_start_time_seconds{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 3060
+all_smi_process_start_time_seconds{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 3120
+all_smi_process_start_time_seconds{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 3180
+# HELP all_smi_process_cpu_percent Process CPU utilization percentage
+# TYPE all_smi_process_cpu_percent gauge
+all_smi_process_cpu_percent{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 5.00
+all_smi_process_cpu_percent{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 5.00
+all_smi_process_cpu_percent{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 8.50
+all_smi_process_cpu_percent{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="node /workspace/run-agent.js --env prod"} 5.00
+all_smi_process_cpu_percent{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 8.50
+all_smi_process_cpu_percent{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 12.00
+all_smi_process_cpu_percent{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 5.00
+all_smi_process_cpu_percent{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 8.50
+all_smi_process_cpu_percent{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 12.00
+all_smi_process_cpu_percent{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="node /workspace/run-agent.js --env prod"} 15.50
+all_smi_process_cpu_percent{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="GPU-0000:10:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 5.00
+all_smi_process_cpu_percent{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 5.00
+all_smi_process_cpu_percent{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 8.50
+all_smi_process_cpu_percent{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 5.00
+all_smi_process_cpu_percent{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 8.50
+all_smi_process_cpu_percent{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="node /workspace/run-agent.js --env prod"} 12.00
+all_smi_process_cpu_percent{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="node /workspace/run-agent.js --env prod"} 5.00
+all_smi_process_cpu_percent{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 8.50
+all_smi_process_cpu_percent{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 12.00
+all_smi_process_cpu_percent{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 15.50
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 47.48
+all_smi_cpu_utilization{instance="node-0001"} 53.91
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 114
+all_smi_cpu_core_count{instance="node-0001"} 61
 # HELP all_smi_cpu_model CPU model name
 # TYPE all_smi_cpu_model info
 all_smi_cpu_model{instance="node-0001", model="AMD EPYC 9554"} 1
 # HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
 # TYPE all_smi_cpu_frequency_mhz gauge
-all_smi_cpu_frequency_mhz{instance="node-0001"} 3766
+all_smi_cpu_frequency_mhz{instance="node-0001"} 3581
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 66
+all_smi_cpu_temperature_celsius{instance="node-0001"} 71
 # HELP all_smi_memory_used_bytes System memory used in bytes
 # TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 618221073858
+all_smi_memory_used_bytes{instance="node-0001"} 580255114854
 # HELP all_smi_memory_total_bytes System memory total in bytes
 # TYPE all_smi_memory_total_bytes gauge
 all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
@@ -107,13 +200,13 @@ all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
 all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 371750332775
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 270367150112
 # HELP all_smi_disk_utilization_percent Disk utilization percentage
 # TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 66.19
+all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 75.41
 # HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
 # TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 50275983
+all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 94169826
 # HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
 # TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 43504483
+all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 6432603
