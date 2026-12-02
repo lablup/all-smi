@@ -391,6 +391,13 @@ pub const VOLATILE_DETAIL_KEY_PREFIXES: &[&str] = &[
 ///   typed field, or the exporter's legacy detail fallback), so dropping the
 ///   label costs the wire only a churning display string. A duty-cycle-only
 ///   Level Zero percentage ships as `all_smi_gpu_fan_duty_cycle` instead.
+/// * `tdp_limit`, `tdc_limit`, `thermal_limit`, `dram_speed` (Tenstorrent):
+///   `all_smi_tenstorrent_tdp_limit_watts`,
+///   `all_smi_tenstorrent_tdc_limit_amperes`,
+///   `all_smi_tenstorrent_thermal_limit_celsius` and the `speed` label of
+///   `all_smi_tenstorrent_dram_info`. They are firmware limits and a memory
+///   clock, not device identity, and the TDP and TDC limits share their
+///   registers with the live power and current readings.
 /// * `combined_power_mw` (Apple Silicon): `all_smi_combined_power_watts`,
 ///   which reads this very key out of `detail`. Filtering removes labels
 ///   only, never `detail` entries, which is what keeps that gauge alive.
@@ -437,6 +444,10 @@ pub const VOLATILE_DETAIL_KEYS: &[&str] = &[
     "fan_speed",
     "fan_rpm",
     "heartbeat",
+    "tdp_limit",
+    "tdc_limit",
+    "thermal_limit",
+    "dram_speed",
     "combined_power_mw",
     "cpu_temperature",
     "gpu_temperature",
@@ -702,6 +713,15 @@ pub fn missing_metric_sources<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Tenstorrent limit and DRAM keys ship as their own series and
+    /// stay out of the `all_smi_gpu_info` label set (#539).
+    #[test]
+    fn tenstorrent_limit_and_dram_keys_are_volatile() {
+        for key in ["tdp_limit", "tdc_limit", "thermal_limit", "dram_speed"] {
+            assert!(is_volatile_detail_key(key), "{key} is not registered");
+        }
+    }
 
     #[test]
     fn metrics_source_starts_clean_when_absent() {

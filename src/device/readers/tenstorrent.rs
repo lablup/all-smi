@@ -27,6 +27,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[path = "tenstorrent_decode.rs"]
+mod decode;
+use decode::{decode_limit, decode_thermal_limit, determine_memory_and_tdp, format_arc_fw_version};
+
 /// Collection method for Tenstorrent NPU metrics
 #[derive(Debug, Clone, Copy)]
 pub enum CollectionMethod {
@@ -359,7 +363,10 @@ fn extract_static_info(chip: &Chip) -> Option<(DeviceStaticInfo, TenstorrentStat
     let mut builder = DetailBuilder::new()
         .insert("board_type", board_type)
         .insert("board_id", telem.board_serial_number_hex())
-        .insert("arc_fw_version", telem.arc_fw_version())
+        .insert_optional(
+            "arc_fw_version",
+            format_arc_fw_version(telem.arc0_fw_version),
+        )
         .insert("eth_fw_version", telem.eth_fw_version())
         .insert("fw_date", telem.firmware_date());
 
@@ -423,18 +430,6 @@ fn extract_static_info(chip: &Chip) -> Option<(DeviceStaticInfo, TenstorrentStat
     };
 
     Some((static_info, tenstorrent_info))
-}
-
-fn determine_memory_and_tdp(board_type: &str) -> (u64, f64) {
-    match board_type {
-        s if s.contains("e75") => (2 * 1024 * 1024 * 1024, 75.0), // 2GB, 75W
-        s if s.contains("e150") => (8 * 1024 * 1024 * 1024, 200.0), // 8GB, 200W
-        s if s.contains("e300") => (12 * 1024 * 1024 * 1024, 300.0), // 12GB, 300W
-        s if s.contains("galaxy") => (32 * 1024 * 1024 * 1024, 200.0), // 32GB, 200W
-        s if s.contains("n150") => (48 * 1024 * 1024 * 1024, 160.0), // 48GB, 160W
-        s if s.contains("n300") => (96 * 1024 * 1024 * 1024, 300.0), // 96GB, 300W
-        _ => (8 * 1024 * 1024 * 1024, 200.0),                     // Default: 8GB, 200W
-    }
 }
 
 fn create_gpu_info(
@@ -578,9 +573,21 @@ fn build_device_details(
     detail.insert("heartbeat".to_string(), telem.timer_heartbeat.to_string());
     detail.insert("fan_speed".to_string(), telem.fan_speed.to_string());
     detail.insert("fan_rpm".to_string(), telem.fan_rpm.to_string());
-    detail.insert("tdp_limit".to_string(), telem.tdp.to_string());
-    detail.insert("tdc_limit".to_string(), telem.tdc.to_string());
-    detail.insert("thermal_limit".to_string(), telem.thm_limits.to_string());
+
+    // Limits, decoded out of the registers that also carry the live
+    // reading (see `decode`). A register without a limit writes no key, so
+    // the matching gauge is omitted rather than exported as 0. Like the
+    // readings above, they are registered in `VOLATILE_DETAIL_KEYS` and
+    // ship only as their own `all_smi_tenstorrent_*_limit_*` gauges.
+    if let Some(limit) = decode_limit(telem.tdp, telem.tdp_limit_max) {
+        detail.insert("tdp_limit".to_string(), limit.to_string());
+    }
+    if let Some(limit) = decode_limit(telem.tdc, telem.tdc_limit_max) {
+        detail.insert("tdc_limit".to_string(), limit.to_string());
+    }
+    if let Some(limit) = decode_thermal_limit(telem.thm_limits) {
+        detail.insert("thermal_limit".to_string(), limit.to_string());
+    }
 
     // Boards without the sensor carry no key at all, so the DRAM info
     // metric is omitted rather than exported with a `0` speed.
@@ -600,8 +607,8 @@ fn build_device_details(
 }
 
 fn calculate_power(telem: &Telemetry) -> f64 {
-    // Calculate power from voltage and current
-    // Use telem.power() which internally does voltage * current
+    // luwen's `power()` is the live reading in the low 16 bits of the `tdp`
+    // register, in watts; the upper half is the TDP limit.
     telem.power()
 }
 

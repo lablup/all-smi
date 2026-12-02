@@ -48,8 +48,9 @@ fn wormhole_telemetry() -> Telemetry {
         arch: Arch::Wormhole,
         // 0.800 V, as millivolts.
         vcore: 800,
-        // 12 A, low 16 bits of the TDC register.
-        tdc: 12,
+        // TDC register: 200 A limit in the upper half, 120 A live current
+        // in the lower half.
+        tdc: (200 << 16) | 120,
         // 45.0 degrees, as a 4-bit fraction.
         asic_temperature: 45 << 4,
         vreg_temperature: 45,
@@ -72,8 +73,11 @@ fn wormhole_telemetry() -> Telemetry {
         timer_heartbeat: 42,
         fan_speed: 60,
         fan_rpm: 6000,
-        tdp: 300,
-        thm_limits: 90,
+        // TDP register: 160 W limit in the upper half, 145 W live power in
+        // the lower half.
+        tdp: (160 << 16) | 145,
+        // Thermal limit in the low half, L1 trip threshold in the upper.
+        thm_limits: (75 << 16) | 90,
         ddr_speed: Some(1200),
         ..Default::default()
     }
@@ -87,14 +91,14 @@ fn static_detail() -> HashMap<String, String> {
     DetailBuilder::new()
         .insert("board_type", "n300")
         .insert("board_id", "001a2b3c4d5e6f70")
-        .insert("arc_fw_version", "6.9.0")
+        .insert("arc_fw_version", "2.25.0.0")
         .insert("eth_fw_version", "6.9.0")
         .insert("fw_date", "2026-08-01")
         .insert("ddr_fw_version", "1.2.3")
         .insert("spibootrom_fw_version", "1.0.0")
         .insert("pcie_address", "0000:03:00.0")
         .insert("pcie_vendor_id", "0x1e52")
-        .insert("pcie_device_id", "0xb140")
+        .insert("pcie_device_id", "0x401e")
         .insert("pci_bus_id", "0000:03:00.0")
         .insert("pcie_link_gen", "4")
         .insert("pcie_link_width", "16")
@@ -109,7 +113,7 @@ fn detail_of(telem: &Telemetry) -> HashMap<String, String> {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     build_device_details(&static_info, &tenstorrent_info, telem)
 }
@@ -124,7 +128,7 @@ fn full_device() -> GpuInfo {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     let detail = build_device_details(&static_info, &tenstorrent_info, &wormhole_telemetry());
     device_with(detail)
@@ -181,7 +185,7 @@ fn dynamic_telemetry_uses_the_keys_the_exporter_reads() {
 
     for (key, expected) in [
         ("voltage", "0.800"),
-        ("current", "12.00"),
+        ("current", "120.00"),
         ("asic_temperature", "45.0"),
         ("vreg_temperature", "45.0"),
         ("inlet_temperature", "32.0"),
@@ -225,7 +229,7 @@ fn telemetry_gauges_finally_reach_the_exposition() {
         ("all_smi_tenstorrent_arcclk_mhz", 540.0),
         ("all_smi_tenstorrent_axiclk_mhz", 900.0),
         ("all_smi_tenstorrent_voltage_volts", 0.8),
-        ("all_smi_tenstorrent_current_amperes", 12.0),
+        ("all_smi_tenstorrent_current_amperes", 120.0),
         ("all_smi_tenstorrent_asic_temperature_celsius", 45.0),
         ("all_smi_tenstorrent_vreg_temperature_celsius", 45.0),
         ("all_smi_tenstorrent_inlet_temperature_celsius", 32.0),
@@ -320,6 +324,10 @@ fn live_registers_stay_out_of_the_identity_label_set() {
         "fan_rpm=",
         "ddr_status=",
         "pcie_status=",
+        "tdp_limit=",
+        "tdc_limit=",
+        "thermal_limit=",
+        "dram_speed=",
     ] {
         assert!(
             !line.contains(label),
@@ -371,7 +379,9 @@ fn static_and_register_families_reach_the_exposition() {
         ("all_smi_tenstorrent_arc0_health", 1234.0),
         ("all_smi_tenstorrent_heartbeat", 42.0),
         ("all_smi_tenstorrent_fan_rpm", 6000.0),
-        ("all_smi_tenstorrent_tdp_limit_watts", 300.0),
+        ("all_smi_tenstorrent_tdp_limit_watts", 160.0),
+        ("all_smi_tenstorrent_tdc_limit_amperes", 200.0),
+        ("all_smi_tenstorrent_thermal_limit_celsius", 90.0),
         ("all_smi_tenstorrent_pcie_generation", 4.0),
         ("all_smi_tenstorrent_pcie_width", 16.0),
     ] {
@@ -422,7 +432,7 @@ fn a_board_without_a_dram_speed_sensor_publishes_no_dram_info() {
     );
     let tenstorrent_info = TenstorrentStaticInfo {
         total_memory: 12 * 1024 * 1024 * 1024,
-        tdp_limit: 300.0,
+        tdp_limit: 150.0,
     };
     let telem = Telemetry {
         ddr_speed: None,
@@ -436,4 +446,47 @@ fn a_board_without_a_dram_speed_sensor_publishes_no_dram_info() {
         !exposition.contains("all_smi_tenstorrent_dram_info"),
         "an absent sensor must not publish a DRAM speed:\n{exposition}"
     );
+}
+
+/// The limit registers decode to the limit alone, while the live power and
+/// current keep coming from their low halves (#539). The raw register
+/// (`(160 << 16) | 145` = 10485905) used to reach the gauge as is.
+#[test]
+fn limit_registers_export_the_decoded_limit() {
+    let telem = wormhole_telemetry();
+    let detail = detail_of(&telem);
+    assert_eq!(detail.get("tdp_limit").map(String::as_str), Some("160"));
+    assert_eq!(detail.get("tdc_limit").map(String::as_str), Some("200"));
+    assert_eq!(detail.get("thermal_limit").map(String::as_str), Some("90"));
+    assert_eq!(calculate_power(&telem), 145.0);
+
+    let exposition = NpuMetricExporter::new(&[device_with(detail)]).export_metrics();
+    assert_eq!(
+        sample(&exposition, "all_smi_tenstorrent_tdp_limit_watts"),
+        Some(160.0)
+    );
+    assert_eq!(
+        sample(&exposition, "all_smi_tenstorrent_tdc_limit_amperes"),
+        Some(200.0)
+    );
+    assert!(exposition.contains("all_smi_tenstorrent_dram_info{"));
+
+    // No limit in the upper half and no Blackhole limit tag: no key.
+    let bare = detail_of(&Telemetry {
+        tdp: 145,
+        tdc: 120,
+        thm_limits: 0,
+        ..wormhole_telemetry()
+    });
+    for key in ["tdp_limit", "tdc_limit", "thermal_limit"] {
+        assert!(!bare.contains_key(key), "{key} written without a limit");
+    }
+
+    // Blackhole: the limit comes from its own telemetry tag.
+    let blackhole = detail_of(&Telemetry {
+        tdp: 145,
+        tdp_limit_max: 300,
+        ..wormhole_telemetry()
+    });
+    assert_eq!(blackhole.get("tdp_limit").map(String::as_str), Some("300"));
 }
