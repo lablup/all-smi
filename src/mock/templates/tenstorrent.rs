@@ -28,21 +28,23 @@ const BOARD_TYPE: &str = "n300";
 const BOARD_TYPE_CODE: u64 = 0x14;
 
 /// `total_memory` the reader's `determine_memory_and_tdp` assigns to an
-/// `n300` board, in bytes.
-const READER_TOTAL_MEMORY_BYTES: u64 = 96 * 1024 * 1024 * 1024;
-/// TDP the reader's `determine_memory_and_tdp` assigns to an `n300` board;
-/// `estimate_utilization` divides the measured power by it.
-const READER_TDP_WATTS: f64 = 300.0;
+/// `n300` board (one ASIC's 12 GiB), in bytes.
+const READER_TOTAL_MEMORY_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+/// TDP the reader's `determine_memory_and_tdp` assigns to an `n300` board
+/// (half of the 300 W board TBP, one ASIC); `estimate_utilization` divides
+/// the measured power by it.
+const READER_TDP_WATTS: f64 = 150.0;
 /// Ceiling `estimate_utilization` assumes for the AI clock.
 const READER_MAX_AICLK_MHZ: f64 = 1200.0;
 
-/// Board TDP limit in the upper half of the telemetry `tdp` register
-/// (`docs/Devlog-Tenstorrent.md` lists 160 W for `n300`).
+/// TDP limit the firmware packs in the upper half of the telemetry `tdp`
+/// register, as the reader's `decode_limit` exports it.
 const TDP_LIMIT_WATTS: u32 = 160;
-/// TDC limit in the upper half of the telemetry `tdc` register. Not
-/// documented in the repository; chosen above the mock's peak current.
+/// TDC limit from the upper half of the telemetry `tdc` register, as in
+/// the reader's telemetry tests; above the mock's peak current.
 const TDC_LIMIT_AMPS: u32 = 200;
-/// Raw `thm_limits` register, as in the reader's telemetry tests.
+/// Thermal limit from the low half of `thm_limits`, as the reader's
+/// `decode_thermal_limit` exports it.
 const THERMAL_LIMIT: u32 = 90;
 
 /// PCI IDs the reader writes for a Wormhole card.
@@ -50,9 +52,7 @@ const PCIE_VENDOR_ID: &str = "0x1e52";
 const PCIE_DEVICE_ID: &str = "0x401e";
 
 /// ARC firmware register for release 2.25.0.0, the release luwen's
-/// Wormhole telemetry code names. The reader prints it with luwen's
-/// `arc_fw_version`, which reads bits 16..24 as the major number, so a real
-/// host shows the minor and patch parts as `25.0.0`.
+/// Wormhole telemetry code names. The reader prints all four bytes.
 const ARC_FW_REGISTER: u32 = 0x0219_0000;
 const ETH_FW_VERSION: &str = "6.9.0";
 const SPIBOOTROM_FW_VERSION: &str = "1.0.0";
@@ -82,8 +82,8 @@ const ETH_STATUS: [&str; 2] = ["0x00000011", "0x00000022"];
 /// The derived values keep the reader's invariants: card utilization is
 /// `estimate_utilization` of the power and AI clock, the card temperature is
 /// the ASIC temperature, the card frequency is the AI clock, the power and
-/// current are the low halves of the raw `tdp_limit` and `tdc_limit`
-/// registers, and the heartbeat equals the ARC0 health counter.
+/// current stay below the decoded TDP and TDC limits, and the heartbeat
+/// equals the ARC0 health counter.
 pub struct TenstorrentMockGenerator {
     gpu_name: String,
     instance_name: String,
@@ -145,26 +145,13 @@ impl Telemetry {
         let util = (power * 0.6 + clock * 0.3 + heartbeat * 10.0).min(100.0);
         (util * 100.0).round() / 100.0
     }
-
-    /// Raw `tdp` register: limit in the upper half, power in the lower.
-    fn tdp_register(&self) -> u32 {
-        (TDP_LIMIT_WATTS << 16) | (self.power_w & 0xFFFF)
-    }
-
-    /// Raw `tdc` register: limit in the upper half, current in the lower.
-    fn tdc_register(&self) -> u32 {
-        (TDC_LIMIT_AMPS << 16) | (self.current_a & 0xFFFF)
-    }
 }
 
-/// `MAJOR.MINOR.PATCH` exactly as luwen's `arc_fw_version` decodes it.
+/// `MAJOR.MINOR.PATCH.BUILD`, one byte each, as the reader's
+/// `format_arc_fw_version` decodes the register.
 fn arc_fw_version() -> String {
-    format!(
-        "{}.{}.{}",
-        (ARC_FW_REGISTER >> 16) & 0xFF,
-        (ARC_FW_REGISTER >> 8) & 0xFF,
-        ARC_FW_REGISTER & 0xFF
-    )
+    let [b3, b2, b1, b0] = ARC_FW_REGISTER.to_be_bytes();
+    format!("{b3}.{b2}.{b1}.{b0}")
 }
 
 /// The board serial luwen reads, as `board_serial_number_hex` prints it.
@@ -317,8 +304,7 @@ impl TenstorrentMockGenerator {
 
     /// `all_smi_gpu_info` with `type="NPU"` and the detail keys the luwen
     /// reader writes for a Wormhole card, minus the volatile telemetry keys,
-    /// sorted as the exporter sorts them. `tdp_limit` and `tdc_limit` hold
-    /// the raw registers and move with the power and current readings.
+    /// sorted as the exporter sorts them.
     fn add_gpu_info_metric(&self, template: &mut String, gpus: &[GpuMetrics]) {
         Self::push_header(
             template,
@@ -468,18 +454,6 @@ impl TenstorrentMockGenerator {
                 "gauge",
                 "TT_CURRENT",
             ),
-            (
-                "all_smi_tenstorrent_tdp_limit_watts",
-                "TDP limit in watts",
-                "gauge",
-                "TT_TDP_RAW",
-            ),
-            (
-                "all_smi_tenstorrent_tdc_limit_amperes",
-                "TDC limit in amperes",
-                "gauge",
-                "TT_TDC_RAW",
-            ),
         ] {
             self.push_npu_family(
                 template,
@@ -489,17 +463,31 @@ impl TenstorrentMockGenerator {
                 |i| format!("{{{{{key}_{i}}}}}"),
             );
         }
-        self.push_npu_family(
-            template,
-            gpus,
+        for (name, help, limit) in [
+            (
+                "all_smi_tenstorrent_tdp_limit_watts",
+                "TDP limit in watts",
+                TDP_LIMIT_WATTS,
+            ),
+            (
+                "all_smi_tenstorrent_tdc_limit_amperes",
+                "TDC limit in amperes",
+                TDC_LIMIT_AMPS,
+            ),
             (
                 "all_smi_tenstorrent_thermal_limit_celsius",
                 "Thermal limit in celsius",
-                "gauge",
+                THERMAL_LIMIT,
             ),
-            |_| String::new(),
-            |_| THERMAL_LIMIT.to_string(),
-        );
+        ] {
+            self.push_npu_family(
+                template,
+                gpus,
+                (name, help, "gauge"),
+                |_| String::new(),
+                |_| limit.to_string(),
+            );
+        }
         self.push_npu_family(
             template,
             gpus,
@@ -704,8 +692,6 @@ impl TenstorrentMockGenerator {
                 ("TT_AICLK", t.aiclk_mhz.to_string()),
                 ("TT_VOLT", format!("{}", f64::from(t.vcore_mv) / 1000.0)),
                 ("TT_CURRENT", t.current_a.to_string()),
-                ("TT_TDP_RAW", t.tdp_register().to_string()),
-                ("TT_TDC_RAW", t.tdc_register().to_string()),
                 ("TT_ARC0", t.arc0_health.to_string()),
                 ("TT_ARC3", t.arc3_health.to_string()),
                 ("TT_FAN", t.fan_pct.to_string()),
@@ -733,8 +719,9 @@ fn board_architecture(name: &str) -> &'static str {
 }
 
 /// The non-volatile detail keys the luwen reader writes for a Wormhole
-/// card, in label-name order. Wormhole leaves `ddr_fw_version` at 0 and
-/// `ddr_speed` unset, so neither `ddr_fw_version` nor `dram_speed` appears.
+/// card, in label-name order. Wormhole leaves `ddr_fw_version` at 0, so it
+/// does not appear; the limits and `dram_speed` are volatile keys that ship
+/// only as their own series.
 fn device_detail(i: usize, gpu: &GpuMetrics) -> Vec<(&'static str, String)> {
     let arc = arc_fw_version();
     let address = pcie_address(i);
@@ -753,9 +740,6 @@ fn device_detail(i: usize, gpu: &GpuMetrics) -> Vec<(&'static str, String)> {
         ("pcie_link_width", "16".to_string()),
         ("pcie_vendor_id", PCIE_VENDOR_ID.to_string()),
         ("spibootrom_fw_version", SPIBOOTROM_FW_VERSION.to_string()),
-        ("tdc_limit", format!("{{{{TT_TDC_RAW_{i}}}}}")),
-        ("tdp_limit", format!("{{{{TT_TDP_RAW_{i}}}}}")),
-        ("thermal_limit", THERMAL_LIMIT.to_string()),
     ]
 }
 
@@ -929,12 +913,9 @@ mod tests {
                 "pcie_link_width",
                 "pcie_vendor_id",
                 "spibootrom_fw_version",
-                "tdc_limit",
-                "tdp_limit",
-                "thermal_limit",
             ]
         );
-        assert!(info.contains("lib_name=\"Luwen\", lib_version=\"25.0.0\""));
+        assert!(info.contains("lib_name=\"Luwen\", lib_version=\"2.25.0.0\""));
     }
 
     /// The reader's derived values hold on every card.
@@ -960,13 +941,14 @@ mod tests {
                 sample(&out, "all_smi_tenstorrent_heartbeat", i),
                 sample(&out, "all_smi_tenstorrent_arc0_health", i)
             );
-            let tdp = sample(&out, "all_smi_tenstorrent_tdp_limit_watts", i) as u64;
-            assert_eq!((tdp & 0xFFFF) as f64, power);
-            assert_eq!(tdp >> 16, u64::from(TDP_LIMIT_WATTS));
-            assert!(power < f64::from(TDP_LIMIT_WATTS));
+            let tdp = sample(&out, "all_smi_tenstorrent_tdp_limit_watts", i);
+            assert_eq!(tdp, f64::from(TDP_LIMIT_WATTS));
+            assert!(power < tdp);
+            assert!(power <= READER_TDP_WATTS);
             let current = sample(&out, "all_smi_tenstorrent_current_amperes", i);
-            let tdc = sample(&out, "all_smi_tenstorrent_tdc_limit_amperes", i) as u64;
-            assert_eq!((tdc & 0xFFFF) as f64, current);
+            let tdc = sample(&out, "all_smi_tenstorrent_tdc_limit_amperes", i);
+            assert_eq!(tdc, f64::from(TDC_LIMIT_AMPS));
+            assert!(current < tdc);
             assert_eq!(sample(&out, "all_smi_gpu_memory_used_bytes", i), 0.0);
             assert_eq!(
                 sample(&out, "all_smi_gpu_memory_total_bytes", i),

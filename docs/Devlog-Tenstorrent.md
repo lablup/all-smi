@@ -408,7 +408,7 @@ Based on the reference implementations, the following metrics are extracted:
    - Board Temperatures (inlet/outlet) - Extracted from `board_temperature`
 
 5. **Memory Information**
-   - Total Memory - Board-specific lookup (16GB-576GB depending on model)
+   - Total Memory - Board-specific lookup, per ASIC (12 GiB on Wormhole n150 and n300; see the Wormhole card comparison table at https://docs.tenstorrent.com/aibs/wormhole/index.html)
    - Memory Usage - Estimated based on power consumption
    - DDR Status - `telemetry.ddr_status`
 
@@ -442,9 +442,10 @@ fn get_board_tdp(board_type: &str) -> f64 {
         "e300" | "E300_R2" | "E300_R3" => 100.0,
         "GALAXY" => 300.0,
         
-        // Wormhole boards
-        "n150" => 150.0,
-        "n300" => 160.0,
+        // Wormhole boards, per ASIC: an n300 is reported as its local
+        // ASIC, so it gets half of the 300 W board TBP.
+        "n150" => 160.0,
+        "n300" => 150.0,
         "NEBULA_CB" => 150.0,
         "galaxy-wormhole" => 200.0,
         
