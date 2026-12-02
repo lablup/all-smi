@@ -14,8 +14,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::mock::constants::{PLACEHOLDER_DISK_AVAIL, PLACEHOLDER_DISK_TOTAL};
 use crate::mock::metrics::{CpuMetrics, GpuMetrics, MemoryMetrics, PlatformType};
+use crate::mock::templates::disk::{add_disk_metrics, render_disk_metrics};
+use crate::mock::templates::exposition::{
+    BuildTarget, add_linux_chassis_metrics, add_status_metrics, order_families,
+    render_linux_chassis_power,
+};
+use crate::mock::templates::host_metrics::{add_linux_host_metrics, render_linux_host_metrics};
 use crate::mock::templates::{
     amd_gpu::AmdGpuMockGenerator, apple_silicon::AppleSiliconMockGenerator,
     furiosa::FuriosaMockGenerator, gaudi::GaudiMockGenerator, intel_gpu::IntelGpuMockGenerator,
@@ -45,113 +50,108 @@ pub fn build_response_template(
     // Create appropriate generator
     let _generator = create_generator(platform, gpu_name.to_string(), instance_name.to_string());
 
-    // Build template using the generator
-    match platform {
+    // The platform's own families: GPU/NPU, process, CPU and memory.
+    let mut template = match platform {
         PlatformType::Nvidia => {
             let generator =
                 NvidiaMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_nvidia_template(gpus, cpu, memory);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_nvidia_template(gpus, cpu, memory)
         }
         PlatformType::Apple => {
             let generator = AppleSiliconMockGenerator::new(
                 Some(gpu_name.to_string()),
                 instance_name.to_string(),
             );
-            let mut template = generator.build_apple_template(gpus, cpu, memory);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_apple_template(gpus, cpu, memory)
         }
         PlatformType::Jetson => {
             let generator =
                 JetsonMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_jetson_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_jetson_template(gpus, cpu)
         }
         PlatformType::Tenstorrent => {
             let generator = TenstorrentMockGenerator::new(
                 Some(gpu_name.to_string()),
                 instance_name.to_string(),
             );
-            let mut template = generator.build_tenstorrent_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_tenstorrent_template(gpus)
         }
         PlatformType::Neuron => {
             let generator =
                 NeuronMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_neuron_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_neuron_template(gpus)
         }
         PlatformType::Rebellions => {
             let generator =
                 RebellionsMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_rebellions_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_rebellions_template(gpus)
         }
         PlatformType::Furiosa => {
             let generator =
                 FuriosaMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_furiosa_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_furiosa_template(gpus)
         }
         PlatformType::Gaudi => {
             let generator =
                 GaudiMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_gaudi_template(gpus);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_gaudi_template(gpus)
         }
         PlatformType::AmdGpu => {
             let generator =
                 AmdGpuMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_amd_template(gpus, cpu, memory);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_amd_template(gpus, cpu, memory)
         }
         PlatformType::Intel => {
             let generator =
                 IntelGpuMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_intel_template(gpus, cpu, memory);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_intel_template(gpus, cpu, memory)
         }
         _ => {
             // Default to NVIDIA for unsupported platforms
             let generator =
                 NvidiaMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string());
-            let mut template = generator.build_nvidia_template(gpus, cpu, memory);
-
-            // Add disk metrics
-            crate::mock::templates::disk::add_disk_metrics(&mut template, instance_name);
-            template
+            generator.build_nvidia_template(gpus, cpu, memory)
         }
+    };
+
+    if uses_shared_linux_host(platform) {
+        add_linux_host_metrics(&mut template, instance_name, cpu, memory);
     }
+
+    // Host-level families every real exporter adds: storage, then the
+    // chassis reader of the host's OS.
+    add_disk_metrics(&mut template, instance_name);
+    let macos = *platform == PlatformType::Apple;
+    if macos {
+        AppleSiliconMockGenerator::new(Some(gpu_name.to_string()), instance_name.to_string())
+            .add_chassis_metrics(&mut template);
+    } else {
+        add_linux_chassis_metrics(&mut template, instance_name);
+    }
+
+    // The status baseline leads the body; then every family goes where the
+    // real render chain puts it.
+    let mut exposition = String::with_capacity(template.len() + 512);
+    add_status_metrics(
+        &mut exposition,
+        instance_name,
+        BuildTarget::from_template(&template, macos),
+    );
+    exposition.push_str(&template);
+    order_families(&exposition)
+}
+
+/// Platforms whose template carries no CPU or memory families of its own:
+/// their hosts run the Linux CPU and memory readers, added here.
+fn uses_shared_linux_host(platform: &PlatformType) -> bool {
+    matches!(
+        platform,
+        PlatformType::Tenstorrent
+            | PlatformType::Neuron
+            | PlatformType::Rebellions
+            | PlatformType::Furiosa
+            | PlatformType::Gaudi
+    )
 }
 
 /// Render response with dynamic values (backward compatibility wrapper)
@@ -165,7 +165,12 @@ pub fn render_response(
     platform: &PlatformType,
 ) -> String {
     let mut response = match platform {
-        PlatformType::Nvidia => {
+        // `--platform amd` (an NVIDIA GPU host with an AMD CPU) is built
+        // from the NVIDIA template by the fallback arm of
+        // `build_response_template`, so it must be rendered by the NVIDIA
+        // renderer too. It used to fall through to a catch-all that
+        // returned the template with every placeholder still in it.
+        PlatformType::Nvidia | PlatformType::Amd => {
             let generator = NvidiaMockGenerator::new(None, "".to_string());
             generator.render_nvidia_response(template, gpus, cpu, memory)
         }
@@ -175,7 +180,7 @@ pub fn render_response(
         }
         PlatformType::Jetson => {
             let generator = JetsonMockGenerator::new(None, "".to_string());
-            generator.render_jetson_response(template, gpus)
+            generator.render_jetson_response(template, gpus, cpu)
         }
         PlatformType::Tenstorrent => {
             let generator = TenstorrentMockGenerator::new(None, "".to_string());
@@ -205,48 +210,13 @@ pub fn render_response(
             let generator = IntelGpuMockGenerator::new(None, "".to_string());
             generator.render_intel_response(template, gpus, cpu, memory)
         }
-        _ => template.to_string(),
     };
 
-    // Render CPU and memory metrics for platforms that don't handle them
-    if response.contains("{{CPU_UTIL}}") {
-        response = response
-            .replace("{{CPU_UTIL}}", &format!("{:.2}", cpu.utilization))
-            .replace("{{CPU_CORES}}", &cpu.core_count.to_string())
-            .replace("{{MEM_USED}}", &memory.used_bytes.to_string())
-            .replace("{{MEM_TOTAL}}", &memory.total_bytes.to_string());
+    if uses_shared_linux_host(platform) {
+        response = render_linux_host_metrics(response, cpu, memory);
     }
-
-    // Render disk metrics (common for all platforms)
-    response = response
-        .replace(PLACEHOLDER_DISK_TOTAL, &disk_total_bytes.to_string())
-        .replace(PLACEHOLDER_DISK_AVAIL, &disk_available_bytes.to_string());
-
-    // Calculate and render disk utilization
-    let disk_used = disk_total_bytes - disk_available_bytes;
-    let disk_util = if disk_total_bytes > 0 {
-        (disk_used as f64 / disk_total_bytes as f64) * 100.0
-    } else {
-        0.0
-    };
-    response = response.replace("{{DISK_UTIL}}", &format!("{disk_util:.2}"));
-
-    // Default I/O values if not already replaced
-    if response.contains("{{DISK_READ}}") {
-        use rand::{RngExt, rng};
-        let mut rng = rng();
-        response = response
-            .replace(
-                "{{DISK_READ}}",
-                &rng.random_range(0..100_000_000).to_string(),
-            )
-            .replace(
-                "{{DISK_WRITE}}",
-                &rng.random_range(0..50_000_000).to_string(),
-            );
-    }
-
-    response
+    response = render_disk_metrics(response, disk_available_bytes, disk_total_bytes);
+    render_linux_chassis_power(response)
 }
 
 /// Create a generator for the given platform

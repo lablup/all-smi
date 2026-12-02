@@ -67,41 +67,6 @@ pub fn add_basic_gpu_metrics(
     }
 }
 
-/// Add system metrics (CPU and memory)
-pub fn add_system_metrics(template: &mut String, instance_name: &str) {
-    // CPU metrics
-    template.push_str("# HELP all_smi_cpu_utilization CPU utilization percentage\n");
-    template.push_str("# TYPE all_smi_cpu_utilization gauge\n");
-    template.push_str(&format!(
-        "all_smi_cpu_utilization{{instance=\"{instance_name}\"}} {{{{CPU_UTIL}}}}\n"
-    ));
-
-    template.push_str("# HELP all_smi_cpu_core_count Total number of CPU cores\n");
-    template.push_str("# TYPE all_smi_cpu_core_count gauge\n");
-    template.push_str(&format!(
-        "all_smi_cpu_core_count{{instance=\"{instance_name}\"}} {{{{CPU_CORES}}}}\n"
-    ));
-
-    template.push_str("# HELP all_smi_cpu_temperature_celsius CPU temperature in celsius\n");
-    template.push_str("# TYPE all_smi_cpu_temperature_celsius gauge\n");
-    template.push_str(&format!(
-        "all_smi_cpu_temperature_celsius{{instance=\"{instance_name}\"}} {{{{CPU_TEMP}}}}\n"
-    ));
-
-    // Memory metrics
-    template.push_str("# HELP all_smi_memory_used_bytes System memory used in bytes\n");
-    template.push_str("# TYPE all_smi_memory_used_bytes gauge\n");
-    template.push_str(&format!(
-        "all_smi_memory_used_bytes{{instance=\"{instance_name}\"}} {{{{MEM_USED}}}}\n"
-    ));
-
-    template.push_str("# HELP all_smi_memory_total_bytes System memory total in bytes\n");
-    template.push_str("# TYPE all_smi_memory_total_bytes gauge\n");
-    template.push_str(&format!(
-        "all_smi_memory_total_bytes{{instance=\"{instance_name}\"}} {{{{MEM_TOTAL}}}}\n"
-    ));
-}
-
 /// Render basic GPU metrics
 pub fn render_basic_gpu_metrics(mut response: String, gpus: &[GpuMetrics]) -> String {
     for (i, gpu) in gpus.iter().enumerate() {
@@ -128,28 +93,6 @@ pub fn render_basic_gpu_metrics(mut response: String, gpus: &[GpuMetrics]) -> St
             )
             .replace(&format!("{{{{FREQ_{i}}}}}"), &gpu.frequency_mhz.to_string());
     }
-    response
-}
-
-/// Render system metrics with default values
-pub fn render_system_metrics(mut response: String) -> String {
-    use rand::{RngExt, rng};
-    let mut rng = rng();
-
-    response = response
-        .replace(
-            "{{CPU_UTIL}}",
-            &format!("{:.2}", rng.random_range(10.0..90.0)),
-        )
-        .replace("{{CPU_CORES}}", "128")
-        .replace("{{CPU_TEMP}}", &rng.random_range(35..75).to_string())
-        .replace(
-            "{{MEM_USED}}",
-            &rng.random_range(10_000_000_000u64..500_000_000_000u64)
-                .to_string(),
-        )
-        .replace("{{MEM_TOTAL}}", "1099511627776"); // 1TB
-
     response
 }
 
@@ -188,75 +131,4 @@ pub fn generate_empty_gpu_metrics(count: usize, memory_total: u64) -> Vec<GpuMet
             thermal_pressure_level: None,
         })
         .collect()
-}
-
-/// Add chassis metrics template
-pub fn add_chassis_metrics(template: &mut String, instance_name: &str) {
-    template
-        .push_str("# HELP all_smi_chassis_power_watts Total chassis power consumption in watts\n");
-    template.push_str("# TYPE all_smi_chassis_power_watts gauge\n");
-    template.push_str(&format!(
-        "all_smi_chassis_power_watts{{hostname=\"{instance_name}\", instance=\"{instance_name}\"}} {{{{CHASSIS_POWER}}}}\n"
-    ));
-}
-
-/// Add Apple Silicon specific chassis metrics (thermal pressure)
-pub fn add_apple_chassis_metrics(template: &mut String, instance_name: &str) {
-    // Add thermal pressure info metric
-    template.push_str("# HELP all_smi_chassis_thermal_pressure_info Thermal pressure level\n");
-    template.push_str("# TYPE all_smi_chassis_thermal_pressure_info gauge\n");
-    template.push_str(&format!(
-        "all_smi_chassis_thermal_pressure_info{{hostname=\"{instance_name}\", instance=\"{instance_name}\", level=\"Nominal\"}} 1\n"
-    ));
-
-    // Add individual power components
-    template.push_str("# HELP all_smi_chassis_cpu_power_watts CPU power consumption in watts\n");
-    template.push_str("# TYPE all_smi_chassis_cpu_power_watts gauge\n");
-    template.push_str(&format!(
-        "all_smi_chassis_cpu_power_watts{{hostname=\"{instance_name}\", instance=\"{instance_name}\"}} {{{{CHASSIS_CPU_POWER}}}}\n"
-    ));
-
-    template.push_str("# HELP all_smi_chassis_gpu_power_watts GPU power consumption in watts\n");
-    template.push_str("# TYPE all_smi_chassis_gpu_power_watts gauge\n");
-    template.push_str(&format!(
-        "all_smi_chassis_gpu_power_watts{{hostname=\"{instance_name}\", instance=\"{instance_name}\"}} {{{{CHASSIS_GPU_POWER}}}}\n"
-    ));
-
-    template.push_str("# HELP all_smi_chassis_ane_power_watts ANE power consumption in watts\n");
-    template.push_str("# TYPE all_smi_chassis_ane_power_watts gauge\n");
-    template.push_str(&format!(
-        "all_smi_chassis_ane_power_watts{{hostname=\"{instance_name}\", instance=\"{instance_name}\"}} {{{{CHASSIS_ANE_POWER}}}}\n"
-    ));
-}
-
-/// Render chassis metrics with values
-pub fn render_chassis_metrics(mut response: String, gpus: &[GpuMetrics]) -> String {
-    // Calculate total power from all GPUs
-    let total_power: f64 = gpus.iter().map(|g| g.power_consumption_watts as f64).sum();
-    response = response.replace("{{CHASSIS_POWER}}", &format!("{total_power:.2}"));
-    response
-}
-
-/// Render Apple Silicon chassis metrics
-pub fn render_apple_chassis_metrics(mut response: String, gpus: &[GpuMetrics]) -> String {
-    // For Apple Silicon, calculate individual components
-    let mut rng = rng();
-
-    // Simulate CPU and ANE power
-    let cpu_power: f64 = rng.random_range(5.0..25.0);
-    let ane_power: f64 = rng.random_range(0.0..6.0);
-
-    // GPU power comes from the GPU metrics
-    let gpu_power: f64 = gpus.iter().map(|g| g.power_consumption_watts as f64).sum();
-
-    // Total chassis power is sum of all components
-    let total_power = cpu_power + gpu_power + ane_power;
-
-    response = response
-        .replace("{{CHASSIS_POWER}}", &format!("{total_power:.2}"))
-        .replace("{{CHASSIS_CPU_POWER}}", &format!("{cpu_power:.2}"))
-        .replace("{{CHASSIS_GPU_POWER}}", &format!("{gpu_power:.2}"))
-        .replace("{{CHASSIS_ANE_POWER}}", &format!("{ane_power:.2}"));
-
-    response
 }

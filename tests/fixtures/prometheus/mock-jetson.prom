@@ -1,136 +1,111 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="aarch64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 65.66
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 70.50
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 26.11
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 85.49
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 65.52
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 41.55
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 29.23
-all_smi_gpu_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 79.90
+all_smi_gpu_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 77.2
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 174439579063
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 33166394411
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 61470982796
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 168621303108
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 176452351734
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 132927296010
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 139418693532
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 29938710270
+all_smi_gpu_memory_used_bytes{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 57633003815
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 206158430208
-all_smi_gpu_memory_total_bytes{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 206158430208
+all_smi_gpu_memory_total_bytes{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 68719476736
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 80
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 78
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 57
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 85
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 79
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 66
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 62
-all_smi_gpu_temperature_celsius{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 79
+all_smi_gpu_temperature_celsius{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 57
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 584.161
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 474.319
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 280.754
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 683.712
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 591.759
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 412.723
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 348.753
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 457.466
+all_smi_gpu_power_consumption_watts{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 16.562
 # HELP all_smi_gpu_frequency_mhz GPU frequency in MHz
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0"} 1540
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1"} 1586
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2"} 1313
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3"} 1685
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4"} 1622
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5"} 1461
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6"} 1467
-all_smi_gpu_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7"} 1671
-# HELP all_smi_gpu_info GPU device information
-# TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
-all_smi_gpu_info{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7", cuda_version="13.0", lib_name="CUDA", lib_version="13.0"} 1
+all_smi_gpu_frequency_mhz{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 1058
+# HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
+# TYPE all_smi_ane_utilization gauge
+all_smi_ane_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 0
 # HELP all_smi_dla_utilization DLA utilization percentage
 # TYPE all_smi_dla_utilization gauge
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0", dla="0"} 89.34
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0", dla="1"} 8.45
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1", dla="0"} 7.74
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1", dla="1"} 14.63
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2", dla="0"} 75.86
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2", dla="1"} 66.16
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3", dla="0"} 32.21
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3", dla="1"} 35.12
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4", dla="0"} 36.91
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4", dla="1"} 17.28
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5", dla="0"} 74.70
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5", dla="1"} 10.41
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6", dla="0"} 76.82
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6", dla="1"} 4.56
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7", dla="0"} 99.99
-all_smi_dla_utilization{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7", dla="1"} 16.27
-# HELP all_smi_dla_frequency_mhz DLA frequency in MHz
-# TYPE all_smi_dla_frequency_mhz gauge
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0", dla="0"} 1343
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="FA644D2E-2D28-D481-D1BC-CF7A272F4406", gpu_index="0", dla="1"} 946
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1", dla="0"} 803
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="43ECFD99-1229-67A5-8857-5E773CE41C5E", gpu_index="1", dla="1"} 952
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2", dla="0"} 847
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="59D98A64-4DD1-7483-9071-72A7AE75E4E2", gpu_index="2", dla="1"} 958
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3", dla="0"} 703
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B1FBBEF7-9911-808D-9A2F-696C4B9941D7", gpu_index="3", dla="1"} 1228
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4", dla="0"} 1276
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="5744156F-A453-DAAF-28AA-554F7342FDD1", gpu_index="4", dla="1"} 897
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5", dla="0"} 1255
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="436CD4CA-3F00-8F84-9482-80E9CE3F9E59", gpu_index="5", dla="1"} 880
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6", dla="0"} 1260
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="B4C427C0-4890-3F33-CE76-E6F6C86FA064", gpu_index="6", dla="1"} 1355
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7", dla="0"} 970
-all_smi_dla_frequency_mhz{gpu="NVIDIA B200 192GB HBM3", instance="node-0001", gpu_uuid="DA346937-6CD0-4A18-C8ED-53FB586BB478", gpu_index="7", dla="1"} 1338
+all_smi_dla_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 118.2
+# HELP all_smi_gpu_info GPU/NPU device information
+# TYPE all_smi_gpu_info gauge
+all_smi_gpu_info{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0", type="GPU", architecture="Tegra", cuda_version="12.6", gpu_type="Integrated", l4t_version="R36", lib_name="CUDA", lib_version="12.6"} 1
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0", architecture="aarch64", platform_type="Arm"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 60.82
-# HELP all_smi_cpu_cores Number of CPU cores
-# TYPE all_smi_cpu_cores gauge
-all_smi_cpu_cores{instance="node-0001"} 12
+all_smi_cpu_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 42.90
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 1
+# HELP all_smi_cpu_core_count Total number of CPU cores
+# TYPE all_smi_cpu_core_count gauge
+all_smi_cpu_core_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 12
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 12
 # HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
 # TYPE all_smi_cpu_frequency_mhz gauge
-all_smi_cpu_frequency_mhz{instance="node-0001"} 2010
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 14631707948
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 1826
+# HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
+# TYPE all_smi_cpu_temperature_celsius gauge
+all_smi_cpu_temperature_celsius{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 66
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 42.90
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 1826
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 63.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 74.73
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 35.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 61.09
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 11.32
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 49.82
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 61.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 31.79
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 46.50
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 20.92
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 17.04
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 40.78
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 34359738368
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 68719476736
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 57633003815
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 11086472921
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 4434589168
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 83.87
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 1073741824
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 4294967296
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
-all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
+all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 13194139533312
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 577964262032
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 47.43
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 76600100
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 30682751
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 4039383126422
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 16.56
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="JetsonGPU"} 102.732
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 102.740

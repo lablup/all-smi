@@ -1,109 +1,315 @@
-# HELP all_smi_gpu_utilization GPU utilization percentage
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
+# HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 29.71
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 33.00
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 59.56
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 35.18
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 51.63
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 17.40
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 51.93
-all_smi_gpu_utilization{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 60.44
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 59.36
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 62.01
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 67.27
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 53.20
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 68.40
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 91.05
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 95.66
+all_smi_gpu_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 82.82
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 9684940921
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 10503299334
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 9972143238
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 9283340721
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 10135750224
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 6210285772
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 5756715176
-all_smi_gpu_memory_used_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 7119915885
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 13592557901
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 4103040642
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 13302486286
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 7310348138
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 0
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 3000010160
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 1050901589
+all_smi_gpu_memory_used_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 9958217623
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 12884901888
-all_smi_gpu_memory_total_bytes{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 12884901888
-# HELP all_smi_gpu_temperature_celsius GPU temperature in celsius
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 17179869184
+all_smi_gpu_memory_total_bytes{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 17179869184
+# HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 55
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 63
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 74
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 64
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 72
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 51
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 69
-all_smi_gpu_temperature_celsius{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 78
-# HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 73
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 71
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 78
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 69
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 73
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 85
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 84
+all_smi_gpu_temperature_celsius{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 81
+# HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 295.740
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 400.353
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 514.267
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 435.457
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 532.669
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 242.673
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 463.123
-all_smi_gpu_power_consumption_watts{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 525.703
-# HELP all_smi_gpu_frequency_mhz GPU frequency in MHz
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 147.784
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 152.819
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 162.813
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 136.080
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 164.960
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 207.995
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 216.754
+all_smi_gpu_power_consumption_watts{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 192.358
+# HELP all_smi_gpu_frequency_mhz GPU frequency in MHz (omitted when the device exposes no clock probe)
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0"} 1282
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1"} 1479
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2"} 1532
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3"} 1460
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4"} 1535
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5"} 1373
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6"} 1501
-all_smi_gpu_frequency_mhz{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7"} 1513
-# HELP all_smi_gpu_info GPU device information
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 1547
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 1602
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 1713
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 1417
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 1736
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 2212
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 2309
+all_smi_gpu_frequency_mhz{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 2039
+# HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
+# TYPE all_smi_ane_utilization gauge
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7"} 0
+# HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="71682D13-500C-69F9-D1FF-5CE9A4B08C5C", gpu_index="0", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F7917A70-C48D-DBF0-C44D-5D929952286D", gpu_index="1", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="F6999CCC-5651-A300-2CD0-9733B1DE9DCF", gpu_index="2", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="08C95CF3-C0ED-8353-AAE7-DE63A619C83A", gpu_index="3", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="15F8DE42-4A9E-232A-4777-ACC21F6C619D", gpu_index="4", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="289003A5-BAEA-0E8B-C762-74A18E559B9C", gpu_index="5", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="05C6B8A5-262C-295C-19A6-79293F6552DF", gpu_index="6", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-all_smi_gpu_info{gpu="Intel Arc B580 12GB", instance="node-0001", gpu_uuid="8D3EBAEB-7C9E-D51C-58FF-2304A516E7AD", gpu_index="7", type="GPU", driver_version="32.0.101.6299", variant="Discrete", lib_name="Intel Graphics Driver", lib_version="32.0.101.6299"} 1
-# HELP all_smi_intel_driver_version Intel Graphics Driver version
-# TYPE all_smi_intel_driver_version gauge
-all_smi_intel_driver_version{instance="node-0001", version="32.0.101.6299"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:03:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:04:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:05:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:06:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:07:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:08:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:09:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+all_smi_gpu_info{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", type="GPU", architecture="Alchemist (Xe-HPG, A-series)", device_id="0x56a0", driver="i915", metrics_source="sysfs (engine counters)", pci_bus="0000:0a:00.0", source__fan="unavailable", source__frequency="DRM sysfs", source__memory="DRM sysfs", source__power="hwmon", source__temperature="hwmon", source__utilization="DRM engine counters", sycl_capable="Yes", variant="Discrete", vram_total="17179869184 bytes"} 1
+# HELP all_smi_gpu_engine_utilization GPU engine utilization percentage, one row per engine class
+# TYPE all_smi_gpu_engine_utilization gauge
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", engine="render"} 59.36
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", engine="compute"} 23.60
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", engine="copy"} 26.94
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", engine="video"} 19.77
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:03:00.0", gpu_index="0", engine="video-enhance"} 0.16
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", engine="render"} 62.01
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", engine="compute"} 50.52
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", engine="copy"} 19.36
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", engine="video"} 19.92
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:04:00.0", gpu_index="1", engine="video-enhance"} 6.31
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", engine="render"} 67.27
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", engine="compute"} 43.69
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", engine="copy"} 18.77
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", engine="video"} 33.63
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:05:00.0", gpu_index="2", engine="video-enhance"} 30.94
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", engine="render"} 53.20
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", engine="compute"} 45.48
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", engine="copy"} 25.16
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", engine="video"} 12.74
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:06:00.0", gpu_index="3", engine="video-enhance"} 10.30
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", engine="render"} 68.40
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", engine="compute"} 42.62
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", engine="copy"} 3.03
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", engine="video"} 29.01
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:07:00.0", gpu_index="4", engine="video-enhance"} 29.40
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", engine="render"} 91.05
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", engine="compute"} 70.75
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", engine="copy"} 40.25
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", engine="video"} 39.67
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:08:00.0", gpu_index="5", engine="video-enhance"} 21.52
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", engine="render"} 95.66
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", engine="compute"} 69.62
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", engine="copy"} 38.27
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", engine="video"} 36.24
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:09:00.0", gpu_index="6", engine="video-enhance"} 22.14
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", engine="render"} 82.82
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", engine="compute"} 63.19
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", engine="copy"} 21.08
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", engine="video"} 34.18
+all_smi_gpu_engine_utilization{gpu="Intel Arc A770", instance="node-0001", gpu_uuid="Intel-GPU-0000:0a:00.0", gpu_index="7", engine="video-enhance"} 3.94
+# HELP all_smi_process_memory_used_bytes Process GPU memory used in bytes
+# TYPE all_smi_process_memory_used_bytes gauge
+all_smi_process_memory_used_bytes{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="Intel-GPU-0000:03:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 13592557901
+all_smi_process_memory_used_bytes{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 2051520321
+all_smi_process_memory_used_bytes{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 2051520321
+all_smi_process_memory_used_bytes{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="node /workspace/run-agent.js --env prod"} 4434162095
+all_smi_process_memory_used_bytes{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 4434162095
+all_smi_process_memory_used_bytes{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 4434162095
+all_smi_process_memory_used_bytes{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1827587034
+all_smi_process_memory_used_bytes{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 1827587034
+all_smi_process_memory_used_bytes{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 1827587034
+all_smi_process_memory_used_bytes{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="node /workspace/run-agent.js --env prod"} 1827587034
+all_smi_process_memory_used_bytes{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="Intel-GPU-0000:07:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 0
+all_smi_process_memory_used_bytes{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 1500005080
+all_smi_process_memory_used_bytes{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1500005080
+all_smi_process_memory_used_bytes{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 350300529
+all_smi_process_memory_used_bytes{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 350300529
+all_smi_process_memory_used_bytes{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="node /workspace/run-agent.js --env prod"} 350300529
+all_smi_process_memory_used_bytes{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="node /workspace/run-agent.js --env prod"} 2489554405
+all_smi_process_memory_used_bytes{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 2489554405
+all_smi_process_memory_used_bytes{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 2489554405
+all_smi_process_memory_used_bytes{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 2489554405
+# HELP all_smi_process_start_time_seconds Wall-clock seconds since the process started (TIME+ equivalent)
+# TYPE all_smi_process_start_time_seconds gauge
+all_smi_process_start_time_seconds{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="Intel-GPU-0000:03:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 60
+all_smi_process_start_time_seconds{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 480
+all_smi_process_start_time_seconds{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 540
+all_smi_process_start_time_seconds{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="node /workspace/run-agent.js --env prod"} 900
+all_smi_process_start_time_seconds{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 960
+all_smi_process_start_time_seconds{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1020
+all_smi_process_start_time_seconds{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 1320
+all_smi_process_start_time_seconds{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 1380
+all_smi_process_start_time_seconds{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 1440
+all_smi_process_start_time_seconds{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="node /workspace/run-agent.js --env prod"} 1500
+all_smi_process_start_time_seconds{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="Intel-GPU-0000:07:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 1740
+all_smi_process_start_time_seconds{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 2160
+all_smi_process_start_time_seconds{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 2220
+all_smi_process_start_time_seconds{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 2580
+all_smi_process_start_time_seconds{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 2640
+all_smi_process_start_time_seconds{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="node /workspace/run-agent.js --env prod"} 2700
+all_smi_process_start_time_seconds{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="node /workspace/run-agent.js --env prod"} 3000
+all_smi_process_start_time_seconds{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 3060
+all_smi_process_start_time_seconds{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 3120
+all_smi_process_start_time_seconds{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 3180
+# HELP all_smi_process_cpu_percent Process CPU utilization percentage
+# TYPE all_smi_process_cpu_percent gauge
+all_smi_process_cpu_percent{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="Intel-GPU-0000:03:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 5.00
+all_smi_process_cpu_percent{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 5.00
+all_smi_process_cpu_percent{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="Intel-GPU-0000:04:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 8.50
+all_smi_process_cpu_percent{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="node /workspace/run-agent.js --env prod"} 5.00
+all_smi_process_cpu_percent{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 8.50
+all_smi_process_cpu_percent{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="Intel-GPU-0000:05:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 12.00
+all_smi_process_cpu_percent{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 5.00
+all_smi_process_cpu_percent{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 8.50
+all_smi_process_cpu_percent{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 12.00
+all_smi_process_cpu_percent{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="Intel-GPU-0000:06:00.0", command="node /workspace/run-agent.js --env prod"} 15.50
+all_smi_process_cpu_percent{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="Intel-GPU-0000:07:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 5.00
+all_smi_process_cpu_percent{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 5.00
+all_smi_process_cpu_percent{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="Intel-GPU-0000:08:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 8.50
+all_smi_process_cpu_percent{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 5.00
+all_smi_process_cpu_percent{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 8.50
+all_smi_process_cpu_percent{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="Intel-GPU-0000:09:00.0", command="node /workspace/run-agent.js --env prod"} 12.00
+all_smi_process_cpu_percent{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="node /workspace/run-agent.js --env prod"} 5.00
+all_smi_process_cpu_percent{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 8.50
+all_smi_process_cpu_percent{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 12.00
+all_smi_process_cpu_percent{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="Intel-GPU-0000:0a:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 15.50
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Intel"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 47.04
+all_smi_cpu_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 48.40
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 1
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 29
-# HELP all_smi_cpu_model CPU model name
-# TYPE all_smi_cpu_model info
-all_smi_cpu_model{instance="node-0001", model="Intel Xeon Gold 6248R"} 1
+all_smi_cpu_core_count{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 48
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 48
 # HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
 # TYPE all_smi_cpu_frequency_mhz gauge
-all_smi_cpu_frequency_mhz{instance="node-0001"} 3639
+all_smi_cpu_frequency_mhz{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 3070
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 65
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 181985481850
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", index="0"} 70
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 48.40
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 3070
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 12.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 55.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 79.38
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 17.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 57.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 60.65
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 57.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 68.36
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 25.84
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 46.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 27.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 70.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 55.51
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 70.84
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 37.89
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 42.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 36.25
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 35.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 57.69
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 9.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 67.50
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 46.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 70.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 55.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 12.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 55.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 79.38
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 17.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 57.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 60.65
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 57.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 68.36
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 25.84
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 46.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 27.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 70.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 55.51
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 70.84
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 37.89
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 42.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 36.25
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 35.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 57.69
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 9.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 67.50
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 46.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 70.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 55.19
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 274877906944
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 274877906944
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 119972309237
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 154905597707
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 78916322254
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 43.65
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 8915213757
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 22542962247
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
-all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
+all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 13194139533312
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 694986275381
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 36.79
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 71270678
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 31374080
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 7504932557723
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 1381.56
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="Intel-GPU-0000:03:00.0"} 888.550
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="Intel-GPU-0000:04:00.0"} 934.283
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="Intel-GPU-0000:05:00.0"} 939.190
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="Intel-GPU-0000:06:00.0"} 833.728
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="Intel-GPU-0000:07:00.0"} 1025.016
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="Intel-GPU-0000:08:00.0"} 1224.840
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="Intel-GPU-0000:09:00.0"} 1261.392
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="Intel-GPU-0000:0a:00.0"} 1170.887
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 8277.889

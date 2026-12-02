@@ -62,7 +62,18 @@ pub fn maybe_add_process_template(template: &mut String, instance_name: &str, gp
 /// Append synthetic process rows unconditionally.  Exposed for unit
 /// tests (and for the template callers that want to wire the feature
 /// in without reading `std::env` for each render).
-pub fn add_process_template(template: &mut String, instance_name: &str, gpus: &[GpuMetrics]) {
+pub fn add_process_template(template: &mut String, _instance_name: &str, gpus: &[GpuMetrics]) {
+    emit_process_template(template, gpus, false);
+}
+
+/// Like [`add_process_template`], but each process's memory is a
+/// placeholder that [`render_process_response`] fills from the GPU's
+/// memory use at render time, so the rows track the GPU from tick to tick.
+pub fn add_live_process_template(template: &mut String, gpus: &[GpuMetrics]) {
+    emit_process_template(template, gpus, true);
+}
+
+fn emit_process_template(template: &mut String, gpus: &[GpuMetrics], live: bool) {
     template
         .push_str("# HELP all_smi_process_memory_used_bytes Process GPU memory used in bytes\n");
     template.push_str("# TYPE all_smi_process_memory_used_bytes gauge\n");
@@ -79,20 +90,27 @@ pub fn add_process_template(template: &mut String, instance_name: &str, gpus: &[
     for (i, gpu) in gpus.iter().enumerate() {
         // Drive the number of processes from the GPU index so we get
         // a spread of load in the table (1–4 per GPU).
-        let process_count = 1 + (i % 4);
+        let process_count = processes_on(i);
         for j in 0..process_count {
             let user = USER_POOL[(i + j) % USER_POOL.len()];
             let command = COMMAND_POOL[(i * 2 + j) % COMMAND_POOL.len()];
             let name = command.split_whitespace().next().unwrap_or("process");
-            let memory =
-                ((gpu.memory_used_bytes as usize) / process_count.max(1)).max(1024 * 1024 * 64); // at least 64 MiB
+            // Filled per tick from the GPU's current memory use, so the
+            // processes never hold more than the GPU reports used.
+            let memory = if live {
+                format!("{{{{PROC_MEM_{i}}}}}")
+            } else {
+                // at least 64 MiB, as this path always reported
+                process_share(gpu, i).max(64 * 1024 * 1024).to_string()
+            };
             let start_seconds = 60 * (1 + i as u64 * 7 + j as u64);
             let cpu_pct = 5.0 + (j as f64) * 3.5;
 
+            // The real exporter's label set: no `instance` or `host`, the
+            // remote collector keys rows by the scrape target.
             let labels = format!(
                 "pid=\"{pid_counter}\", name=\"{name}\", user=\"{user}\", device_id=\"{i}\", \
-                 gpu_index=\"{i}\", device_uuid=\"{uuid}\", command=\"{command}\", \
-                 instance=\"{instance_name}\", host=\"{instance_name}\"",
+                 gpu_index=\"{i}\", device_uuid=\"{uuid}\", command=\"{command}\"",
                 uuid = gpu.uuid,
             );
 
@@ -122,6 +140,28 @@ pub fn add_process_template(template: &mut String, instance_name: &str, gpus: &[
     template.push_str("# HELP all_smi_process_cpu_percent Process CPU utilization percentage\n");
     template.push_str("# TYPE all_smi_process_cpu_percent gauge\n");
     template.push_str(&cpu_lines);
+}
+
+/// Processes the mock places on GPU `i`: 1 to 4, by index.
+fn processes_on(i: usize) -> usize {
+    1 + (i % 4)
+}
+
+/// Memory of each process on GPU `i`: an equal share of what it uses.
+fn process_share(gpu: &GpuMetrics, i: usize) -> u64 {
+    gpu.memory_used_bytes / processes_on(i) as u64
+}
+
+/// Fill the [`add_live_process_template`] memory placeholders: each process
+/// on a GPU holds an equal share of what the GPU reports used this tick.
+pub fn render_process_response(mut response: String, gpus: &[GpuMetrics]) -> String {
+    for (i, gpu) in gpus.iter().enumerate() {
+        response = response.replace(
+            &format!("{{{{PROC_MEM_{i}}}}}"),
+            &process_share(gpu, i).to_string(),
+        );
+    }
+    response
 }
 
 #[cfg(test)]
@@ -163,13 +203,53 @@ mod tests {
         assert!(out.contains("gpu_index=\"1\""));
     }
 
+    /// The processes on a GPU hold no more memory than the GPU reports used.
     #[test]
-    fn every_row_carries_instance_and_host_labels() {
-        // The remote collector keys by host — missing these labels
-        // would silently lose every row.
+    fn process_memory_fits_inside_the_gpu_use() {
+        let gpus: Vec<GpuMetrics> = (0..4).map(make_gpu).collect();
+        let mut out = String::new();
+        add_live_process_template(&mut out, &gpus);
+        let out = render_process_response(out, &gpus);
+        assert!(!out.contains("{{"), "{out}");
+        for (i, gpu) in gpus.iter().enumerate() {
+            let used: u64 = out
+                .lines()
+                .filter(|l| {
+                    l.starts_with("all_smi_process_memory_used_bytes{")
+                        && l.contains(&format!("gpu_index=\"{i}\""))
+                })
+                .map(|l| l.rsplit(' ').next().unwrap().parse::<u64>().unwrap())
+                .sum();
+            assert!(used > 0 && used <= gpu.memory_used_bytes, "{i}: {used}");
+        }
+    }
+
+    /// `ProcessMetricExporter` writes `pid, name, user, device_id,
+    /// gpu_index, device_uuid, command` and nothing else; the remote
+    /// collector keys the rows by the scrape target.
+    #[test]
+    fn rows_carry_the_real_exporter_label_set() {
         let mut out = String::new();
         add_process_template(&mut out, "dgx-7", &[make_gpu(0)]);
-        assert!(out.contains("instance=\"dgx-7\""));
-        assert!(out.contains("host=\"dgx-7\""));
+        for line in out.lines().filter(|l| l.starts_with("all_smi_process_")) {
+            let labels = line.split('{').nth(1).unwrap().split('}').next().unwrap();
+            let keys: Vec<&str> = labels
+                .split(", ")
+                .map(|kv| kv.split('=').next().unwrap())
+                .collect();
+            assert_eq!(
+                keys,
+                vec![
+                    "pid",
+                    "name",
+                    "user",
+                    "device_id",
+                    "gpu_index",
+                    "device_uuid",
+                    "command"
+                ],
+                "{line}"
+            );
+        }
     }
 }

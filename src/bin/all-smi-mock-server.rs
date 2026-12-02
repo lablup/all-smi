@@ -227,9 +227,10 @@ mod tests {
             "GPU".to_string(),
             PlatformType::Jetson,
         );
+        // A Jetson GPU rail draws a module's power, not a datacenter board's.
         for gpu in &jetson_node.gpus {
-            assert!(gpu.power_consumption_watts >= 80.0);
-            assert!(gpu.power_consumption_watts <= 700.0);
+            assert!(gpu.power_consumption_watts >= 0.5);
+            assert!(gpu.power_consumption_watts <= 30.0);
         }
 
         // Test regular NVIDIA GPUs also respect power range
