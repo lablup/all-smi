@@ -1,186 +1,374 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 10.58
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 0.00
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 0.00
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 0.00
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 0.00
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 25.08
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 26.02
-all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 49.64
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 80.03
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 0.00
+all_smi_gpu_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 0.00
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 9292431702
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 0
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 0
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 0
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 0
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 41884862290
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 46633463470
-all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 1073741824
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 1073741824
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 0
+all_smi_gpu_memory_used_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 0
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 51539607552
-all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 51539607552
+all_smi_gpu_memory_total_bytes{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 51539607552
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 38
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 35
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 38
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 37
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 36
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 44
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 40
-all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 38
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 35
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 35
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 47
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 50
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 37
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 37
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 36
+all_smi_gpu_temperature_celsius{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 36
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 58.175
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 41.661
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 41.164
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 41.540
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 39.403
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 75.165
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 76.033
-all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 40.506
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 41.935
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 41.625
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 108.431
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 148.683
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 39.032
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 40.294
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 40.212
+all_smi_gpu_power_consumption_watts{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 39.585
 # HELP all_smi_gpu_frequency_mhz GPU frequency in MHz
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 500
-all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 500
+all_smi_gpu_frequency_mhz{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 500
 # HELP all_smi_ane_utilization ANE utilization in mW
 # TYPE all_smi_ane_utilization gauge
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6"} 0
-all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7"} 0
 # HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", gpu_index="0", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:17:00.0", pci_dev="509:0", pe_count="64K", serial_number="RNGDE4A50F79"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", gpu_index="1", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:18:00.0", pci_dev="509:1", pe_count="64K", serial_number="RNGD4FD844B1"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", gpu_index="2", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:19:00.0", pci_dev="509:2", pe_count="64K", serial_number="RNGDFF2092F4"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", gpu_index="3", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1a:00.0", pci_dev="509:3", pe_count="64K", serial_number="RNGD949F3898"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", gpu_index="4", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1b:00.0", pci_dev="509:4", pe_count="64K", serial_number="RNGDFF2E694D"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", gpu_index="5", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1c:00.0", pci_dev="509:5", pe_count="64K", serial_number="RNGD4C2ACB03"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", gpu_index="6", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1d:00.0", pci_dev="509:6", pe_count="64K", serial_number="RNGD7A639DB9"} 1
-all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", gpu_index="7", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1e:00.0", pci_dev="509:7", pe_count="64K", serial_number="RNGDB6574BA6"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", gpu_index="0", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:17:00.0", pci_dev="509:0", pe_count="64K", serial_number="RNGDC45CC6F7"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", gpu_index="1", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:18:00.0", pci_dev="509:1", pe_count="64K", serial_number="RNGD10680960"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", gpu_index="2", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:19:00.0", pci_dev="509:2", pe_count="64K", serial_number="RNGD3EC42501"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", gpu_index="3", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1a:00.0", pci_dev="509:3", pe_count="64K", serial_number="RNGD9B975BD3"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", gpu_index="4", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1b:00.0", pci_dev="509:4", pe_count="64K", serial_number="RNGDB0B871C5"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", gpu_index="5", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1c:00.0", pci_dev="509:5", pe_count="64K", serial_number="RNGDF46A39F1"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", gpu_index="6", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1d:00.0", pci_dev="509:6", pe_count="64K", serial_number="RNGDB752BC07"} 1
+all_smi_gpu_info{gpu="Furiosa RNGD", instance="node-0001", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", gpu_index="7", type="NPU", architecture="RNGD", core_count="8", firmware_version="2025.3.0", governor="OnDemand", memory_bandwidth="1.63TB/s", on_chip_sram="256MB", pci_bdf="0000:1e:00.0", pci_dev="509:7", pe_count="64K", serial_number="RNGDCD64C122"} 1
 # HELP all_smi_furiosa_firmware_info Furiosa firmware version
 # TYPE all_smi_furiosa_firmware_info gauge
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", version="2025.3.0"} 1
-all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", version="2025.3.0"} 1
+all_smi_furiosa_firmware_info{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", version="2025.3.0"} 1
 # HELP all_smi_furiosa_pe_utilization_percent Furiosa PE utilization percentage, one row per PE
 # TYPE all_smi_furiosa_pe_utilization_percent gauge
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="0"} 16.21
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="1"} 2.88
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="2"} 25.09
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="3"} 12.90
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="5"} 1.04
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="6"} 1.42
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="E4A50F79-34BE-D36F-3C4B-ACD98E5C3044", npu_index="0", pe="7"} 25.07
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="0"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="1"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="2"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="3"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="5"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="6"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4FD844B1-287C-5445-EFDD-83941C30B156", npu_index="1", pe="7"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="0"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="1"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="2"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="3"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="5"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="6"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2092F4-8561-EA8E-B281-F2960007F809", npu_index="2", pe="7"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="0"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="1"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="2"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="3"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="5"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="6"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="949F3898-58E0-DAB0-C041-02AC033C8D7D", npu_index="3", pe="7"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="0"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="1"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="2"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="3"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="5"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="6"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="FF2E694D-1072-67FD-8631-4733A7FD0FBB", npu_index="4", pe="7"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="0"} 12.50
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="1"} 16.75
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="2"} 21.72
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="3"} 35.95
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="4"} 34.35
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="5"} 21.36
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="6"} 36.38
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="4C2ACB03-F368-BD3C-ED49-A0501232FC82", npu_index="5", pe="7"} 21.62
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="0"} 26.90
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="1"} 11.38
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="2"} 35.55
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="3"} 12.29
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="4"} 28.38
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="5"} 37.54
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="6"} 17.98
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="7A639DB9-7B81-86EE-605E-875CEEF1FBF1", npu_index="6", pe="7"} 38.11
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="0"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="1"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="2"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="3"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="4"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="5"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="6"} 0.00
-all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B6574BA6-AEC5-D868-BF77-74156E7D8846", npu_index="7", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB", npu_index="0", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77", npu_index="1", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="0"} 37.38
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="1"} 42.21
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="2"} 57.14
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="3"} 34.10
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="4"} 48.97
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="5"} 62.11
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="6"} 60.49
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0", npu_index="2", pe="7"} 54.74
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="0"} 87.41
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="1"} 74.47
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="2"} 77.94
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="3"} 84.70
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="4"} 86.32
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="5"} 88.19
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="6"} 77.56
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3", npu_index="3", pe="7"} 63.66
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF", npu_index="4", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583", npu_index="5", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA", npu_index="6", pe="7"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="0"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="1"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="2"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="3"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="4"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="5"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="6"} 0.00
+all_smi_furiosa_pe_utilization_percent{npu="Furiosa RNGD", instance="node-0001", npu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F", npu_index="7", pe="7"} 0.00
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Intel"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 26.04
+all_smi_cpu_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 56.86
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 2
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 128
+all_smi_cpu_core_count{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 128
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 128
+# HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
+# TYPE all_smi_cpu_frequency_mhz gauge
+all_smi_cpu_frequency_mhz{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 2404
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 65
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 66827380853
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", index="0"} 76
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 56.86
+all_smi_cpu_socket_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 56.86
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 2404
+all_smi_cpu_socket_frequency_mhz{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 2404
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 25.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 36.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 83.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 86.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 54.03
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 62.60
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 39.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 65.44
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 50.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 57.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 83.35
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 32.27
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 31.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 33.99
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 30.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 42.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 83.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 89.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 37.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 63.99
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 46.68
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 76.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 49.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 41.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 82.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 81.18
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 66.35
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 70.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 51.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 85.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 73.60
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 47.26
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 71.63
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 67.24
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 53.18
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 51.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 59.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 79.68
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 40.56
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 57.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 59.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 80.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 42.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 55.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 49.69
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 31.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 22.09
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 40.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="48", core_type="C", cpu_tier="C"} 70.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="49", core_type="C", cpu_tier="C"} 51.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="50", core_type="C", cpu_tier="C"} 47.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="51", core_type="C", cpu_tier="C"} 25.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="52", core_type="C", cpu_tier="C"} 88.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="53", core_type="C", cpu_tier="C"} 89.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="54", core_type="C", cpu_tier="C"} 19.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="55", core_type="C", cpu_tier="C"} 60.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="56", core_type="C", cpu_tier="C"} 84.70
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="57", core_type="C", cpu_tier="C"} 69.92
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="58", core_type="C", cpu_tier="C"} 63.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="59", core_type="C", cpu_tier="C"} 25.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="60", core_type="C", cpu_tier="C"} 39.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="61", core_type="C", cpu_tier="C"} 32.51
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="62", core_type="C", cpu_tier="C"} 75.03
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="63", core_type="C", cpu_tier="C"} 67.92
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="64", core_type="C", cpu_tier="C"} 25.13
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="65", core_type="C", cpu_tier="C"} 36.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="66", core_type="C", cpu_tier="C"} 83.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="67", core_type="C", cpu_tier="C"} 86.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="68", core_type="C", cpu_tier="C"} 54.03
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="69", core_type="C", cpu_tier="C"} 62.60
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="70", core_type="C", cpu_tier="C"} 39.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="71", core_type="C", cpu_tier="C"} 65.44
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="72", core_type="C", cpu_tier="C"} 50.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="73", core_type="C", cpu_tier="C"} 57.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="74", core_type="C", cpu_tier="C"} 83.35
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="75", core_type="C", cpu_tier="C"} 32.27
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="76", core_type="C", cpu_tier="C"} 31.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="77", core_type="C", cpu_tier="C"} 33.99
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="78", core_type="C", cpu_tier="C"} 30.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="79", core_type="C", cpu_tier="C"} 42.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="80", core_type="C", cpu_tier="C"} 83.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="81", core_type="C", cpu_tier="C"} 89.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="82", core_type="C", cpu_tier="C"} 37.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="83", core_type="C", cpu_tier="C"} 63.99
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="84", core_type="C", cpu_tier="C"} 46.68
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="85", core_type="C", cpu_tier="C"} 76.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="86", core_type="C", cpu_tier="C"} 49.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="87", core_type="C", cpu_tier="C"} 41.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="88", core_type="C", cpu_tier="C"} 82.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="89", core_type="C", cpu_tier="C"} 81.18
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="90", core_type="C", cpu_tier="C"} 66.35
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="91", core_type="C", cpu_tier="C"} 70.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="92", core_type="C", cpu_tier="C"} 51.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="93", core_type="C", cpu_tier="C"} 85.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="94", core_type="C", cpu_tier="C"} 73.60
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="95", core_type="C", cpu_tier="C"} 47.26
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="96", core_type="C", cpu_tier="C"} 71.63
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="97", core_type="C", cpu_tier="C"} 67.24
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="98", core_type="C", cpu_tier="C"} 53.18
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="99", core_type="C", cpu_tier="C"} 51.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="100", core_type="C", cpu_tier="C"} 59.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="101", core_type="C", cpu_tier="C"} 79.68
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="102", core_type="C", cpu_tier="C"} 40.56
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="103", core_type="C", cpu_tier="C"} 57.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="104", core_type="C", cpu_tier="C"} 59.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="105", core_type="C", cpu_tier="C"} 80.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="106", core_type="C", cpu_tier="C"} 42.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="107", core_type="C", cpu_tier="C"} 55.34
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="108", core_type="C", cpu_tier="C"} 49.69
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="109", core_type="C", cpu_tier="C"} 31.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="110", core_type="C", cpu_tier="C"} 22.09
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="111", core_type="C", cpu_tier="C"} 40.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="112", core_type="C", cpu_tier="C"} 70.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="113", core_type="C", cpu_tier="C"} 51.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="114", core_type="C", cpu_tier="C"} 47.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="115", core_type="C", cpu_tier="C"} 25.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="116", core_type="C", cpu_tier="C"} 88.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="117", core_type="C", cpu_tier="C"} 89.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="118", core_type="C", cpu_tier="C"} 19.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="119", core_type="C", cpu_tier="C"} 60.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="120", core_type="C", cpu_tier="C"} 84.70
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="121", core_type="C", cpu_tier="C"} 69.92
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="122", core_type="C", cpu_tier="C"} 63.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="123", core_type="C", cpu_tier="C"} 25.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="124", core_type="C", cpu_tier="C"} 39.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="125", core_type="C", cpu_tier="C"} 32.51
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="126", core_type="C", cpu_tier="C"} 75.03
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Gold 6448Y", instance="node-0001", hostname="node-0001", core_id="127", core_type="C", cpu_tier="C"} 67.92
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 274877906944
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 192617392373
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 82260514571
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 40638364698
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 70.07
+# HELP all_smi_swap_total_bytes Total swap space in bytes
+# TYPE all_smi_swap_total_bytes gauge
+all_smi_swap_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_swap_used_bytes Used swap space in bytes
+# TYPE all_smi_swap_used_bytes gauge
+all_smi_swap_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 0
+# HELP all_smi_swap_free_bytes Free swap space in bytes
+# TYPE all_smi_swap_free_bytes gauge
+all_smi_swap_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 12008936859
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 15687996986
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
 all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 821095079699
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 25.32
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 58497928
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 40563165
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 116249065457
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 499.80
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="C45CC6F7-6B70-AD9D-C0F1-B714783AE8FB"} 241.629
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="10680960-4F4C-75A8-746A-270B2BFB6A77"} 243.773
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="3EC42501-3731-54F8-17B7-1748DDE21FB0"} 624.839
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="9B975BD3-A59E-4770-02D0-183656EF95A3"} 739.448
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="B0B871C5-87AE-10E6-C406-A32571D577AF"} 240.027
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="F46A39F1-DF4D-3D47-8F0D-DA5577F58583"} 243.201
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="B752BC07-B616-3E3B-1D98-AF4BE3ED51FA"} 237.418
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="CD64C122-7BB0-383E-164D-B810F48A478F"} 243.032
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 2813.363

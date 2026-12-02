@@ -36,8 +36,7 @@
 
 use crate::mock::constants::{DEFAULT_JETSON_CUDA_VERSION, DEFAULT_JETSON_L4T_VERSION};
 use crate::mock::metrics::{CpuMetrics, GpuMetrics};
-use crate::mock::templates::host_metrics::{self, HostMemory};
-use crate::mock::templates::nvidia::{LINUX_ARM_CPU, linux_reader_cpu};
+use crate::mock::templates::host_metrics::{self, HostMemory, LINUX_ARM_CPU, linux_reader_cpu};
 use all_smi::traits::mock_generator::{
     MockConfig, MockData, MockGenerator, MockPlatform, MockResult,
 };

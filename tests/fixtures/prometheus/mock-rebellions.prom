@@ -1,150 +1,466 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 26.9
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 16.6
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 17.5
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 17.3
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 9.7
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 14.9
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 30.5
-all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 26.8
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 19.1
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 53.7
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 86.7
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 19.3
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 73.4
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 62.9
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 44.1
+all_smi_gpu_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 41.2
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 9268503017
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 14340662846
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 6772015619
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 14345641754
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 15816247211
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 4450439125
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 12200276193
-all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 10672736474
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 8990948175
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 2682420862
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 5807146496
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 0
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 8080384318
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 10554711352
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 5091613851
+all_smi_gpu_memory_used_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 12803795640
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 16877879296
-all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 16877879296
+all_smi_gpu_memory_total_bytes{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 16877879296
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 48
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 46
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 47
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 47
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 44
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 46
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 48
-all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 47
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 47
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 54
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 59
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 47
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 58
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 56
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 52
+all_smi_gpu_temperature_celsius{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 50
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 48.83873
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 44.351676
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 44.509528
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 44.536755
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 40.378906
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 42.544117
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 50.340008
-all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 49.35551
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 46.357178
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 61.982867
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 78.950102
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 45.113273
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 72.90804
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 66.513784
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 58.574426
+all_smi_gpu_power_consumption_watts{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 55.665872
 # HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
 # TYPE all_smi_ane_utilization gauge
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6"} 0
-all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7"} 0
 # HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", gpu_index="0", type="NPU", board_info="0005000c", device_path="rbln0", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:03:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513364", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", gpu_index="1", type="NPU", board_info="0005000c", device_path="rbln1", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:04:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513363", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", gpu_index="2", type="NPU", board_info="0005000c", device_path="rbln2", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:63:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513360", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", gpu_index="3", type="NPU", board_info="0005000c", device_path="rbln3", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:64:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513361", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", gpu_index="4", type="NPU", board_info="0005000c", device_path="rbln4", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:83:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513413", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", gpu_index="5", type="NPU", board_info="0005000c", device_path="rbln5", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:84:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513415", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", gpu_index="6", type="NPU", board_info="0005000c", device_path="rbln6", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:e3:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513305", status="normal"} 1
-all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", gpu_index="7", type="NPU", board_info="0005000c", device_path="rbln7", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:e4:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513304", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", gpu_index="0", type="NPU", board_info="0005000c", device_path="rbln0", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:03:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513364", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", gpu_index="1", type="NPU", board_info="0005000c", device_path="rbln1", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:04:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513363", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", gpu_index="2", type="NPU", board_info="0005000c", device_path="rbln2", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:63:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513360", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", gpu_index="3", type="NPU", board_info="0005000c", device_path="rbln3", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:64:00.0", pci_link_speed="32.0GT/s", pci_numa_node="0", pcie_link_width="16", performance_state="P2", serial_id="0000000022513361", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", gpu_index="4", type="NPU", board_info="0005000c", device_path="rbln4", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:83:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513413", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", gpu_index="5", type="NPU", board_info="0005000c", device_path="rbln5", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:84:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513415", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720", gpu_index="6", type="NPU", board_info="0005000c", device_path="rbln6", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:e3:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513305", status="normal"} 1
+all_smi_gpu_info{gpu="RBLN-CA22", instance="node-0001", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", gpu_index="7", type="NPU", board_info="0005000c", device_path="rbln7", firmware_version="3.0.0", kmd_version="3.0.0", lib_name="RBLN-SDK", lib_version="3.0.0", location="5", pci_bus_id="0000:e4:00.0", pci_link_speed="32.0GT/s", pci_numa_node="1", pcie_link_width="16", performance_state="P2", serial_id="0000000022513304", status="normal"} 1
 # HELP all_smi_rebellions_firmware_info Rebellions NPU firmware version
 # TYPE all_smi_rebellions_firmware_info gauge
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", npu_index="0", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", npu_index="1", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", npu_index="2", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", npu_index="3", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", npu_index="4", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", npu_index="5", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", npu_index="6", firmware="3.0.0"} 1
-all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", npu_index="7", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", npu_index="0", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", npu_index="1", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", npu_index="2", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", npu_index="3", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", npu_index="4", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", npu_index="5", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="de86376e-3808-0dc4-1a76-467348a89720", npu_index="6", firmware="3.0.0"} 1
+all_smi_rebellions_firmware_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", npu_index="7", firmware="3.0.0"} 1
 # HELP all_smi_rebellions_kmd_info Rebellions KMD version
 # TYPE all_smi_rebellions_kmd_info gauge
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", npu_index="0", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", npu_index="1", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", npu_index="2", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", npu_index="3", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", npu_index="4", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", npu_index="5", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", npu_index="6", version="3.0.0"} 1
-all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", npu_index="7", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", npu_index="0", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", npu_index="1", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", npu_index="2", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", npu_index="3", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", npu_index="4", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", npu_index="5", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="de86376e-3808-0dc4-1a76-467348a89720", npu_index="6", version="3.0.0"} 1
+all_smi_rebellions_kmd_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", npu_index="7", version="3.0.0"} 1
 # HELP all_smi_rebellions_device_info Rebellions device information
 # TYPE all_smi_rebellions_device_info gauge
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", npu_index="0", model="ATOM-Plus", sid="0000000022513364", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", npu_index="1", model="ATOM-Plus", sid="0000000022513363", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", npu_index="2", model="ATOM-Plus", sid="0000000022513360", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", npu_index="3", model="ATOM-Plus", sid="0000000022513361", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", npu_index="4", model="ATOM-Plus", sid="0000000022513413", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", npu_index="5", model="ATOM-Plus", sid="0000000022513415", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", npu_index="6", model="ATOM-Plus", sid="0000000022513305", location="5"} 1
-all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", npu_index="7", model="ATOM-Plus", sid="0000000022513304", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", npu_index="0", model="ATOM-Plus", sid="0000000022513364", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", npu_index="1", model="ATOM-Plus", sid="0000000022513363", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", npu_index="2", model="ATOM-Plus", sid="0000000022513360", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", npu_index="3", model="ATOM-Plus", sid="0000000022513361", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", npu_index="4", model="ATOM-Plus", sid="0000000022513413", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", npu_index="5", model="ATOM-Plus", sid="0000000022513415", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="de86376e-3808-0dc4-1a76-467348a89720", npu_index="6", model="ATOM-Plus", sid="0000000022513305", location="5"} 1
+all_smi_rebellions_device_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", npu_index="7", model="ATOM-Plus", sid="0000000022513304", location="5"} 1
 # HELP all_smi_rebellions_pstate_info Current performance state
 # TYPE all_smi_rebellions_pstate_info gauge
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", npu_index="0", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", npu_index="1", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", npu_index="2", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", npu_index="3", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", npu_index="4", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", npu_index="5", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", npu_index="6", pstate="P2"} 1
-all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", npu_index="7", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", npu_index="0", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", npu_index="1", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", npu_index="2", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", npu_index="3", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", npu_index="4", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", npu_index="5", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="de86376e-3808-0dc4-1a76-467348a89720", npu_index="6", pstate="P2"} 1
+all_smi_rebellions_pstate_info{npu="RBLN-CA22", instance="node-0001", npu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", npu_index="7", pstate="P2"} 1
 # HELP all_smi_rebellions_status Device operational status
 # TYPE all_smi_rebellions_status gauge
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="b904dda6-ed1a-46d3-a0fa-ed41359b0c67", npu_index="0", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="e322214f-836b-2903-3271-15cfbd2d0a62", npu_index="1", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="9322fec4-04f8-f26d-1076-784865d3df09", npu_index="2", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="d2c61b3a-d62d-0d67-01db-d8e754ef0afa", npu_index="3", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="21c083fd-01ed-bae7-2afb-d8fa639ec10b", npu_index="4", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="51197bf2-08af-ef62-efd5-0dded19d907f", npu_index="5", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="51381e0b-f3e7-4fec-3e53-ac992eb51202", npu_index="6", status="normal"} 1
-all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="e54363ee-eb85-e19b-d6f0-1c01e9cce985", npu_index="7", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366", npu_index="0", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05", npu_index="1", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8", npu_index="2", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8", npu_index="3", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3", npu_index="4", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1", npu_index="5", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="de86376e-3808-0dc4-1a76-467348a89720", npu_index="6", status="normal"} 1
+all_smi_rebellions_status{npu="RBLN-CA22", instance="node-0001", npu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf", npu_index="7", status="normal"} 1
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Amd"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 84.66
+all_smi_cpu_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 51.83
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 2
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 128
+all_smi_cpu_core_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 256
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 256
+# HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
+# TYPE all_smi_cpu_frequency_mhz gauge
+all_smi_cpu_frequency_mhz{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 3239
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 40
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 16488846483
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 66
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 51.83
+all_smi_cpu_socket_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 51.83
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 3239
+all_smi_cpu_socket_frequency_mhz{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 3239
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 80.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 60.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 60.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 17.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 41.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 35.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 21.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 58.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 53.25
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 26.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 54.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 80.17
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 78.17
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 25.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 87.27
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 61.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 36.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 75.94
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 52.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 21.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 35.94
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 56.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 24.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 59.12
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 73.41
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 36.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 64.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 28.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 44.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 86.46
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 63.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 61.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 17.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 24.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 55.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 49.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 50.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 88.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 43.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 75.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 58.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 66.88
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 35.57
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 53.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 70.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 35.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 73.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 57.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="48", core_type="C", cpu_tier="C"} 35.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="49", core_type="C", cpu_tier="C"} 34.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="50", core_type="C", cpu_tier="C"} 59.57
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="51", core_type="C", cpu_tier="C"} 41.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="52", core_type="C", cpu_tier="C"} 72.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="53", core_type="C", cpu_tier="C"} 30.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="54", core_type="C", cpu_tier="C"} 44.58
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="55", core_type="C", cpu_tier="C"} 24.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="56", core_type="C", cpu_tier="C"} 31.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="57", core_type="C", cpu_tier="C"} 33.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="58", core_type="C", cpu_tier="C"} 55.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="59", core_type="C", cpu_tier="C"} 79.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="60", core_type="C", cpu_tier="C"} 48.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="61", core_type="C", cpu_tier="C"} 81.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="62", core_type="C", cpu_tier="C"} 83.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="63", core_type="C", cpu_tier="C"} 20.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="64", core_type="C", cpu_tier="C"} 61.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="65", core_type="C", cpu_tier="C"} 76.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="66", core_type="C", cpu_tier="C"} 51.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="67", core_type="C", cpu_tier="C"} 37.60
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="68", core_type="C", cpu_tier="C"} 16.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="69", core_type="C", cpu_tier="C"} 56.97
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="70", core_type="C", cpu_tier="C"} 19.71
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="71", core_type="C", cpu_tier="C"} 82.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="72", core_type="C", cpu_tier="C"} 28.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="73", core_type="C", cpu_tier="C"} 29.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="74", core_type="C", cpu_tier="C"} 78.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="75", core_type="C", cpu_tier="C"} 74.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="76", core_type="C", cpu_tier="C"} 24.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="77", core_type="C", cpu_tier="C"} 74.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="78", core_type="C", cpu_tier="C"} 34.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="79", core_type="C", cpu_tier="C"} 27.67
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="80", core_type="C", cpu_tier="C"} 89.06
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="81", core_type="C", cpu_tier="C"} 80.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="82", core_type="C", cpu_tier="C"} 21.93
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="83", core_type="C", cpu_tier="C"} 45.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="84", core_type="C", cpu_tier="C"} 23.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="85", core_type="C", cpu_tier="C"} 85.66
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="86", core_type="C", cpu_tier="C"} 63.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="87", core_type="C", cpu_tier="C"} 53.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="88", core_type="C", cpu_tier="C"} 67.18
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="89", core_type="C", cpu_tier="C"} 74.27
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="90", core_type="C", cpu_tier="C"} 74.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="91", core_type="C", cpu_tier="C"} 25.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="92", core_type="C", cpu_tier="C"} 36.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="93", core_type="C", cpu_tier="C"} 26.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="94", core_type="C", cpu_tier="C"} 53.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="95", core_type="C", cpu_tier="C"} 62.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="96", core_type="C", cpu_tier="C"} 89.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="97", core_type="C", cpu_tier="C"} 84.80
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="98", core_type="C", cpu_tier="C"} 64.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="99", core_type="C", cpu_tier="C"} 90.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="100", core_type="C", cpu_tier="C"} 66.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="101", core_type="C", cpu_tier="C"} 58.06
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="102", core_type="C", cpu_tier="C"} 49.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="103", core_type="C", cpu_tier="C"} 25.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="104", core_type="C", cpu_tier="C"} 37.19
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="105", core_type="C", cpu_tier="C"} 83.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="106", core_type="C", cpu_tier="C"} 29.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="107", core_type="C", cpu_tier="C"} 85.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="108", core_type="C", cpu_tier="C"} 36.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="109", core_type="C", cpu_tier="C"} 34.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="110", core_type="C", cpu_tier="C"} 34.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="111", core_type="C", cpu_tier="C"} 75.12
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="112", core_type="C", cpu_tier="C"} 65.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="113", core_type="C", cpu_tier="C"} 17.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="114", core_type="C", cpu_tier="C"} 75.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="115", core_type="C", cpu_tier="C"} 49.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="116", core_type="C", cpu_tier="C"} 41.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="117", core_type="C", cpu_tier="C"} 18.47
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="118", core_type="C", cpu_tier="C"} 62.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="119", core_type="C", cpu_tier="C"} 78.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="120", core_type="C", cpu_tier="C"} 73.48
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="121", core_type="C", cpu_tier="C"} 43.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="122", core_type="C", cpu_tier="C"} 65.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="123", core_type="C", cpu_tier="C"} 25.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="124", core_type="C", cpu_tier="C"} 21.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="125", core_type="C", cpu_tier="C"} 38.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="126", core_type="C", cpu_tier="C"} 30.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="127", core_type="C", cpu_tier="C"} 26.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="128", core_type="C", cpu_tier="C"} 80.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="129", core_type="C", cpu_tier="C"} 60.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="130", core_type="C", cpu_tier="C"} 60.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="131", core_type="C", cpu_tier="C"} 17.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="132", core_type="C", cpu_tier="C"} 41.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="133", core_type="C", cpu_tier="C"} 35.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="134", core_type="C", cpu_tier="C"} 21.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="135", core_type="C", cpu_tier="C"} 58.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="136", core_type="C", cpu_tier="C"} 53.25
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="137", core_type="C", cpu_tier="C"} 26.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="138", core_type="C", cpu_tier="C"} 54.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="139", core_type="C", cpu_tier="C"} 80.17
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="140", core_type="C", cpu_tier="C"} 78.17
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="141", core_type="C", cpu_tier="C"} 25.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="142", core_type="C", cpu_tier="C"} 87.27
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="143", core_type="C", cpu_tier="C"} 61.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="144", core_type="C", cpu_tier="C"} 36.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="145", core_type="C", cpu_tier="C"} 75.94
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="146", core_type="C", cpu_tier="C"} 52.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="147", core_type="C", cpu_tier="C"} 21.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="148", core_type="C", cpu_tier="C"} 35.94
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="149", core_type="C", cpu_tier="C"} 56.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="150", core_type="C", cpu_tier="C"} 24.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="151", core_type="C", cpu_tier="C"} 59.12
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="152", core_type="C", cpu_tier="C"} 73.41
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="153", core_type="C", cpu_tier="C"} 36.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="154", core_type="C", cpu_tier="C"} 64.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="155", core_type="C", cpu_tier="C"} 28.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="156", core_type="C", cpu_tier="C"} 44.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="157", core_type="C", cpu_tier="C"} 86.46
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="158", core_type="C", cpu_tier="C"} 63.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="159", core_type="C", cpu_tier="C"} 61.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="160", core_type="C", cpu_tier="C"} 17.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="161", core_type="C", cpu_tier="C"} 24.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="162", core_type="C", cpu_tier="C"} 55.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="163", core_type="C", cpu_tier="C"} 49.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="164", core_type="C", cpu_tier="C"} 50.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="165", core_type="C", cpu_tier="C"} 88.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="166", core_type="C", cpu_tier="C"} 43.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="167", core_type="C", cpu_tier="C"} 75.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="168", core_type="C", cpu_tier="C"} 58.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="169", core_type="C", cpu_tier="C"} 66.88
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="170", core_type="C", cpu_tier="C"} 35.57
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="171", core_type="C", cpu_tier="C"} 53.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="172", core_type="C", cpu_tier="C"} 70.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="173", core_type="C", cpu_tier="C"} 35.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="174", core_type="C", cpu_tier="C"} 73.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="175", core_type="C", cpu_tier="C"} 57.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="176", core_type="C", cpu_tier="C"} 35.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="177", core_type="C", cpu_tier="C"} 34.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="178", core_type="C", cpu_tier="C"} 59.57
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="179", core_type="C", cpu_tier="C"} 41.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="180", core_type="C", cpu_tier="C"} 72.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="181", core_type="C", cpu_tier="C"} 30.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="182", core_type="C", cpu_tier="C"} 44.58
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="183", core_type="C", cpu_tier="C"} 24.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="184", core_type="C", cpu_tier="C"} 31.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="185", core_type="C", cpu_tier="C"} 33.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="186", core_type="C", cpu_tier="C"} 55.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="187", core_type="C", cpu_tier="C"} 79.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="188", core_type="C", cpu_tier="C"} 48.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="189", core_type="C", cpu_tier="C"} 81.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="190", core_type="C", cpu_tier="C"} 83.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="191", core_type="C", cpu_tier="C"} 20.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="192", core_type="C", cpu_tier="C"} 61.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="193", core_type="C", cpu_tier="C"} 76.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="194", core_type="C", cpu_tier="C"} 51.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="195", core_type="C", cpu_tier="C"} 37.60
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="196", core_type="C", cpu_tier="C"} 16.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="197", core_type="C", cpu_tier="C"} 56.97
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="198", core_type="C", cpu_tier="C"} 19.71
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="199", core_type="C", cpu_tier="C"} 82.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="200", core_type="C", cpu_tier="C"} 28.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="201", core_type="C", cpu_tier="C"} 29.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="202", core_type="C", cpu_tier="C"} 78.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="203", core_type="C", cpu_tier="C"} 74.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="204", core_type="C", cpu_tier="C"} 24.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="205", core_type="C", cpu_tier="C"} 74.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="206", core_type="C", cpu_tier="C"} 34.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="207", core_type="C", cpu_tier="C"} 27.67
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="208", core_type="C", cpu_tier="C"} 89.06
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="209", core_type="C", cpu_tier="C"} 80.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="210", core_type="C", cpu_tier="C"} 21.93
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="211", core_type="C", cpu_tier="C"} 45.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="212", core_type="C", cpu_tier="C"} 23.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="213", core_type="C", cpu_tier="C"} 85.66
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="214", core_type="C", cpu_tier="C"} 63.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="215", core_type="C", cpu_tier="C"} 53.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="216", core_type="C", cpu_tier="C"} 67.18
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="217", core_type="C", cpu_tier="C"} 74.27
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="218", core_type="C", cpu_tier="C"} 74.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="219", core_type="C", cpu_tier="C"} 25.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="220", core_type="C", cpu_tier="C"} 36.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="221", core_type="C", cpu_tier="C"} 26.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="222", core_type="C", cpu_tier="C"} 53.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="223", core_type="C", cpu_tier="C"} 62.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="224", core_type="C", cpu_tier="C"} 89.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="225", core_type="C", cpu_tier="C"} 84.80
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="226", core_type="C", cpu_tier="C"} 64.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="227", core_type="C", cpu_tier="C"} 90.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="228", core_type="C", cpu_tier="C"} 66.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="229", core_type="C", cpu_tier="C"} 58.06
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="230", core_type="C", cpu_tier="C"} 49.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="231", core_type="C", cpu_tier="C"} 25.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="232", core_type="C", cpu_tier="C"} 37.19
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="233", core_type="C", cpu_tier="C"} 83.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="234", core_type="C", cpu_tier="C"} 29.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="235", core_type="C", cpu_tier="C"} 85.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="236", core_type="C", cpu_tier="C"} 36.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="237", core_type="C", cpu_tier="C"} 34.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="238", core_type="C", cpu_tier="C"} 34.42
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="239", core_type="C", cpu_tier="C"} 75.12
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="240", core_type="C", cpu_tier="C"} 65.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="241", core_type="C", cpu_tier="C"} 17.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="242", core_type="C", cpu_tier="C"} 75.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="243", core_type="C", cpu_tier="C"} 49.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="244", core_type="C", cpu_tier="C"} 41.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="245", core_type="C", cpu_tier="C"} 18.47
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="246", core_type="C", cpu_tier="C"} 62.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="247", core_type="C", cpu_tier="C"} 78.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="248", core_type="C", cpu_tier="C"} 73.48
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="249", core_type="C", cpu_tier="C"} 43.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="250", core_type="C", cpu_tier="C"} 65.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="251", core_type="C", cpu_tier="C"} 25.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="252", core_type="C", cpu_tier="C"} 21.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="253", core_type="C", cpu_tier="C"} 38.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="254", core_type="C", cpu_tier="C"} 30.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="255", core_type="C", cpu_tier="C"} 26.35
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 2199023255552
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 1112967793868
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 1086055461684
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 591229165591
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 50.61
+# HELP all_smi_swap_total_bytes Total swap space in bytes
+# TYPE all_smi_swap_total_bytes gauge
+all_smi_swap_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_swap_used_bytes Used swap space in bytes
+# TYPE all_smi_swap_used_bytes gauge
+all_smi_swap_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 0
+# HELP all_smi_swap_free_bytes Free swap space in bytes
+# TYPE all_smi_swap_free_bytes gauge
+all_smi_swap_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 55265858026
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 184110848088
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
-all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 13194139533312
+all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 4398046511104
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 6662780222224
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 49.50
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 57913039
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 1112147
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 3805437267850
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 486.07
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="d1f24fc0-977f-7368-c8c5-b49dd5872366"} 277.431
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="9d8eb12c-26a2-7fe9-2709-f233802e1c05"} 391.173
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="6e46dd5c-9f12-16f1-1c55-3b62bd61fbe8"} 472.954
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="08b7f69d-ccb7-6094-134c-0b883c4167f8"} 275.601
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="207cec5b-6b84-a3d8-dabe-2c38ad0986f3"} 443.916
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="66706a79-fc4f-6c8c-7e0a-d4b54c8a97c1"} 397.940
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="de86376e-3808-0dc4-1a76-467348a89720"} 350.670
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="dc66a9bb-9666-e5b0-80dc-cd8d258f5daf"} 339.508
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 2949.210

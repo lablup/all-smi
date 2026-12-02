@@ -1,23 +1,29 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 44.94
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 81.79
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 24.41
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 37.21
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 27.01
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 43.67
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 15.27
-all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 37.22
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 44.28
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 30.97
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 13.80
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 54.42
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 27.36
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 34.01
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 80.90
+all_smi_gpu_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 66.83
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 61210477329
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 85885149849
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 150837630279
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 61088587970
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 162489677423
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 96644815949
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 174036282895
-all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 88609761702
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 158500352007
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 114570007841
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 77407964703
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 97180450042
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 60742551239
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 54860510514
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 83949881242
+all_smi_gpu_memory_used_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 59086944055
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
 all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 205822885888
@@ -30,34 +36,34 @@ all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", 
 all_smi_gpu_memory_total_bytes{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 205822885888
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 46
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 53
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 43
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 45
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 47
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 45
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 41
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 48
 all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 45
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 48
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 41
-all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 45
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 46
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 55
+all_smi_gpu_temperature_celsius{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 50
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 416
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 644
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 289
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 373
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 311
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 414
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 238
-all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 372
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 414
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 332
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 231
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 481
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 308
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 355
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 635
+all_smi_gpu_power_consumption_watts{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 555
 # HELP all_smi_gpu_frequency_mhz GPU frequency in MHz (omitted when the device exposes no clock probe)
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 1398
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 1730
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 1387
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 1433
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 1296
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 1554
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 1318
-all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 1439
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 1380
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0d:00.0", gpu_index="1"} 1368
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0e:00.0", gpu_index="2"} 1335
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0f:00.0", gpu_index="3"} 1465
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:10:00.0", gpu_index="4"} 1284
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:11:00.0", gpu_index="5"} 1490
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:12:00.0", gpu_index="6"} 1591
+all_smi_gpu_frequency_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 1503
 # HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
 # TYPE all_smi_ane_utilization gauge
 all_smi_ane_utilization{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:0c:00.0", gpu_index="0"} 0
@@ -110,26 +116,26 @@ all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0
 all_smi_gpu_clock_memory_current_mhz{gpu="AMD Instinct MI300X", instance="node-0001", gpu_uuid="GPU-0000:13:00.0", gpu_index="7"} 1300
 # HELP all_smi_process_memory_used_bytes Process GPU memory used in bytes
 # TYPE all_smi_process_memory_used_bytes gauge
-all_smi_process_memory_used_bytes{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 60505601597
-all_smi_process_memory_used_bytes{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 41510168653
-all_smi_process_memory_used_bytes{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 41510168653
-all_smi_process_memory_used_bytes{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="node /workspace/run-agent.js --env prod"} 50052916371
-all_smi_process_memory_used_bytes{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 50052916371
-all_smi_process_memory_used_bytes{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 50052916371
-all_smi_process_memory_used_bytes{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 14978919932
-all_smi_process_memory_used_bytes{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 14978919932
-all_smi_process_memory_used_bytes{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 14978919932
-all_smi_process_memory_used_bytes{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="node /workspace/run-agent.js --env prod"} 14978919932
-all_smi_process_memory_used_bytes{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="GPU-0000:10:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 163041965865
-all_smi_process_memory_used_bytes{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 47304326706
-all_smi_process_memory_used_bytes{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 47304326706
-all_smi_process_memory_used_bytes{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 57614396421
-all_smi_process_memory_used_bytes{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 57614396421
-all_smi_process_memory_used_bytes{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="node /workspace/run-agent.js --env prod"} 57614396421
-all_smi_process_memory_used_bytes{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="node /workspace/run-agent.js --env prod"} 22373314575
-all_smi_process_memory_used_bytes{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 22373314575
-all_smi_process_memory_used_bytes{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 22373314575
-all_smi_process_memory_used_bytes{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 22373314575
+all_smi_process_memory_used_bytes{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 158200311679
+all_smi_process_memory_used_bytes{pid="10001", name="/opt/llm/infer", user="yeonji", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 56229009288
+all_smi_process_memory_used_bytes{pid="10002", name="containerd-shim-runc-v2", user="mira", device_id="1", gpu_index="1", device_uuid="GPU-0000:0d:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 56229009288
+all_smi_process_memory_used_bytes{pid="10003", name="node", user="mira", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="node /workspace/run-agent.js --env prod"} 24437353498
+all_smi_process_memory_used_bytes{pid="10004", name="python", user="root", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 24437353498
+all_smi_process_memory_used_bytes{pid="10005", name="python", user="inureyes", device_id="2", gpu_index="2", device_uuid="GPU-0000:0e:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 24437353498
+all_smi_process_memory_used_bytes{pid="10006", name="python", user="root", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 24296432331
+all_smi_process_memory_used_bytes{pid="10007", name="/opt/llm/infer", user="inureyes", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 24296432331
+all_smi_process_memory_used_bytes{pid="10008", name="containerd-shim-runc-v2", user="yeonji", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 24296432331
+all_smi_process_memory_used_bytes{pid="10009", name="node", user="mira", device_id="3", gpu_index="3", device_uuid="GPU-0000:0f:00.0", command="node /workspace/run-agent.js --env prod"} 24296432331
+all_smi_process_memory_used_bytes{pid="10010", name="containerd-shim-runc-v2", user="inureyes", device_id="4", gpu_index="4", device_uuid="GPU-0000:10:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 61631830385
+all_smi_process_memory_used_bytes{pid="10011", name="python", user="yeonji", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 24811315589
+all_smi_process_memory_used_bytes{pid="10012", name="python", user="mira", device_id="5", gpu_index="5", device_uuid="GPU-0000:11:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 24811315589
+all_smi_process_memory_used_bytes{pid="10013", name="/opt/llm/infer", user="mira", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 28681665422
+all_smi_process_memory_used_bytes{pid="10014", name="containerd-shim-runc-v2", user="root", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="containerd-shim-runc-v2 -namespace k8s.io -id abc123"} 28681665422
+all_smi_process_memory_used_bytes{pid="10015", name="node", user="inureyes", device_id="6", gpu_index="6", device_uuid="GPU-0000:12:00.0", command="node /workspace/run-agent.js --env prod"} 28681665422
+all_smi_process_memory_used_bytes{pid="10016", name="node", user="root", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="node /workspace/run-agent.js --env prod"} 15081933372
+all_smi_process_memory_used_bytes{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 15081933372
+all_smi_process_memory_used_bytes{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 15081933372
+all_smi_process_memory_used_bytes{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 15081933372
 # HELP all_smi_process_start_time_seconds Wall-clock seconds since the process started (TIME+ equivalent)
 # TYPE all_smi_process_start_time_seconds gauge
 all_smi_process_start_time_seconds{pid="10000", name="python", user="inureyes", device_id="0", gpu_index="0", device_uuid="GPU-0000:0c:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 60
@@ -174,39 +180,334 @@ all_smi_process_cpu_percent{pid="10016", name="node", user="root", device_id="7"
 all_smi_process_cpu_percent{pid="10017", name="python", user="inureyes", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python train.py --bs=128 --epochs=100 --model=llama-70b"} 8.50
 all_smi_process_cpu_percent{pid="10018", name="python", user="yeonji", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="python eval.py --split=val --checkpoint=epoch_32.pt"} 12.00
 all_smi_process_cpu_percent{pid="10019", name="/opt/llm/infer", user="mira", device_id="7", gpu_index="7", device_uuid="GPU-0000:13:00.0", command="/opt/llm/infer -m /models/phi-4-14b.safetensors --batch 4"} 15.50
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Amd"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 53.91
+all_smi_cpu_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 51.69
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 2
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 61
-# HELP all_smi_cpu_model CPU model name
-# TYPE all_smi_cpu_model info
-all_smi_cpu_model{instance="node-0001", model="AMD EPYC 9554"} 1
+all_smi_cpu_core_count{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 256
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 256
 # HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
 # TYPE all_smi_cpu_frequency_mhz gauge
-all_smi_cpu_frequency_mhz{instance="node-0001"} 3581
+all_smi_cpu_frequency_mhz{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 2945
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 71
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 580255114854
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 66
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 51.69
+all_smi_cpu_socket_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 51.69
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 2945
+all_smi_cpu_socket_frequency_mhz{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 2945
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 33.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 57.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 76.93
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 71.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 58.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 74.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 73.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 66.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 38.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 25.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 72.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 39.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 44.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 43.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 28.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 19.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 49.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 13.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 45.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 46.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 39.67
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 32.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 67.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 58.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 50.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 75.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 35.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 51.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 62.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 67.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 58.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 41.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 38.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 54.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 27.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 41.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 71.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 26.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 66.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 39.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 66.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 28.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 71.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 32.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 70.60
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 44.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 20.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 43.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="48", core_type="C", cpu_tier="C"} 60.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="49", core_type="C", cpu_tier="C"} 56.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="50", core_type="C", cpu_tier="C"} 68.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="51", core_type="C", cpu_tier="C"} 30.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="52", core_type="C", cpu_tier="C"} 49.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="53", core_type="C", cpu_tier="C"} 57.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="54", core_type="C", cpu_tier="C"} 46.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="55", core_type="C", cpu_tier="C"} 70.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="56", core_type="C", cpu_tier="C"} 39.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="57", core_type="C", cpu_tier="C"} 24.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="58", core_type="C", cpu_tier="C"} 44.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="59", core_type="C", cpu_tier="C"} 70.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="60", core_type="C", cpu_tier="C"} 66.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="61", core_type="C", cpu_tier="C"} 80.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="62", core_type="C", cpu_tier="C"} 42.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="63", core_type="C", cpu_tier="C"} 22.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="64", core_type="C", cpu_tier="C"} 83.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="65", core_type="C", cpu_tier="C"} 74.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="66", core_type="C", cpu_tier="C"} 47.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="67", core_type="C", cpu_tier="C"} 60.36
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="68", core_type="C", cpu_tier="C"} 50.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="69", core_type="C", cpu_tier="C"} 43.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="70", core_type="C", cpu_tier="C"} 74.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="71", core_type="C", cpu_tier="C"} 48.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="72", core_type="C", cpu_tier="C"} 48.98
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="73", core_type="C", cpu_tier="C"} 35.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="74", core_type="C", cpu_tier="C"} 55.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="75", core_type="C", cpu_tier="C"} 82.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="76", core_type="C", cpu_tier="C"} 21.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="77", core_type="C", cpu_tier="C"} 67.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="78", core_type="C", cpu_tier="C"} 71.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="79", core_type="C", cpu_tier="C"} 50.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="80", core_type="C", cpu_tier="C"} 39.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="81", core_type="C", cpu_tier="C"} 63.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="82", core_type="C", cpu_tier="C"} 67.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="83", core_type="C", cpu_tier="C"} 54.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="84", core_type="C", cpu_tier="C"} 72.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="85", core_type="C", cpu_tier="C"} 67.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="86", core_type="C", cpu_tier="C"} 63.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="87", core_type="C", cpu_tier="C"} 62.71
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="88", core_type="C", cpu_tier="C"} 53.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="89", core_type="C", cpu_tier="C"} 47.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="90", core_type="C", cpu_tier="C"} 27.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="91", core_type="C", cpu_tier="C"} 20.96
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="92", core_type="C", cpu_tier="C"} 72.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="93", core_type="C", cpu_tier="C"} 72.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="94", core_type="C", cpu_tier="C"} 18.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="95", core_type="C", cpu_tier="C"} 28.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="96", core_type="C", cpu_tier="C"} 78.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="97", core_type="C", cpu_tier="C"} 32.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="98", core_type="C", cpu_tier="C"} 46.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="99", core_type="C", cpu_tier="C"} 53.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="100", core_type="C", cpu_tier="C"} 36.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="101", core_type="C", cpu_tier="C"} 68.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="102", core_type="C", cpu_tier="C"} 71.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="103", core_type="C", cpu_tier="C"} 43.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="104", core_type="C", cpu_tier="C"} 55.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="105", core_type="C", cpu_tier="C"} 75.49
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="106", core_type="C", cpu_tier="C"} 60.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="107", core_type="C", cpu_tier="C"} 23.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="108", core_type="C", cpu_tier="C"} 39.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="109", core_type="C", cpu_tier="C"} 27.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="110", core_type="C", cpu_tier="C"} 42.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="111", core_type="C", cpu_tier="C"} 63.46
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="112", core_type="C", cpu_tier="C"} 65.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="113", core_type="C", cpu_tier="C"} 57.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="114", core_type="C", cpu_tier="C"} 61.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="115", core_type="C", cpu_tier="C"} 43.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="116", core_type="C", cpu_tier="C"} 25.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="117", core_type="C", cpu_tier="C"} 57.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="118", core_type="C", cpu_tier="C"} 17.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="119", core_type="C", cpu_tier="C"} 31.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="120", core_type="C", cpu_tier="C"} 76.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="121", core_type="C", cpu_tier="C"} 55.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="122", core_type="C", cpu_tier="C"} 66.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="123", core_type="C", cpu_tier="C"} 48.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="124", core_type="C", cpu_tier="C"} 59.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="125", core_type="C", cpu_tier="C"} 60.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="126", core_type="C", cpu_tier="C"} 74.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="127", core_type="C", cpu_tier="C"} 53.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="128", core_type="C", cpu_tier="C"} 33.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="129", core_type="C", cpu_tier="C"} 57.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="130", core_type="C", cpu_tier="C"} 76.93
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="131", core_type="C", cpu_tier="C"} 71.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="132", core_type="C", cpu_tier="C"} 58.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="133", core_type="C", cpu_tier="C"} 74.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="134", core_type="C", cpu_tier="C"} 73.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="135", core_type="C", cpu_tier="C"} 66.37
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="136", core_type="C", cpu_tier="C"} 38.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="137", core_type="C", cpu_tier="C"} 25.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="138", core_type="C", cpu_tier="C"} 72.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="139", core_type="C", cpu_tier="C"} 39.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="140", core_type="C", cpu_tier="C"} 44.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="141", core_type="C", cpu_tier="C"} 43.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="142", core_type="C", cpu_tier="C"} 28.38
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="143", core_type="C", cpu_tier="C"} 19.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="144", core_type="C", cpu_tier="C"} 49.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="145", core_type="C", cpu_tier="C"} 13.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="146", core_type="C", cpu_tier="C"} 45.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="147", core_type="C", cpu_tier="C"} 46.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="148", core_type="C", cpu_tier="C"} 39.67
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="149", core_type="C", cpu_tier="C"} 32.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="150", core_type="C", cpu_tier="C"} 67.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="151", core_type="C", cpu_tier="C"} 58.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="152", core_type="C", cpu_tier="C"} 50.35
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="153", core_type="C", cpu_tier="C"} 75.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="154", core_type="C", cpu_tier="C"} 35.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="155", core_type="C", cpu_tier="C"} 51.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="156", core_type="C", cpu_tier="C"} 62.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="157", core_type="C", cpu_tier="C"} 67.59
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="158", core_type="C", cpu_tier="C"} 58.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="159", core_type="C", cpu_tier="C"} 41.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="160", core_type="C", cpu_tier="C"} 38.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="161", core_type="C", cpu_tier="C"} 54.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="162", core_type="C", cpu_tier="C"} 27.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="163", core_type="C", cpu_tier="C"} 41.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="164", core_type="C", cpu_tier="C"} 71.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="165", core_type="C", cpu_tier="C"} 26.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="166", core_type="C", cpu_tier="C"} 66.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="167", core_type="C", cpu_tier="C"} 39.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="168", core_type="C", cpu_tier="C"} 66.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="169", core_type="C", cpu_tier="C"} 28.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="170", core_type="C", cpu_tier="C"} 71.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="171", core_type="C", cpu_tier="C"} 32.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="172", core_type="C", cpu_tier="C"} 70.60
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="173", core_type="C", cpu_tier="C"} 44.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="174", core_type="C", cpu_tier="C"} 20.74
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="175", core_type="C", cpu_tier="C"} 43.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="176", core_type="C", cpu_tier="C"} 60.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="177", core_type="C", cpu_tier="C"} 56.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="178", core_type="C", cpu_tier="C"} 68.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="179", core_type="C", cpu_tier="C"} 30.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="180", core_type="C", cpu_tier="C"} 49.00
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="181", core_type="C", cpu_tier="C"} 57.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="182", core_type="C", cpu_tier="C"} 46.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="183", core_type="C", cpu_tier="C"} 70.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="184", core_type="C", cpu_tier="C"} 39.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="185", core_type="C", cpu_tier="C"} 24.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="186", core_type="C", cpu_tier="C"} 44.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="187", core_type="C", cpu_tier="C"} 70.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="188", core_type="C", cpu_tier="C"} 66.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="189", core_type="C", cpu_tier="C"} 80.03
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="190", core_type="C", cpu_tier="C"} 42.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="191", core_type="C", cpu_tier="C"} 22.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="192", core_type="C", cpu_tier="C"} 83.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="193", core_type="C", cpu_tier="C"} 74.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="194", core_type="C", cpu_tier="C"} 47.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="195", core_type="C", cpu_tier="C"} 60.36
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="196", core_type="C", cpu_tier="C"} 50.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="197", core_type="C", cpu_tier="C"} 43.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="198", core_type="C", cpu_tier="C"} 74.50
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="199", core_type="C", cpu_tier="C"} 48.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="200", core_type="C", cpu_tier="C"} 48.98
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="201", core_type="C", cpu_tier="C"} 35.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="202", core_type="C", cpu_tier="C"} 55.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="203", core_type="C", cpu_tier="C"} 82.43
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="204", core_type="C", cpu_tier="C"} 21.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="205", core_type="C", cpu_tier="C"} 67.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="206", core_type="C", cpu_tier="C"} 71.01
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="207", core_type="C", cpu_tier="C"} 50.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="208", core_type="C", cpu_tier="C"} 39.45
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="209", core_type="C", cpu_tier="C"} 63.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="210", core_type="C", cpu_tier="C"} 67.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="211", core_type="C", cpu_tier="C"} 54.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="212", core_type="C", cpu_tier="C"} 72.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="213", core_type="C", cpu_tier="C"} 67.78
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="214", core_type="C", cpu_tier="C"} 63.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="215", core_type="C", cpu_tier="C"} 62.71
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="216", core_type="C", cpu_tier="C"} 53.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="217", core_type="C", cpu_tier="C"} 47.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="218", core_type="C", cpu_tier="C"} 27.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="219", core_type="C", cpu_tier="C"} 20.96
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="220", core_type="C", cpu_tier="C"} 72.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="221", core_type="C", cpu_tier="C"} 72.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="222", core_type="C", cpu_tier="C"} 18.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="223", core_type="C", cpu_tier="C"} 28.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="224", core_type="C", cpu_tier="C"} 78.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="225", core_type="C", cpu_tier="C"} 32.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="226", core_type="C", cpu_tier="C"} 46.63
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="227", core_type="C", cpu_tier="C"} 53.65
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="228", core_type="C", cpu_tier="C"} 36.23
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="229", core_type="C", cpu_tier="C"} 68.92
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="230", core_type="C", cpu_tier="C"} 71.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="231", core_type="C", cpu_tier="C"} 43.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="232", core_type="C", cpu_tier="C"} 55.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="233", core_type="C", cpu_tier="C"} 75.49
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="234", core_type="C", cpu_tier="C"} 60.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="235", core_type="C", cpu_tier="C"} 23.87
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="236", core_type="C", cpu_tier="C"} 39.21
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="237", core_type="C", cpu_tier="C"} 27.61
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="238", core_type="C", cpu_tier="C"} 42.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="239", core_type="C", cpu_tier="C"} 63.46
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="240", core_type="C", cpu_tier="C"} 65.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="241", core_type="C", cpu_tier="C"} 57.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="242", core_type="C", cpu_tier="C"} 61.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="243", core_type="C", cpu_tier="C"} 43.13
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="244", core_type="C", cpu_tier="C"} 25.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="245", core_type="C", cpu_tier="C"} 57.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="246", core_type="C", cpu_tier="C"} 17.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="247", core_type="C", cpu_tier="C"} 31.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="248", core_type="C", cpu_tier="C"} 76.53
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="249", core_type="C", cpu_tier="C"} 55.79
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="250", core_type="C", cpu_tier="C"} 66.69
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="251", core_type="C", cpu_tier="C"} 48.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="252", core_type="C", cpu_tier="C"} 59.81
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="253", core_type="C", cpu_tier="C"} 60.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="254", core_type="C", cpu_tier="C"} 74.85
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 9554 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="255", core_type="C", cpu_tier="C"} 53.65
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 2199023255552
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 1498609384161
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 700413871391
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 478628795052
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 68.15
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 44234900430
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 121413411091
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
-all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
+all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 4398046511104
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 270367150112
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 75.41
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 94169826
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 6432603
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 1276585535717
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 3311.00
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="GPU-0000:0c:00.0"} 2629.055
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="GPU-0000:0d:00.0"} 1925.235
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="GPU-0000:0e:00.0"} 1338.596
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="GPU-0000:0f:00.0"} 2959.066
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="GPU-0000:10:00.0"} 1966.519
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="GPU-0000:11:00.0"} 2130.624
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="GPU-0000:12:00.0"} 3757.675
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="GPU-0000:13:00.0"} 3426.175
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 20132.944

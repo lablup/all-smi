@@ -207,8 +207,6 @@ impl TenstorrentMockGenerator {
         self.add_board_metrics(&mut template, gpus);
         self.add_pcie_metrics(&mut template, gpus);
 
-        super::common::add_system_metrics(&mut template, &self.instance_name);
-
         template
     }
 
@@ -717,7 +715,7 @@ impl TenstorrentMockGenerator {
             }
         }
 
-        super::common::render_system_metrics(response)
+        response
     }
 }
 

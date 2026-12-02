@@ -14,10 +14,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::host_metrics::{
-    HostMemory, LINUX_INTEL_CPU, add_cpu_metrics, add_memory_metrics, render_cpu_metrics,
-    render_memory_metrics,
-};
+use super::exposition::{add_linux_chassis_metrics, render_linux_chassis_power};
+use super::host_metrics::{add_linux_host_metrics, render_linux_host_metrics};
 use crate::mock::metrics::{CpuMetrics, GpuMetrics, MemoryMetrics, PlatformType};
 use all_smi::traits::mock_generator::{
     MockConfig, MockData, MockGenerator, MockPlatform, MockResult,
@@ -300,12 +298,7 @@ impl IntelGpuMockGenerator {
             let view = intel_gpu_view(&identity, self.get_gpu_memory_bytes(), gpus);
             super::process::add_live_process_template(&mut template, &view);
         }
-        add_cpu_metrics(&mut template, &self.instance_name, cpu, LINUX_INTEL_CPU);
-        add_memory_metrics(
-            &mut template,
-            &self.instance_name,
-            &HostMemory::from_metrics(memory),
-        );
+        add_linux_host_metrics(&mut template, &self.instance_name, cpu, memory);
         template
     }
 
@@ -404,23 +397,7 @@ impl IntelGpuMockGenerator {
     /// because it has no power source of its own, the summed GPU power the
     /// collection loop attaches.
     pub fn add_chassis_metrics(&self, template: &mut String) {
-        let host = format!("hostname=\"{0}\", instance=\"{0}\"", self.instance_name);
-        push_family(
-            template,
-            "all_smi_chassis_info",
-            "Chassis/node identification information",
-        );
-        template.push_str(&format!(
-            "all_smi_chassis_info{{{host}, platform=\"Linux\"}} 1\n"
-        ));
-        push_family(
-            template,
-            "all_smi_chassis_power_watts",
-            "Total chassis power consumption in watts",
-        );
-        template.push_str(&format!(
-            "all_smi_chassis_power_watts{{{host}}} {{{{INTEL_CHASSIS_POWER}}}}\n"
-        ));
+        add_linux_chassis_metrics(template, &self.instance_name);
     }
 
     /// Render dynamic values for Intel GPUs into a previously built template.
@@ -443,7 +420,6 @@ impl IntelGpuMockGenerator {
         let total = intel_gpu_memory_bytes(&name);
         let mut rng = rng();
         let mut response = template.to_string();
-        let mut chassis_power = 0.0;
 
         for (i, gpu) in gpus.iter().enumerate() {
             let util = (f64::from(gpu.utilization).clamp(0.0, 100.0) * 100.0).round() / 100.0;
@@ -474,7 +450,6 @@ impl IntelGpuMockGenerator {
                 )
             };
             let freq = (IDLE_MHZ + load * (max_mhz - IDLE_MHZ)).round() as u32;
-            chassis_power += power;
 
             response = response
                 .replace(&format!("{{{{INTEL_UTIL_{i}}}}}"), &format!("{util:.2}"))
@@ -487,18 +462,12 @@ impl IntelGpuMockGenerator {
                 .replace(&format!("{{{{INTEL_FREQ_{i}}}}}"), &freq.to_string());
         }
 
-        response = response.replace("{{INTEL_CHASSIS_POWER}}", &format!("{chassis_power:.2}"));
-        if chassis_power <= 0.0 {
-            // The collection loop attaches GPU power only when it is
-            // positive; without it the chassis has no power series.
-            response = strip_family(&response, "all_smi_chassis_power_watts");
-        }
+        response = render_linux_chassis_power(response);
         response = super::process::render_process_response(
             response,
             &intel_gpu_view(&identity, total, gpus),
         );
-        response = render_cpu_metrics(response, cpu, 0.0);
-        render_memory_metrics(response, &HostMemory::from_metrics(memory))
+        render_linux_host_metrics(response, cpu, memory)
     }
 }
 
@@ -529,17 +498,6 @@ fn intel_gpu_view(identity: &IntelIdentity, total: u64, gpus: &[GpuMetrics]) -> 
 fn push_family(template: &mut String, name: &str, help: &str) {
     template.push_str(&format!("# HELP {name} {help}\n"));
     template.push_str(&format!("# TYPE {name} gauge\n"));
-}
-
-/// Drop every line of `family` (samples and its HELP/TYPE comments).
-fn strip_family(text: &str, family: &str) -> String {
-    let sample = format!("{family}{{");
-    let help = format!("# HELP {family} ");
-    let kind = format!("# TYPE {family} ");
-    text.lines()
-        .filter(|l| !(l.starts_with(&sample) || l.starts_with(&help) || l.starts_with(&kind)))
-        .flat_map(|l| [l, "\n"])
-        .collect()
 }
 
 /// Heuristic: a GPU name represents an integrated Intel GPU when it

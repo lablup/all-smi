@@ -1,418 +1,604 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 43.85
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 60.9
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 29.85
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 35.2
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 43.13
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 32.17
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 46.3
-all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 48.25
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 55.15
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 55.88
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 38.67
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 49.22
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 32.78
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 34.38
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 60.73
+all_smi_gpu_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 38.3
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 0
-all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 0
+all_smi_gpu_memory_used_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 0
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 103079215104
-all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 103079215104
+all_smi_gpu_memory_total_bytes{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 103079215104
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 56
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 71
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 42
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 48
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 54
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 45
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 57
-all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 59
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 67
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 67
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 51
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 61
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 45
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 46
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 72
+all_smi_gpu_temperature_celsius{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 50
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 79
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 135
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 32
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 50
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 76
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 40
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 87
-all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 94
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 116
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 118
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 61
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 96
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 43
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 47
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 135
+all_smi_gpu_power_consumption_watts{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 60
 # HELP all_smi_gpu_frequency_mhz GPU frequency in MHz (omitted when the device exposes no clock probe)
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 722
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 956
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 538
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 608
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 717
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 567
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 756
-all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 778
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 878
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 891
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 659
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 801
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 567
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 599
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 949
+all_smi_gpu_frequency_mhz{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 652
 # HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
 # TYPE all_smi_ane_utilization gauge
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6"} 0
-all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7"} 0
 # HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001409d1bf657", gpu_index="0", type="NPU", arc_fw_version="25.0.0", board_id="000001409d1bf657", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:03:00.0", pcie_address="0000:03:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107280", tdp_limit="10485839", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014059c53487", gpu_index="1", type="NPU", arc_fw_version="25.0.0", board_id="0000014059c53487", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:04:00.0", pcie_address="0000:04:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107328", tdp_limit="10485895", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140f566784c", gpu_index="2", type="NPU", arc_fw_version="25.0.0", board_id="00000140f566784c", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:05:00.0", pcie_address="0000:05:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107234", tdp_limit="10485792", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408f6ce3ec", gpu_index="3", type="NPU", arc_fw_version="25.0.0", board_id="000001408f6ce3ec", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:06:00.0", pcie_address="0000:06:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107252", tdp_limit="10485810", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001402387b801", gpu_index="4", type="NPU", arc_fw_version="25.0.0", board_id="000001402387b801", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:07:00.0", pcie_address="0000:07:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107277", tdp_limit="10485836", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014072fe0bd7", gpu_index="5", type="NPU", arc_fw_version="25.0.0", board_id="0000014072fe0bd7", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:08:00.0", pcie_address="0000:08:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107242", tdp_limit="10485800", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014089243050", gpu_index="6", type="NPU", arc_fw_version="25.0.0", board_id="0000014089243050", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:09:00.0", pcie_address="0000:09:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107287", tdp_limit="10485847", thermal_limit="90"} 1
-all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014094d812fa", gpu_index="7", type="NPU", arc_fw_version="25.0.0", board_id="0000014094d812fa", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:0a:00.0", pcie_address="0000:0a:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107293", tdp_limit="10485854", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014011090949", gpu_index="0", type="NPU", arc_fw_version="25.0.0", board_id="0000014011090949", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:03:00.0", pcie_address="0000:03:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107312", tdp_limit="10485876", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="000001408fdb9398", gpu_index="1", type="NPU", arc_fw_version="25.0.0", board_id="000001408fdb9398", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:04:00.0", pcie_address="0000:04:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107314", tdp_limit="10485878", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="0000014076b310e2", gpu_index="2", type="NPU", arc_fw_version="25.0.0", board_id="0000014076b310e2", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:05:00.0", pcie_address="0000:05:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107262", tdp_limit="10485821", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b197629e", gpu_index="3", type="NPU", arc_fw_version="25.0.0", board_id="00000140b197629e", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:06:00.0", pcie_address="0000:06:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107295", tdp_limit="10485856", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140fa595587", gpu_index="4", type="NPU", arc_fw_version="25.0.0", board_id="00000140fa595587", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:07:00.0", pcie_address="0000:07:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107245", tdp_limit="10485803", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140ea042259", gpu_index="5", type="NPU", arc_fw_version="25.0.0", board_id="00000140ea042259", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:08:00.0", pcie_address="0000:08:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107249", tdp_limit="10485807", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140c19fa25b", gpu_index="6", type="NPU", arc_fw_version="25.0.0", board_id="00000140c19fa25b", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:09:00.0", pcie_address="0000:09:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107329", tdp_limit="10485895", thermal_limit="90"} 1
+all_smi_gpu_info{gpu="Tenstorrent Wormhole n300", instance="node-0001", gpu_uuid="00000140b1097905", gpu_index="7", type="NPU", arc_fw_version="25.0.0", board_id="00000140b1097905", board_type="n300", eth_fw_version="6.9.0", fw_date="2026-08-01", lib_name="Luwen", lib_version="25.0.0", pci_bus_id="0000:0a:00.0", pcie_address="0000:0a:00.0", pcie_device_id="0x401e", pcie_link_gen="4", pcie_link_width="16", pcie_vendor_id="0x1e52", spibootrom_fw_version="1.0.0", tdc_limit="13107262", tdp_limit="10485820", thermal_limit="90"} 1
 # HELP all_smi_tenstorrent_arc_firmware_info ARC firmware version
 # TYPE all_smi_tenstorrent_arc_firmware_info gauge
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", version="25.0.0"} 1
-all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", version="25.0.0"} 1
+all_smi_tenstorrent_arc_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", version="25.0.0"} 1
 # HELP all_smi_tenstorrent_eth_firmware_info Ethernet firmware version
 # TYPE all_smi_tenstorrent_eth_firmware_info gauge
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", version="6.9.0"} 1
-all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", version="6.9.0"} 1
+all_smi_tenstorrent_eth_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", version="6.9.0"} 1
 # HELP all_smi_tenstorrent_firmware_date_info Firmware build date
 # TYPE all_smi_tenstorrent_firmware_date_info gauge
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", date="2026-08-01"} 1
-all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", date="2026-08-01"} 1
+all_smi_tenstorrent_firmware_date_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", date="2026-08-01"} 1
 # HELP all_smi_tenstorrent_spibootrom_firmware_info SPI Boot ROM firmware version
 # TYPE all_smi_tenstorrent_spibootrom_firmware_info gauge
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", version="1.0.0"} 1
-all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", version="1.0.0"} 1
+all_smi_tenstorrent_spibootrom_firmware_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", version="1.0.0"} 1
 # HELP all_smi_tenstorrent_asic_temperature_celsius ASIC temperature in celsius
 # TYPE all_smi_tenstorrent_asic_temperature_celsius gauge
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 56
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 71
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 42
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 48
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 54
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 45
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 57
-all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 59
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 67
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 67
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 51
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 61
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 45
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 46
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 72
+all_smi_tenstorrent_asic_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 50
 # HELP all_smi_tenstorrent_vreg_temperature_celsius Voltage regulator temperature in celsius
 # TYPE all_smi_tenstorrent_vreg_temperature_celsius gauge
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 56
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 72
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 45
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 48
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 54
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 45
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 57
-all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 60
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 68
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 68
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 53
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 62
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 46
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 49
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 73
+all_smi_tenstorrent_vreg_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 51
 # HELP all_smi_tenstorrent_inlet_temperature_celsius Inlet temperature in celsius
 # TYPE all_smi_tenstorrent_inlet_temperature_celsius gauge
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 34
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 37
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 31
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 32
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 33
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 31
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 34
-all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 34
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 36
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 36
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 33
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 35
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 31
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 32
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 37
+all_smi_tenstorrent_inlet_temperature_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 32
 # HELP all_smi_tenstorrent_aiclk_mhz AI clock frequency in MHz
 # TYPE all_smi_tenstorrent_aiclk_mhz gauge
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 722
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 956
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 538
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 608
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 717
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 567
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 756
-all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 778
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 878
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 891
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 659
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 801
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 567
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 599
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 949
+all_smi_tenstorrent_aiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 652
 # HELP all_smi_tenstorrent_axiclk_mhz AXI clock frequency in MHz
 # TYPE all_smi_tenstorrent_axiclk_mhz gauge
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 900
-all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 900
+all_smi_tenstorrent_axiclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 900
 # HELP all_smi_tenstorrent_arcclk_mhz ARC clock frequency in MHz
 # TYPE all_smi_tenstorrent_arcclk_mhz gauge
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 540
-all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 540
+all_smi_tenstorrent_arcclk_mhz{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 540
 # HELP all_smi_tenstorrent_voltage_volts Core voltage in volts
 # TYPE all_smi_tenstorrent_voltage_volts gauge
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 0.794
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 0.841
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 0.758
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 0.772
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 0.793
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 0.763
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 0.801
-all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 0.806
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 0.826
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 0.828
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 0.782
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 0.81
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 0.763
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 0.77
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 0.84
+all_smi_tenstorrent_voltage_volts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 0.78
 # HELP all_smi_tenstorrent_current_amperes Current in amperes
 # TYPE all_smi_tenstorrent_current_amperes gauge
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 80
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 128
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 34
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 52
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 77
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 42
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 87
-all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 93
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 112
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 114
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 62
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 95
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 45
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 49
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 129
+all_smi_tenstorrent_current_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 62
 # HELP all_smi_tenstorrent_tdp_limit_watts TDP limit in watts
 # TYPE all_smi_tenstorrent_tdp_limit_watts gauge
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 10485839
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 10485895
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 10485792
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 10485810
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 10485836
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 10485800
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 10485847
-all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 10485854
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 10485876
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 10485878
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 10485821
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 10485856
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 10485803
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 10485807
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 10485895
+all_smi_tenstorrent_tdp_limit_watts{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 10485820
 # HELP all_smi_tenstorrent_tdc_limit_amperes TDC limit in amperes
 # TYPE all_smi_tenstorrent_tdc_limit_amperes gauge
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 13107280
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 13107328
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 13107234
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 13107252
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 13107277
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 13107242
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 13107287
-all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 13107293
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 13107312
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 13107314
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 13107262
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 13107295
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 13107245
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 13107249
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 13107329
+all_smi_tenstorrent_tdc_limit_amperes{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 13107262
 # HELP all_smi_tenstorrent_thermal_limit_celsius Thermal limit in celsius
 # TYPE all_smi_tenstorrent_thermal_limit_celsius gauge
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 90
-all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 90
+all_smi_tenstorrent_thermal_limit_celsius{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 90
 # HELP all_smi_tenstorrent_heartbeat Device heartbeat counter
 # TYPE all_smi_tenstorrent_heartbeat counter
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 1796187638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 1796188638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 1796189638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 1796190638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 1796191638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 1796192638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 1796193638
-all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 1796194638
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 1796188834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 1796189834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 1796190834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 1796191834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 1796192834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 1796193834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 1796194834
+all_smi_tenstorrent_heartbeat{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 1796195834
 # HELP all_smi_tenstorrent_pcie_status_info PCIe status register value
 # TYPE all_smi_tenstorrent_pcie_status_info gauge
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", status="0x00000007"} 1
-all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", status="0x00000007"} 1
+all_smi_tenstorrent_pcie_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", status="0x00000007"} 1
 # HELP all_smi_tenstorrent_eth_status_info Ethernet status register value
 # TYPE all_smi_tenstorrent_eth_status_info gauge
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", port="1", status="0x00000022"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", port="0", status="0x00000011"} 1
-all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", port="1", status="0x00000022"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", port="0", status="0x00000011"} 1
+all_smi_tenstorrent_eth_status_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", port="1", status="0x00000022"} 1
 # HELP all_smi_tenstorrent_ddr_status DDR status register value
 # TYPE all_smi_tenstorrent_ddr_status gauge
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 4660
-all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 4660
+all_smi_tenstorrent_ddr_status{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 4660
 # HELP all_smi_tenstorrent_arc0_health ARC0 health counter
 # TYPE all_smi_tenstorrent_arc0_health counter
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 1796187638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 1796188638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 1796189638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 1796190638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 1796191638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 1796192638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 1796193638
-all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 1796194638
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 1796188834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 1796189834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 1796190834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 1796191834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 1796192834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 1796193834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 1796194834
+all_smi_tenstorrent_arc0_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 1796195834
 # HELP all_smi_tenstorrent_arc3_health ARC3 health counter
 # TYPE all_smi_tenstorrent_arc3_health counter
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 898093819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 898094819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 898095819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 898096819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 898097819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 898098819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 898099819
-all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 898100819
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 898094417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 898095417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 898096417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 898097417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 898098417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 898099417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 898100417
+all_smi_tenstorrent_arc3_health{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 898101417
 # HELP all_smi_tenstorrent_faults Fault register value
 # TYPE all_smi_tenstorrent_faults gauge
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 0
-all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 0
+all_smi_tenstorrent_faults{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 0
 # HELP all_smi_tenstorrent_throttler Throttler state register value
 # TYPE all_smi_tenstorrent_throttler gauge
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 0
-all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 0
+all_smi_tenstorrent_throttler{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 0
 # HELP all_smi_tenstorrent_fan_speed_percent Fan speed percentage
 # TYPE all_smi_tenstorrent_fan_speed_percent gauge
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 52
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 76
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 34
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 41
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 52
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 37
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 56
-all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 58
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 68
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 69
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 46
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 60
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 37
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 40
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 75
+all_smi_tenstorrent_fan_speed_percent{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 45
 # HELP all_smi_tenstorrent_fan_rpm Fan speed in RPM
 # TYPE all_smi_tenstorrent_fan_rpm gauge
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 0
-all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 0
+all_smi_tenstorrent_fan_rpm{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 0
 # HELP all_smi_tenstorrent_board_info Tenstorrent board information
 # TYPE all_smi_tenstorrent_board_info gauge
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", board_type="n300", board_id="000001409d1bf657", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", board_type="n300", board_id="0000014059c53487", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", board_type="n300", board_id="00000140f566784c", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", board_type="n300", board_id="000001408f6ce3ec", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", board_type="n300", board_id="000001402387b801", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", board_type="n300", board_id="0000014072fe0bd7", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", board_type="n300", board_id="0000014089243050", architecture="wormhole"} 1
-all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", board_type="n300", board_id="0000014094d812fa", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", board_type="n300", board_id="0000014011090949", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", board_type="n300", board_id="000001408fdb9398", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", board_type="n300", board_id="0000014076b310e2", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", board_type="n300", board_id="00000140b197629e", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", board_type="n300", board_id="00000140fa595587", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", board_type="n300", board_id="00000140ea042259", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", board_type="n300", board_id="00000140c19fa25b", architecture="wormhole"} 1
+all_smi_tenstorrent_board_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", board_type="n300", board_id="00000140b1097905", architecture="wormhole"} 1
 # HELP all_smi_tenstorrent_pcie_address_info PCIe address information
 # TYPE all_smi_tenstorrent_pcie_address_info gauge
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", address="0000:03:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", address="0000:04:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", address="0000:05:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", address="0000:06:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", address="0000:07:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", address="0000:08:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", address="0000:09:00.0"} 1
-all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", address="0000:0a:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", address="0000:03:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", address="0000:04:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", address="0000:05:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", address="0000:06:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", address="0000:07:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", address="0000:08:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", address="0000:09:00.0"} 1
+all_smi_tenstorrent_pcie_address_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", address="0000:0a:00.0"} 1
 # HELP all_smi_tenstorrent_pcie_device_info PCIe device identification
 # TYPE all_smi_tenstorrent_pcie_device_info gauge
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6", vendor_id="0x1e52", device_id="0x401e"} 1
-all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6", vendor_id="0x1e52", device_id="0x401e"} 1
+all_smi_tenstorrent_pcie_device_info{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7", vendor_id="0x1e52", device_id="0x401e"} 1
 # HELP all_smi_tenstorrent_pcie_generation PCIe generation
 # TYPE all_smi_tenstorrent_pcie_generation gauge
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 4
-all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 4
+all_smi_tenstorrent_pcie_generation{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 4
 # HELP all_smi_tenstorrent_pcie_width PCIe link width
 # TYPE all_smi_tenstorrent_pcie_width gauge
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001409d1bf657", npu_index="0"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014059c53487", npu_index="1"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140f566784c", npu_index="2"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408f6ce3ec", npu_index="3"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001402387b801", npu_index="4"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014072fe0bd7", npu_index="5"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014089243050", npu_index="6"} 16
-all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014094d812fa", npu_index="7"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014011090949", npu_index="0"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="000001408fdb9398", npu_index="1"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="0000014076b310e2", npu_index="2"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b197629e", npu_index="3"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140fa595587", npu_index="4"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140ea042259", npu_index="5"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140c19fa25b", npu_index="6"} 16
+all_smi_tenstorrent_pcie_width{npu="Tenstorrent Wormhole n300", instance="node-0001", npu_uuid="00000140b1097905", npu_index="7"} 16
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Amd"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 26.65
+all_smi_cpu_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 50.35
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 1
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 128
+all_smi_cpu_core_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 128
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 128
+# HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
+# TYPE all_smi_cpu_frequency_mhz gauge
+all_smi_cpu_frequency_mhz{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 3158
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 55
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 39392914089
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", index="0"} 63
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 50.35
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 3158
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 32.88
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 68.55
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 52.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 55.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 33.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 65.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 53.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 35.55
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 25.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 58.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 60.48
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 57.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 17.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 26.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 76.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 69.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 40.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 77.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 29.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 76.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 34.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 79.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 32.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 34.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 34.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 17.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 52.80
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 62.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 69.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 59.10
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 37.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 23.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 57.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 36.15
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 26.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 76.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 41.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 37.41
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 35.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 33.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 70.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 40.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 77.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 27.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 79.25
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 44.66
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 29.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 74.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="48", core_type="C", cpu_tier="C"} 68.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="49", core_type="C", cpu_tier="C"} 66.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="50", core_type="C", cpu_tier="C"} 62.98
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="51", core_type="C", cpu_tier="C"} 69.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="52", core_type="C", cpu_tier="C"} 67.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="53", core_type="C", cpu_tier="C"} 78.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="54", core_type="C", cpu_tier="C"} 29.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="55", core_type="C", cpu_tier="C"} 35.84
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="56", core_type="C", cpu_tier="C"} 48.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="57", core_type="C", cpu_tier="C"} 76.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="58", core_type="C", cpu_tier="C"} 47.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="59", core_type="C", cpu_tier="C"} 51.58
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="60", core_type="C", cpu_tier="C"} 17.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="61", core_type="C", cpu_tier="C"} 51.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="62", core_type="C", cpu_tier="C"} 60.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="63", core_type="C", cpu_tier="C"} 52.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="64", core_type="C", cpu_tier="C"} 32.88
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="65", core_type="C", cpu_tier="C"} 68.55
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="66", core_type="C", cpu_tier="C"} 52.02
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="67", core_type="C", cpu_tier="C"} 55.26
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="68", core_type="C", cpu_tier="C"} 33.40
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="69", core_type="C", cpu_tier="C"} 65.99
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="70", core_type="C", cpu_tier="C"} 53.44
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="71", core_type="C", cpu_tier="C"} 35.55
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="72", core_type="C", cpu_tier="C"} 25.91
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="73", core_type="C", cpu_tier="C"} 58.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="74", core_type="C", cpu_tier="C"} 60.48
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="75", core_type="C", cpu_tier="C"} 57.82
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="76", core_type="C", cpu_tier="C"} 17.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="77", core_type="C", cpu_tier="C"} 26.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="78", core_type="C", cpu_tier="C"} 76.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="79", core_type="C", cpu_tier="C"} 69.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="80", core_type="C", cpu_tier="C"} 40.62
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="81", core_type="C", cpu_tier="C"} 77.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="82", core_type="C", cpu_tier="C"} 29.16
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="83", core_type="C", cpu_tier="C"} 76.30
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="84", core_type="C", cpu_tier="C"} 34.76
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="85", core_type="C", cpu_tier="C"} 79.89
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="86", core_type="C", cpu_tier="C"} 32.72
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="87", core_type="C", cpu_tier="C"} 34.20
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="88", core_type="C", cpu_tier="C"} 34.68
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="89", core_type="C", cpu_tier="C"} 17.33
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="90", core_type="C", cpu_tier="C"} 52.80
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="91", core_type="C", cpu_tier="C"} 62.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="92", core_type="C", cpu_tier="C"} 69.54
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="93", core_type="C", cpu_tier="C"} 59.10
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="94", core_type="C", cpu_tier="C"} 37.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="95", core_type="C", cpu_tier="C"} 23.56
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="96", core_type="C", cpu_tier="C"} 57.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="97", core_type="C", cpu_tier="C"} 36.15
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="98", core_type="C", cpu_tier="C"} 26.34
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="99", core_type="C", cpu_tier="C"} 76.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="100", core_type="C", cpu_tier="C"} 41.75
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="101", core_type="C", cpu_tier="C"} 37.41
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="102", core_type="C", cpu_tier="C"} 35.14
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="103", core_type="C", cpu_tier="C"} 33.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="104", core_type="C", cpu_tier="C"} 70.07
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="105", core_type="C", cpu_tier="C"} 40.52
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="106", core_type="C", cpu_tier="C"} 77.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="107", core_type="C", cpu_tier="C"} 27.29
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="108", core_type="C", cpu_tier="C"} 79.25
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="109", core_type="C", cpu_tier="C"} 44.66
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="110", core_type="C", cpu_tier="C"} 29.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="111", core_type="C", cpu_tier="C"} 74.39
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="112", core_type="C", cpu_tier="C"} 68.11
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="113", core_type="C", cpu_tier="C"} 66.51
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="114", core_type="C", cpu_tier="C"} 62.98
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="115", core_type="C", cpu_tier="C"} 69.77
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="116", core_type="C", cpu_tier="C"} 67.73
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="117", core_type="C", cpu_tier="C"} 78.08
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="118", core_type="C", cpu_tier="C"} 29.64
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="119", core_type="C", cpu_tier="C"} 35.84
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="120", core_type="C", cpu_tier="C"} 48.22
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="121", core_type="C", cpu_tier="C"} 76.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="122", core_type="C", cpu_tier="C"} 47.05
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="123", core_type="C", cpu_tier="C"} 51.58
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="124", core_type="C", cpu_tier="C"} 17.90
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="125", core_type="C", cpu_tier="C"} 51.83
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="126", core_type="C", cpu_tier="C"} 60.24
+all_smi_cpu_core_utilization{cpu_model="AMD EPYC 7763 64-Core Processor", instance="node-0001", hostname="node-0001", core_id="127", core_type="C", cpu_tier="C"} 52.24
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 274877906944
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 109351733821
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 165526173123
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 58789420074
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 39.78
+# HELP all_smi_swap_total_bytes Total swap space in bytes
+# TYPE all_smi_swap_total_bytes gauge
+all_smi_swap_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_swap_used_bytes Used swap space in bytes
+# TYPE all_smi_swap_used_bytes gauge
+all_smi_swap_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 0
+# HELP all_smi_swap_free_bytes Free swap space in bytes
+# TYPE all_smi_swap_free_bytes gauge
+all_smi_swap_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 10497785048
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 5725624996
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
-all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 4398046511104
+all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 1099511627776
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 582002846314
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 86.77
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 78333134
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 6032121
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 485208393568
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 676.00
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="0000014011090949"} 679.293
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="000001408fdb9398"} 724.512
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="0000014076b310e2"} 390.128
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="00000140b197629e"} 564.824
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="00000140fa595587"} 242.558
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="00000140ea042259"} 314.867
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="00000140c19fa25b"} 781.725
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="00000140b1097905"} 349.489
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 4047.395

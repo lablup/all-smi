@@ -180,7 +180,12 @@ impl AmdGpuMockGenerator {
             gpus,
         );
 
-        self.add_system_metrics(&mut template, cpu, memory);
+        super::host_metrics::add_linux_host_metrics(
+            &mut template,
+            &self.instance_name,
+            cpu,
+            memory,
+        );
 
         template
     }
@@ -345,61 +350,6 @@ impl AmdGpuMockGenerator {
         );
     }
 
-    fn add_system_metrics(&self, template: &mut String, cpu: &CpuMetrics, memory: &MemoryMetrics) {
-        // CPU metrics
-        template.push_str("# HELP all_smi_cpu_utilization CPU utilization percentage\n");
-        template.push_str("# TYPE all_smi_cpu_utilization gauge\n");
-        template.push_str(&format!(
-            "all_smi_cpu_utilization{{instance=\"{}\"}} {{{{CPU_UTIL}}}}\n",
-            self.instance_name
-        ));
-
-        template.push_str("# HELP all_smi_cpu_core_count Total number of CPU cores\n");
-        template.push_str("# TYPE all_smi_cpu_core_count gauge\n");
-        template.push_str(&format!(
-            "all_smi_cpu_core_count{{instance=\"{}\"}} {}\n",
-            self.instance_name, cpu.core_count
-        ));
-
-        template.push_str("# HELP all_smi_cpu_model CPU model name\n");
-        template.push_str("# TYPE all_smi_cpu_model info\n");
-        template.push_str(&format!(
-            "all_smi_cpu_model{{instance=\"{}\", model=\"{}\"}} 1\n",
-            self.instance_name, cpu.model
-        ));
-
-        template.push_str("# HELP all_smi_cpu_frequency_mhz CPU frequency in MHz\n");
-        template.push_str("# TYPE all_smi_cpu_frequency_mhz gauge\n");
-        template.push_str(&format!(
-            "all_smi_cpu_frequency_mhz{{instance=\"{}\"}} {}\n",
-            self.instance_name, cpu.frequency_mhz
-        ));
-
-        template.push_str("# HELP all_smi_cpu_temperature_celsius CPU temperature in celsius\n");
-        template.push_str("# TYPE all_smi_cpu_temperature_celsius gauge\n");
-        if let Some(temp) = cpu.temperature_celsius {
-            template.push_str(&format!(
-                "all_smi_cpu_temperature_celsius{{instance=\"{}\"}} {temp}\n",
-                self.instance_name
-            ));
-        }
-
-        // Memory metrics
-        template.push_str("# HELP all_smi_memory_used_bytes System memory used in bytes\n");
-        template.push_str("# TYPE all_smi_memory_used_bytes gauge\n");
-        template.push_str(&format!(
-            "all_smi_memory_used_bytes{{instance=\"{}\"}} {{{{MEM_USED}}}}\n",
-            self.instance_name
-        ));
-
-        template.push_str("# HELP all_smi_memory_total_bytes System memory total in bytes\n");
-        template.push_str("# TYPE all_smi_memory_total_bytes gauge\n");
-        template.push_str(&format!(
-            "all_smi_memory_total_bytes{{instance=\"{}\"}} {}\n",
-            self.instance_name, memory.total_bytes
-        ));
-    }
-
     /// Render dynamic values for AMD GPUs
     pub fn render_amd_response(
         &self,
@@ -448,19 +398,14 @@ impl AmdGpuMockGenerator {
             }
         }
 
-        // Replace CPU and memory metrics
-        response = response
-            .replace("{{CPU_UTIL}}", &format!("{:.2}", cpu.utilization))
-            .replace("{{MEM_USED}}", &memory.used_bytes.to_string());
-
-        response
+        super::host_metrics::render_linux_host_metrics(response, cpu, memory)
     }
 }
 
 /// CPU metrics for the `MockGenerator` entry points.
 fn sample_cpu(utilization: f32) -> CpuMetrics {
     CpuMetrics {
-        model: "AMD EPYC 7763".to_string(),
+        model: "AMD EPYC 7763 64-Core Processor".to_string(),
         utilization,
         socket_count: 2,
         core_count: 128,

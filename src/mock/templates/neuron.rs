@@ -117,7 +117,6 @@ impl NeuronMockGenerator {
         self.add_identity_metrics(&mut template, gpus);
         self.add_driver_metrics(&mut template, gpus);
         self.add_topology_metrics(&mut template, gpus);
-        super::common::add_system_metrics(&mut template, &self.instance_name);
         template
     }
 
@@ -324,7 +323,7 @@ impl NeuronMockGenerator {
                 .replace(&format!("{{{{NEURON_UTIL_{i}}}}}"), &format!("{util}"))
                 .replace(&format!("{{{{NEURON_MEM_USED_{i}}}}}"), &used.to_string());
         }
-        super::common::render_system_metrics(response)
+        response
     }
 }
 

@@ -1,230 +1,514 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="x86_64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage (omitted when the device reports no utilization)
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 27
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 85
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 72
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 38
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 36
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 87
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 75
-all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 46
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 24
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 32
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 78
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 69
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 38
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 52
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 25
+all_smi_gpu_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 44
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 54045704192
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 87061168128
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 97158955008
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 86105915392
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 118899081216
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 62160633856
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 78529953792
-all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 59495153664
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 59809726464
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 122054246400
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 68401758208
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 69555191808
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 52998176768
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 39400243200
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 48231350272
+all_smi_gpu_memory_used_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 80835772416
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 137438953472
-all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 137438953472
+all_smi_gpu_memory_total_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 137438953472
 # HELP all_smi_gpu_memory_free_bytes GPU memory free in bytes
 # TYPE all_smi_gpu_memory_free_bytes gauge
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 83393249280
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 50377785344
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 40279998464
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 51333038080
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 18539872256
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 75278319616
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 58908999680
-all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 77943799808
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 77629227008
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 15384707072
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 69037195264
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 67883761664
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 84440776704
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 98038710272
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 89207603200
+all_smi_gpu_memory_free_bytes{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 56603181056
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius (omitted when no sensor reports one)
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 50
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 73
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 66
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 55
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 50
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 72
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 67
-all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 56
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 46
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 52
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 71
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 64
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 53
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 59
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 48
+all_smi_gpu_temperature_celsius{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 54
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts (omitted when the device reports no power)
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 398
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 759
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 681
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 469
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 453
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 768
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 694
-all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 516
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 381
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 427
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 716
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 654
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 466
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 554
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 385
+all_smi_gpu_power_consumption_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 506
 # HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
 # TYPE all_smi_ane_utilization gauge
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 0
-all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 0
+all_smi_ane_utilization{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 0
 # HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0", type="NPU", device_index="0", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1", type="NPU", device_index="1", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2", type="NPU", device_index="2", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3", type="NPU", device_index="3", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4", type="NPU", device_index="4", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5", type="NPU", device_index="5", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6", type="NPU", device_index="6", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
-all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7", type="NPU", device_index="7", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0", type="NPU", device_index="0", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1", type="NPU", device_index="1", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2", type="NPU", device_index="2", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3", type="NPU", device_index="3", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4", type="NPU", device_index="4", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5", type="NPU", device_index="5", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6", type="NPU", device_index="6", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
+all_smi_gpu_info{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7", type="NPU", device_index="7", internal_name="HL-325L", lib_name="Habana", lib_version="1.22.1", max_power="850 W", power_limit_max="850", total_memory="131072 MiB"} 1
 # HELP all_smi_gpu_power_limit_max_watts Maximum power limit in watts
 # TYPE all_smi_gpu_power_limit_max_watts gauge
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", gpu_index="0"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", gpu_index="1"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", gpu_index="2"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", gpu_index="3"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", gpu_index="4"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", gpu_index="5"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", gpu_index="6"} 850
-all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", gpu_index="7"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", gpu_index="0"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", gpu_index="1"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", gpu_index="2"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", gpu_index="3"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", gpu_index="4"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", gpu_index="5"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", gpu_index="6"} 850
+all_smi_gpu_power_limit_max_watts{gpu="Intel Gaudi 3 PCIe LP", instance="node-0001", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", gpu_index="7"} 850
 # HELP all_smi_gaudi_device_info Intel Gaudi device information
 # TYPE all_smi_gaudi_device_info gauge
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 1
-all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 1
+all_smi_gaudi_device_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 1
 # HELP all_smi_gaudi_internal_name_info Intel Gaudi internal device name
 # TYPE all_smi_gaudi_internal_name_info gauge
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6", internal_name="HL-325L"} 1
-all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6", internal_name="HL-325L"} 1
+all_smi_gaudi_internal_name_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7", internal_name="HL-325L"} 1
 # HELP all_smi_gaudi_driver_info Intel Gaudi (Habana) driver version
 # TYPE all_smi_gaudi_driver_info gauge
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6", version="1.22.1"} 1
-all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6", version="1.22.1"} 1
+all_smi_gaudi_driver_info{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7", version="1.22.1"} 1
 # HELP all_smi_gaudi_aip_utilization_percent Gaudi AIP (AI Processor) utilization percentage
 # TYPE all_smi_gaudi_aip_utilization_percent gauge
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 27
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 85
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 72
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 38
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 36
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 87
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 75
-all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 46
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 24
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 32
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 78
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 69
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 38
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 52
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 25
+all_smi_gaudi_aip_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 44
 # HELP all_smi_gaudi_memory_used_bytes Gaudi HBM memory used in bytes
 # TYPE all_smi_gaudi_memory_used_bytes gauge
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 54045704192
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 87061168128
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 97158955008
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 86105915392
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 118899081216
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 62160633856
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 78529953792
-all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 59495153664
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 59809726464
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 122054246400
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 68401758208
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 69555191808
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 52998176768
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 39400243200
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 48231350272
+all_smi_gaudi_memory_used_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 80835772416
 # HELP all_smi_gaudi_memory_total_bytes Gaudi HBM total memory in bytes
 # TYPE all_smi_gaudi_memory_total_bytes gauge
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 137438953472
-all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 137438953472
+all_smi_gaudi_memory_total_bytes{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 137438953472
 # HELP all_smi_gaudi_memory_utilization_percent Gaudi HBM memory utilization percentage
 # TYPE all_smi_gaudi_memory_utilization_percent gauge
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 39.32342529296875
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 63.3453369140625
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 70.69244384765625
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 62.650299072265625
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 86.51046752929688
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 45.227813720703125
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 57.1380615234375
-all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 43.288421630859375
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 43.517303466796875
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 88.80615234375
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 49.768829345703125
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 50.608062744140625
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 38.561248779296875
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 28.667449951171875
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 35.092926025390625
+all_smi_gaudi_memory_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 58.815765380859375
 # HELP all_smi_gaudi_power_draw_watts Gaudi current power consumption in watts
 # TYPE all_smi_gaudi_power_draw_watts gauge
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 398
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 759
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 681
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 469
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 453
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 768
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 694
-all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 516
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 381
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 427
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 716
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 654
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 466
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 554
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 385
+all_smi_gaudi_power_draw_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 506
 # HELP all_smi_gaudi_power_max_watts Gaudi maximum power limit in watts
 # TYPE all_smi_gaudi_power_max_watts gauge
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 850
-all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 850
+all_smi_gaudi_power_max_watts{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 850
 # HELP all_smi_gaudi_power_utilization_percent Gaudi power utilization percentage
 # TYPE all_smi_gaudi_power_utilization_percent gauge
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 46.82352941176471
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 89.29411764705883
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 80.11764705882352
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 55.17647058823529
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 53.294117647058826
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 90.3529411764706
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 81.64705882352942
-all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 60.705882352941174
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 44.82352941176471
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 50.23529411764706
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 84.23529411764706
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 76.94117647058823
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 54.8235294117647
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 65.17647058823529
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 45.294117647058826
+all_smi_gaudi_power_utilization_percent{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 59.529411764705884
 # HELP all_smi_gaudi_temperature_celsius Gaudi AIP temperature in Celsius
 # TYPE all_smi_gaudi_temperature_celsius gauge
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V687-19-39-15", npu_index="0"} 50
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V137-98-53-75", npu_index="1"} 73
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V815-19-42-97", npu_index="2"} 66
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V359-20-11-33", npu_index="3"} 55
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V055-38-98-02", npu_index="4"} 50
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V615-64-85-19", npu_index="5"} 72
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V178-93-95-85", npu_index="6"} 67
-all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V761-71-84-89", npu_index="7"} 56
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V609-88-52-59", npu_index="0"} 46
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V327-07-08-60", npu_index="1"} 52
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V963-81-52-40", npu_index="2"} 71
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V570-03-76-90", npu_index="3"} 64
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V457-07-06-99", npu_index="4"} 53
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V918-85-04-40", npu_index="5"} 59
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V007-44-95-82", npu_index="6"} 48
+all_smi_gaudi_temperature_celsius{npu="Intel Gaudi 3 PCIe LP", instance="node-0001", npu_uuid="01P4-HL3090A0-18-U4V796-66-62-43", npu_index="7"} 54
+# HELP all_smi_cpu_info CPU device information
+# TYPE all_smi_cpu_info gauge
+all_smi_cpu_info{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0", architecture="x86_64", platform_type="Intel"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{instance="node-0001"} 74.61
+all_smi_cpu_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 52.00
+# HELP all_smi_cpu_socket_count Number of CPU sockets
+# TYPE all_smi_cpu_socket_count gauge
+all_smi_cpu_socket_count{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 2
 # HELP all_smi_cpu_core_count Total number of CPU cores
 # TYPE all_smi_cpu_core_count gauge
-all_smi_cpu_core_count{instance="node-0001"} 128
+all_smi_cpu_core_count{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 224
+# HELP all_smi_cpu_thread_count Total number of CPU threads
+# TYPE all_smi_cpu_thread_count gauge
+all_smi_cpu_thread_count{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 224
+# HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
+# TYPE all_smi_cpu_frequency_mhz gauge
+all_smi_cpu_frequency_mhz{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 2900
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{instance="node-0001"} 55
-# HELP all_smi_memory_used_bytes System memory used in bytes
-# TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001"} 396960080271
-# HELP all_smi_memory_total_bytes System memory total in bytes
+all_smi_cpu_temperature_celsius{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", index="0"} 65
+# HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
+# TYPE all_smi_cpu_socket_utilization gauge
+all_smi_cpu_socket_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 52.00
+all_smi_cpu_socket_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 52.00
+# HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
+# TYPE all_smi_cpu_socket_frequency_mhz gauge
+all_smi_cpu_socket_frequency_mhz{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 2900
+all_smi_cpu_socket_frequency_mhz{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="1"} 2900
+# HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
+# TYPE all_smi_cpu_core_utilization gauge
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 41.57
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 48.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 22.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 49.46
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 85.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 49.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 59.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 71.45
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 51.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 17.27
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 48.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 44.63
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="12", core_type="C", cpu_tier="C"} 37.33
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="13", core_type="C", cpu_tier="C"} 63.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="14", core_type="C", cpu_tier="C"} 57.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="15", core_type="C", cpu_tier="C"} 57.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="16", core_type="C", cpu_tier="C"} 53.25
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="17", core_type="C", cpu_tier="C"} 18.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="18", core_type="C", cpu_tier="C"} 26.61
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="19", core_type="C", cpu_tier="C"} 33.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="20", core_type="C", cpu_tier="C"} 29.37
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="21", core_type="C", cpu_tier="C"} 80.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="22", core_type="C", cpu_tier="C"} 55.87
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="23", core_type="C", cpu_tier="C"} 53.57
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="24", core_type="C", cpu_tier="C"} 41.39
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="25", core_type="C", cpu_tier="C"} 75.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="26", core_type="C", cpu_tier="C"} 34.88
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="27", core_type="C", cpu_tier="C"} 77.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="28", core_type="C", cpu_tier="C"} 41.93
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="29", core_type="C", cpu_tier="C"} 21.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="30", core_type="C", cpu_tier="C"} 40.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="31", core_type="C", cpu_tier="C"} 80.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="32", core_type="C", cpu_tier="C"} 40.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="33", core_type="C", cpu_tier="C"} 9.74
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="34", core_type="C", cpu_tier="C"} 46.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="35", core_type="C", cpu_tier="C"} 18.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="36", core_type="C", cpu_tier="C"} 77.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="37", core_type="C", cpu_tier="C"} 47.92
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="38", core_type="C", cpu_tier="C"} 35.36
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="39", core_type="C", cpu_tier="C"} 83.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="40", core_type="C", cpu_tier="C"} 40.93
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="41", core_type="C", cpu_tier="C"} 60.37
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="42", core_type="C", cpu_tier="C"} 23.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="43", core_type="C", cpu_tier="C"} 73.02
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="44", core_type="C", cpu_tier="C"} 43.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="45", core_type="C", cpu_tier="C"} 56.86
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="46", core_type="C", cpu_tier="C"} 73.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="47", core_type="C", cpu_tier="C"} 25.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="48", core_type="C", cpu_tier="C"} 72.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="49", core_type="C", cpu_tier="C"} 56.04
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="50", core_type="C", cpu_tier="C"} 78.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="51", core_type="C", cpu_tier="C"} 70.09
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="52", core_type="C", cpu_tier="C"} 66.67
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="53", core_type="C", cpu_tier="C"} 75.17
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="54", core_type="C", cpu_tier="C"} 69.24
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="55", core_type="C", cpu_tier="C"} 59.54
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="56", core_type="C", cpu_tier="C"} 78.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="57", core_type="C", cpu_tier="C"} 16.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="58", core_type="C", cpu_tier="C"} 36.66
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="59", core_type="C", cpu_tier="C"} 67.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="60", core_type="C", cpu_tier="C"} 17.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="61", core_type="C", cpu_tier="C"} 76.16
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="62", core_type="C", cpu_tier="C"} 74.47
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="63", core_type="C", cpu_tier="C"} 84.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="64", core_type="C", cpu_tier="C"} 61.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="65", core_type="C", cpu_tier="C"} 51.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="66", core_type="C", cpu_tier="C"} 59.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="67", core_type="C", cpu_tier="C"} 67.05
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="68", core_type="C", cpu_tier="C"} 44.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="69", core_type="C", cpu_tier="C"} 48.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="70", core_type="C", cpu_tier="C"} 79.32
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="71", core_type="C", cpu_tier="C"} 13.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="72", core_type="C", cpu_tier="C"} 38.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="73", core_type="C", cpu_tier="C"} 50.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="74", core_type="C", cpu_tier="C"} 34.40
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="75", core_type="C", cpu_tier="C"} 34.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="76", core_type="C", cpu_tier="C"} 71.41
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="77", core_type="C", cpu_tier="C"} 55.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="78", core_type="C", cpu_tier="C"} 23.52
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="79", core_type="C", cpu_tier="C"} 23.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="80", core_type="C", cpu_tier="C"} 67.11
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="81", core_type="C", cpu_tier="C"} 79.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="82", core_type="C", cpu_tier="C"} 42.55
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="83", core_type="C", cpu_tier="C"} 16.80
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="84", core_type="C", cpu_tier="C"} 62.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="85", core_type="C", cpu_tier="C"} 54.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="86", core_type="C", cpu_tier="C"} 39.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="87", core_type="C", cpu_tier="C"} 79.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="88", core_type="C", cpu_tier="C"} 30.54
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="89", core_type="C", cpu_tier="C"} 47.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="90", core_type="C", cpu_tier="C"} 30.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="91", core_type="C", cpu_tier="C"} 53.50
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="92", core_type="C", cpu_tier="C"} 79.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="93", core_type="C", cpu_tier="C"} 31.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="94", core_type="C", cpu_tier="C"} 37.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="95", core_type="C", cpu_tier="C"} 79.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="96", core_type="C", cpu_tier="C"} 59.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="97", core_type="C", cpu_tier="C"} 70.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="98", core_type="C", cpu_tier="C"} 80.38
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="99", core_type="C", cpu_tier="C"} 80.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="100", core_type="C", cpu_tier="C"} 42.61
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="101", core_type="C", cpu_tier="C"} 79.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="102", core_type="C", cpu_tier="C"} 43.46
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="103", core_type="C", cpu_tier="C"} 83.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="104", core_type="C", cpu_tier="C"} 28.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="105", core_type="C", cpu_tier="C"} 59.55
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="106", core_type="C", cpu_tier="C"} 37.95
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="107", core_type="C", cpu_tier="C"} 82.05
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="108", core_type="C", cpu_tier="C"} 58.89
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="109", core_type="C", cpu_tier="C"} 44.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="110", core_type="C", cpu_tier="C"} 40.77
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="111", core_type="C", cpu_tier="C"} 18.46
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="112", core_type="C", cpu_tier="C"} 41.57
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="113", core_type="C", cpu_tier="C"} 48.59
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="114", core_type="C", cpu_tier="C"} 22.72
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="115", core_type="C", cpu_tier="C"} 49.46
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="116", core_type="C", cpu_tier="C"} 85.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="117", core_type="C", cpu_tier="C"} 49.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="118", core_type="C", cpu_tier="C"} 59.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="119", core_type="C", cpu_tier="C"} 71.45
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="120", core_type="C", cpu_tier="C"} 51.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="121", core_type="C", cpu_tier="C"} 17.27
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="122", core_type="C", cpu_tier="C"} 48.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="123", core_type="C", cpu_tier="C"} 44.63
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="124", core_type="C", cpu_tier="C"} 37.33
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="125", core_type="C", cpu_tier="C"} 63.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="126", core_type="C", cpu_tier="C"} 57.21
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="127", core_type="C", cpu_tier="C"} 57.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="128", core_type="C", cpu_tier="C"} 53.25
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="129", core_type="C", cpu_tier="C"} 18.94
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="130", core_type="C", cpu_tier="C"} 26.61
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="131", core_type="C", cpu_tier="C"} 33.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="132", core_type="C", cpu_tier="C"} 29.37
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="133", core_type="C", cpu_tier="C"} 80.15
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="134", core_type="C", cpu_tier="C"} 55.87
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="135", core_type="C", cpu_tier="C"} 53.57
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="136", core_type="C", cpu_tier="C"} 41.39
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="137", core_type="C", cpu_tier="C"} 75.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="138", core_type="C", cpu_tier="C"} 34.88
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="139", core_type="C", cpu_tier="C"} 77.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="140", core_type="C", cpu_tier="C"} 41.93
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="141", core_type="C", cpu_tier="C"} 21.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="142", core_type="C", cpu_tier="C"} 40.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="143", core_type="C", cpu_tier="C"} 80.96
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="144", core_type="C", cpu_tier="C"} 40.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="145", core_type="C", cpu_tier="C"} 9.74
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="146", core_type="C", cpu_tier="C"} 46.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="147", core_type="C", cpu_tier="C"} 18.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="148", core_type="C", cpu_tier="C"} 77.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="149", core_type="C", cpu_tier="C"} 47.92
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="150", core_type="C", cpu_tier="C"} 35.36
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="151", core_type="C", cpu_tier="C"} 83.00
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="152", core_type="C", cpu_tier="C"} 40.93
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="153", core_type="C", cpu_tier="C"} 60.37
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="154", core_type="C", cpu_tier="C"} 23.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="155", core_type="C", cpu_tier="C"} 73.02
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="156", core_type="C", cpu_tier="C"} 43.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="157", core_type="C", cpu_tier="C"} 56.86
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="158", core_type="C", cpu_tier="C"} 73.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="159", core_type="C", cpu_tier="C"} 25.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="160", core_type="C", cpu_tier="C"} 72.75
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="161", core_type="C", cpu_tier="C"} 56.04
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="162", core_type="C", cpu_tier="C"} 78.81
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="163", core_type="C", cpu_tier="C"} 70.09
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="164", core_type="C", cpu_tier="C"} 66.67
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="165", core_type="C", cpu_tier="C"} 75.17
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="166", core_type="C", cpu_tier="C"} 69.24
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="167", core_type="C", cpu_tier="C"} 59.54
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="168", core_type="C", cpu_tier="C"} 78.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="169", core_type="C", cpu_tier="C"} 16.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="170", core_type="C", cpu_tier="C"} 36.66
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="171", core_type="C", cpu_tier="C"} 67.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="172", core_type="C", cpu_tier="C"} 17.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="173", core_type="C", cpu_tier="C"} 76.16
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="174", core_type="C", cpu_tier="C"} 74.47
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="175", core_type="C", cpu_tier="C"} 84.43
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="176", core_type="C", cpu_tier="C"} 61.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="177", core_type="C", cpu_tier="C"} 51.42
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="178", core_type="C", cpu_tier="C"} 59.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="179", core_type="C", cpu_tier="C"} 67.05
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="180", core_type="C", cpu_tier="C"} 44.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="181", core_type="C", cpu_tier="C"} 48.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="182", core_type="C", cpu_tier="C"} 79.32
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="183", core_type="C", cpu_tier="C"} 13.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="184", core_type="C", cpu_tier="C"} 38.29
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="185", core_type="C", cpu_tier="C"} 50.62
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="186", core_type="C", cpu_tier="C"} 34.40
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="187", core_type="C", cpu_tier="C"} 34.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="188", core_type="C", cpu_tier="C"} 71.41
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="189", core_type="C", cpu_tier="C"} 55.58
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="190", core_type="C", cpu_tier="C"} 23.52
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="191", core_type="C", cpu_tier="C"} 23.19
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="192", core_type="C", cpu_tier="C"} 67.11
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="193", core_type="C", cpu_tier="C"} 79.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="194", core_type="C", cpu_tier="C"} 42.55
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="195", core_type="C", cpu_tier="C"} 16.80
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="196", core_type="C", cpu_tier="C"} 62.79
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="197", core_type="C", cpu_tier="C"} 54.90
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="198", core_type="C", cpu_tier="C"} 39.85
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="199", core_type="C", cpu_tier="C"} 79.78
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="200", core_type="C", cpu_tier="C"} 30.54
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="201", core_type="C", cpu_tier="C"} 47.12
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="202", core_type="C", cpu_tier="C"} 30.31
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="203", core_type="C", cpu_tier="C"} 53.50
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="204", core_type="C", cpu_tier="C"} 79.83
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="205", core_type="C", cpu_tier="C"} 31.28
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="206", core_type="C", cpu_tier="C"} 37.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="207", core_type="C", cpu_tier="C"} 79.48
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="208", core_type="C", cpu_tier="C"} 59.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="209", core_type="C", cpu_tier="C"} 70.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="210", core_type="C", cpu_tier="C"} 80.38
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="211", core_type="C", cpu_tier="C"} 80.07
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="212", core_type="C", cpu_tier="C"} 42.61
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="213", core_type="C", cpu_tier="C"} 79.14
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="214", core_type="C", cpu_tier="C"} 43.46
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="215", core_type="C", cpu_tier="C"} 83.22
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="216", core_type="C", cpu_tier="C"} 28.53
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="217", core_type="C", cpu_tier="C"} 59.55
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="218", core_type="C", cpu_tier="C"} 37.95
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="219", core_type="C", cpu_tier="C"} 82.05
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="220", core_type="C", cpu_tier="C"} 58.89
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="221", core_type="C", cpu_tier="C"} 44.20
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="222", core_type="C", cpu_tier="C"} 40.77
+all_smi_cpu_core_utilization{cpu_model="Intel(R) Xeon(R) Platinum 8480+", instance="node-0001", hostname="node-0001", core_id="223", core_type="C", cpu_tier="C"} 18.46
+# HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
-all_smi_memory_total_bytes{instance="node-0001"} 1099511627776
+all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 549755813888
+# HELP all_smi_memory_used_bytes Used system memory in bytes
+# TYPE all_smi_memory_used_bytes gauge
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 312530991841
+# HELP all_smi_memory_available_bytes Available system memory in bytes
+# TYPE all_smi_memory_available_bytes gauge
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 237224822047
+# HELP all_smi_memory_free_bytes Free system memory in bytes
+# TYPE all_smi_memory_free_bytes gauge
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 189103458586
+# HELP all_smi_memory_utilization Memory utilization percentage
+# TYPE all_smi_memory_utilization gauge
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 56.85
+# HELP all_smi_swap_total_bytes Total swap space in bytes
+# TYPE all_smi_swap_total_bytes gauge
+all_smi_swap_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_swap_used_bytes Used swap space in bytes
+# TYPE all_smi_swap_used_bytes gauge
+all_smi_swap_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 0
+# HELP all_smi_swap_free_bytes Free swap space in bytes
+# TYPE all_smi_swap_free_bytes gauge
+all_smi_swap_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 34359738368
+# HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
+# TYPE all_smi_memory_buffers_bytes gauge
+all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 10187588494
+# HELP all_smi_memory_cached_bytes Memory used for cache in bytes
+# TYPE all_smi_memory_cached_bytes gauge
+all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0"} 36888033349
 # HELP all_smi_disk_total_bytes Total disk space in bytes
 # TYPE all_smi_disk_total_bytes gauge
 all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 13194139533312
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 5418765025778
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 58.93
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 42240934
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 23042208
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 5391154647926
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 4089.00
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="01P4-HL3090A0-18-U4V609-88-52-59"} 2334.621
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="1", gpu_uuid="01P4-HL3090A0-18-U4V327-07-08-60"} 2610.497
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="2", gpu_uuid="01P4-HL3090A0-18-U4V963-81-52-40"} 4435.317
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="3", gpu_uuid="01P4-HL3090A0-18-U4V570-03-76-90"} 3789.815
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="4", gpu_uuid="01P4-HL3090A0-18-U4V457-07-06-99"} 2740.182
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="5", gpu_uuid="01P4-HL3090A0-18-U4V918-85-04-40"} 3317.738
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="6", gpu_uuid="01P4-HL3090A0-18-U4V007-44-95-82"} 2242.290
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="7", gpu_uuid="01P4-HL3090A0-18-U4V796-66-62-43"} 2925.786
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 24396.246

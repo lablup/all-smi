@@ -37,7 +37,7 @@
 
 use crate::mock::constants::{DEFAULT_CUDA_VERSION, DEFAULT_NVIDIA_DRIVER_VERSION};
 use crate::mock::metrics::{CpuMetrics, GpuMetrics, MemoryMetrics};
-use crate::mock::templates::host_metrics::{self, HostCpuProfile, HostMemory, LINUX_INTEL_CPU};
+use crate::mock::templates::host_metrics::{self, HostMemory, host_cpu_profile, linux_reader_cpu};
 use all_smi::traits::mock_generator::{
     MockConfig, MockData, MockGenerator, MockPlatform, MockResult,
 };
@@ -63,23 +63,6 @@ pub fn is_hardware_details_enabled() -> bool {
         .map(|v| !v.is_empty())
         .unwrap_or(false)
 }
-
-/// x86_64 Linux host with an AMD CPU, as read by `src/device/cpu_linux.rs`.
-pub const LINUX_AMD_CPU: HostCpuProfile = HostCpuProfile {
-    architecture: "x86_64",
-    platform_type: "Amd",
-    reports_power: false,
-    socket_temperature: false,
-};
-
-/// aarch64 Linux host (Grace, Jetson), as read by `src/device/cpu_linux.rs`.
-/// `uname -m` reports `aarch64` there.
-pub const LINUX_ARM_CPU: HostCpuProfile = HostCpuProfile {
-    architecture: "aarch64",
-    platform_type: "Arm",
-    reports_power: false,
-    socket_temperature: false,
-};
 
 /// Fixed thermal thresholds, typical of H100 / A100 datacenter boards.
 /// Thresholds never change at runtime on real hardware.
@@ -242,37 +225,6 @@ fn pstate_debug_name(pstate: u32) -> &'static str {
     NAMES.get(pstate as usize).copied().unwrap_or("Unknown")
 }
 
-/// CPU reader profile for the host CPU model.
-fn host_cpu_profile(model: &str) -> HostCpuProfile {
-    let lower = model.to_lowercase();
-    if lower.contains("intel") {
-        LINUX_INTEL_CPU
-    } else if lower.contains("amd") {
-        LINUX_AMD_CPU
-    } else {
-        LINUX_ARM_CPU
-    }
-}
-
-/// The mock CPU as the Linux CPU reader reports it: one row per logical
-/// CPU, `core_count` equal to the logical CPU count (the reader counts
-/// `processor` lines for both), and every socket carrying the overall
-/// utilization.
-pub(crate) fn linux_reader_cpu(cpu: &CpuMetrics) -> CpuMetrics {
-    let mut view = cpu.clone();
-    let logical = cpu.thread_count.max(cpu.core_count);
-    view.core_count = logical;
-    view.thread_count = logical;
-    let source = &cpu.per_core_utilization;
-    if !source.is_empty() {
-        view.per_core_utilization = (0..logical as usize)
-            .map(|k| source[k % source.len()])
-            .collect();
-    }
-    view.socket_utilizations = vec![cpu.utilization; cpu.socket_count.max(1) as usize];
-    view
-}
-
 /// NVIDIA GPU mock generator
 pub struct NvidiaMockGenerator {
     gpu_name: String,
@@ -334,8 +286,6 @@ impl NvidiaMockGenerator {
             &self.instance_name,
             &HostMemory::from_metrics(memory),
         );
-
-        super::common::add_chassis_metrics(&mut template, &self.instance_name);
 
         if features.vgpu {
             super::vgpu::add_vgpu_template(
@@ -666,7 +616,6 @@ impl NvidiaMockGenerator {
 
         response = host_metrics::render_cpu_metrics(response, &linux_reader_cpu(cpu), 0.0);
         response = host_metrics::render_memory_metrics(response, &HostMemory::from_metrics(memory));
-        response = super::common::render_chassis_metrics(response, gpus);
 
         if features.processes {
             response = super::process::render_process_response(response, gpus);

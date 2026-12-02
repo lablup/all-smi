@@ -156,7 +156,6 @@ impl GaudiMockGenerator {
         self.add_vendor_metrics(&mut template, gpus);
 
         // System metrics
-        super::common::add_system_metrics(&mut template, &self.instance_name);
 
         template
     }
@@ -418,7 +417,7 @@ impl GaudiMockGenerator {
             }
         }
 
-        super::common::render_system_metrics(response)
+        response
     }
 }
 

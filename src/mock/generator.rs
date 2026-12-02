@@ -278,115 +278,52 @@ pub fn generate_cpu_metrics(platform: &PlatformType) -> CpuMetrics {
                 per_core_utilization,
             }
         }
-        PlatformType::Intel | PlatformType::Gaudi => {
+        PlatformType::Intel => {
+            // Intel GPU host: `/proc/cpuinfo` model names of Xeon parts
+            // with their physical cores per socket.
             let models = [
-                "Intel Xeon Gold 6248R",
-                "Intel Xeon Platinum 8280",
-                "Intel Core i9-13900K",
-                "Intel Xeon E5-2699 v4",
+                ("Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz", 24),
+                ("Intel(R) Xeon(R) Platinum 8280 CPU @ 2.70GHz", 28),
+                ("Intel(R) Xeon(R) CPU E5-2699 v4 @ 2.20GHz", 22),
             ];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = if model.contains("Xeon") {
-                rng.random_range(1..=2)
-            } else {
-                1
-            };
-            let cores_per_socket = rng.random_range(8..32);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2; // Intel hyperthreading
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(15.0..85.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|i| {
-                    let cores_in_socket = total_cores / socket_count;
-                    let start_idx = i as usize * cores_in_socket as usize;
-                    let end_idx = start_idx + cores_in_socket as usize;
-                    per_core_utilization[start_idx..end_idx].iter().sum::<f32>()
-                        / cores_in_socket as f32
-                })
-                .collect();
-
-            CpuMetrics {
+            let (model, cores) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(
                 model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2400..3800),
-                temperature_celsius: Some(rng.random_range(55..85)),
-                power_consumption_watts: Some(rng.random_range(150.0..400.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+                rng.random_range(1..=2),
+                cores,
+                2400..3800,
+                55..85,
+                15.0..85.0,
+            )
+        }
+        PlatformType::Gaudi => {
+            // Intel Gaudi 3 servers pair the accelerators with two
+            // Sapphire Rapids Xeons.
+            let models = [
+                ("Intel(R) Xeon(R) Platinum 8480+", 56),
+                ("Intel(R) Xeon(R) Platinum 8468", 48),
+            ];
+            let (model, cores) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(model, 2, cores, 2000..3800, 50..80, 15.0..85.0)
         }
         PlatformType::Amd => {
+            // NVIDIA GPU host with an AMD CPU (`--platform amd`). EPYC
+            // parts come in one or two sockets, desktop parts in one.
             let models = [
-                "AMD EPYC 7742",
-                "AMD Ryzen 9 7950X",
-                "AMD EPYC 9554",
-                "AMD Threadripper PRO 5995WX",
+                ("AMD EPYC 7742 64-Core Processor", 64, 2),
+                ("AMD Ryzen 9 7950X 16-Core Processor", 16, 1),
+                ("AMD EPYC 9554 64-Core Processor", 64, 2),
+                ("AMD Ryzen Threadripper PRO 5995WX 64-Cores", 64, 1),
             ];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = if model.contains("EPYC") {
-                rng.random_range(1..=2)
-            } else {
-                1
-            };
-            let cores_per_socket = rng.random_range(16..64);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2; // AMD SMT
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(20.0..85.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|i| {
-                    let cores_in_socket = total_cores / socket_count;
-                    let start_idx = i as usize * cores_in_socket as usize;
-                    let end_idx = start_idx + cores_in_socket as usize;
-                    per_core_utilization[start_idx..end_idx].iter().sum::<f32>()
-                        / cores_in_socket as f32
-                })
-                .collect();
-
-            CpuMetrics {
+            let (model, cores, max_sockets) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(
                 model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2200..4500),
-                temperature_celsius: Some(rng.random_range(50..80)),
-                power_consumption_watts: Some(rng.random_range(180.0..500.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+                rng.random_range(1..=max_sockets),
+                cores,
+                2200..4500,
+                50..80,
+                20.0..85.0,
+            )
         }
         PlatformType::Jetson => {
             // Jetson AGX Orin: 12 Cortex-A78AE cores. aarch64 `/proc/cpuinfo`
@@ -467,220 +404,104 @@ pub fn generate_cpu_metrics(platform: &PlatformType) -> CpuMetrics {
             }
         }
         PlatformType::Tenstorrent => {
-            // Tenstorrent NPU server (typically AMD CPU)
-            let models = ["AMD EPYC 7713P", "AMD EPYC 7763", "AMD EPYC 9754"];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = 1; // Tenstorrent systems often use single-socket configurations
-            let cores_per_socket = rng.random_range(32..64);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2;
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(20.0..80.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|_| overall_util + rng.random_range(-3.0..3.0))
-                .collect();
-
-            CpuMetrics {
-                model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2800..3500),
-                temperature_celsius: Some(rng.random_range(55..75)),
-                power_consumption_watts: Some(rng.random_range(180.0..280.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+            // Tenstorrent host: single-socket AMD EPYC.
+            let models = [
+                ("AMD EPYC 7713P 64-Core Processor", 64),
+                ("AMD EPYC 7763 64-Core Processor", 64),
+            ];
+            let (model, cores) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(model, 1, cores, 2800..3500, 55..75, 20.0..80.0)
         }
         PlatformType::Rebellions => {
-            // Rebellions NPU server (typically Intel/AMD CPU)
+            // Rebellions NPU server: dual-socket Intel or AMD.
             let models = [
-                "Intel Xeon Gold 6338",
-                "AMD EPYC 7763",
-                "Intel Xeon Platinum 8380",
+                ("Intel(R) Xeon(R) Gold 6338 CPU @ 2.00GHz", 32),
+                ("AMD EPYC 7763 64-Core Processor", 64),
+                ("Intel(R) Xeon(R) Platinum 8380 CPU @ 2.30GHz", 40),
             ];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = 2; // Dual socket configurations common for AI workloads
-            let cores_per_socket = rng.random_range(32..40);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2;
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(20.0..85.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|_| overall_util + rng.random_range(-5.0..5.0))
-                .collect();
-
-            CpuMetrics {
-                model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2600..3800),
-                temperature_celsius: Some(rng.random_range(55..80)),
-                power_consumption_watts: Some(rng.random_range(250.0..400.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+            let (model, cores) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(model, 2, cores, 2600..3800, 55..80, 20.0..85.0)
         }
         PlatformType::Furiosa => {
-            // Furiosa NPU server (typically Intel/AMD CPU)
-            // Use realistic model names with (R) marks
+            // Furiosa RNGD server: dual-socket Intel or AMD.
             let models = [
-                "Intel(R) Xeon(R) Platinum 8452Y",
-                "Intel(R) Xeon(R) Gold 6448Y",
-                "AMD EPYC 7543",
+                ("Intel(R) Xeon(R) Platinum 8452Y", 36),
+                ("Intel(R) Xeon(R) Gold 6448Y", 32),
+                ("AMD EPYC 7543 32-Core Processor", 32),
             ];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = 2; // Dual socket configurations common for AI workloads
-            let cores_per_socket = rng.random_range(36..72); // Intel 8452Y has 36 cores per socket
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2;
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(25.0..90.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|_| overall_util + rng.random_range(-5.0..5.0))
-                .collect();
-
-            CpuMetrics {
-                model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2400..3600),
-                temperature_celsius: Some(rng.random_range(55..85)),
-                power_consumption_watts: Some(rng.random_range(280.0..450.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+            let (model, cores) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(model, 2, cores, 2400..3600, 55..85, 25.0..90.0)
         }
         PlatformType::Neuron => {
-            // AWS Neuron instance. Anchored on the captured trn1.2xlarge
+            // AWS Neuron instance, anchored on the captured trn1.2xlarge
             // host: Intel Xeon Platinum 8375C @ 2.90GHz, single socket,
-            // 8 vCPUs. Larger trn1 sizes scale the same CPU up.
-            let model = "Intel Xeon Platinum 8375C".to_string();
-
-            let socket_count = 1;
-            let cores_per_socket = rng.random_range(4..32);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2;
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(10.0..70.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|_| overall_util + rng.random_range(-3.0..3.0))
-                .collect();
-
-            CpuMetrics {
-                model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2900..3500),
-                temperature_celsius: Some(rng.random_range(50..70)),
-                power_consumption_watts: Some(rng.random_range(120.0..280.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+            // 8 vCPUs (4 cores, 2 threads each), which matches the
+            // `cpu_affinity="0-7"` the Neuron template reports.
+            linux_server_cpu(
+                "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+                1,
+                4,
+                2900..3500,
+                50..70,
+                10.0..70.0,
+            )
         }
         PlatformType::AmdGpu => {
-            // AMD GPU server (typically AMD CPU)
-            let models = ["AMD EPYC 7763", "AMD EPYC 9554", "AMD EPYC 7713P"];
-            let model = models[rng.random_range(0..models.len())].to_string();
-
-            let socket_count = rng.random_range(1..=2);
-            let cores_per_socket = rng.random_range(32..64);
-            let total_cores = socket_count * cores_per_socket;
-            let total_threads = total_cores * 2;
-
-            let per_core_utilization: Vec<f32> = (0..total_cores)
-                .map(|_| rng.random_range(20.0..80.0))
-                .collect();
-
-            let overall_util =
-                per_core_utilization.iter().sum::<f32>() / per_core_utilization.len() as f32;
-
-            let socket_utilizations: Vec<f32> = (0..socket_count)
-                .map(|_| overall_util + rng.random_range(-3.0..3.0))
-                .collect();
-
-            CpuMetrics {
+            // AMD GPU server: AMD EPYC. The `P` parts are single-socket.
+            let models = [
+                ("AMD EPYC 7763 64-Core Processor", 64, 2),
+                ("AMD EPYC 9554 64-Core Processor", 64, 2),
+                ("AMD EPYC 7713P 64-Core Processor", 64, 1),
+            ];
+            let (model, cores, max_sockets) = models[rng.random_range(0..models.len())];
+            linux_server_cpu(
                 model,
-                utilization: overall_util,
-                socket_count,
-                core_count: total_cores,
-                thread_count: total_threads,
-                frequency_mhz: rng.random_range(2450..3800),
-                temperature_celsius: Some(rng.random_range(55..75)),
-                power_consumption_watts: Some(rng.random_range(180.0..320.0)),
-                socket_utilizations,
-                p_core_count: None,
-                e_core_count: None,
-                gpu_core_count: None,
-                p_core_utilization: None,
-                e_core_utilization: None,
-                p_cluster_frequency_mhz: None,
-                e_cluster_frequency_mhz: None,
-                per_core_utilization,
-            }
+                rng.random_range(1..=max_sockets),
+                cores,
+                2450..3800,
+                55..75,
+                20.0..80.0,
+            )
         }
+    }
+}
+
+/// A Linux server CPU: `model` as the `model name` line of `/proc/cpuinfo`
+/// prints it, `sockets` sockets of `cores_per_socket` physical cores with
+/// two hardware threads each. The Linux reader reports no CPU power.
+fn linux_server_cpu(
+    model: &str,
+    sockets: u32,
+    cores_per_socket: u32,
+    frequency_mhz: std::ops::Range<u32>,
+    temperature_celsius: std::ops::Range<u32>,
+    core_utilization: std::ops::Range<f32>,
+) -> CpuMetrics {
+    let mut rng = rng();
+    let total_cores = sockets * cores_per_socket;
+    let per_core_utilization: Vec<f32> = (0..total_cores)
+        .map(|_| rng.random_range(core_utilization.clone()))
+        .collect();
+    let utilization = per_core_utilization.iter().sum::<f32>() / total_cores.max(1) as f32;
+
+    CpuMetrics {
+        model: model.to_string(),
+        utilization,
+        socket_count: sockets,
+        core_count: total_cores,
+        thread_count: total_cores * 2,
+        frequency_mhz: rng.random_range(frequency_mhz),
+        temperature_celsius: Some(rng.random_range(temperature_celsius)),
+        power_consumption_watts: None,
+        socket_utilizations: vec![utilization; sockets as usize],
+        p_core_count: None,
+        e_core_count: None,
+        gpu_core_count: None,
+        p_core_utilization: None,
+        e_core_utilization: None,
+        p_cluster_frequency_mhz: None,
+        e_cluster_frequency_mhz: None,
+        per_core_utilization,
     }
 }
 

@@ -18,6 +18,8 @@ pub mod amd_gpu;
 pub mod apple_silicon;
 pub mod common;
 pub mod disk;
+pub mod energy;
+pub mod exposition;
 pub mod furiosa;
 pub mod gaudi;
 pub mod host_metrics;

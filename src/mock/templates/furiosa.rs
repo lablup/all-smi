@@ -60,8 +60,6 @@ impl FuriosaMockGenerator {
         self.add_firmware_info(&mut template, gpus);
         self.add_pe_utilization(&mut template, gpus);
 
-        super::common::add_system_metrics(&mut template, &self.instance_name);
-
         template
     }
 
@@ -157,7 +155,7 @@ impl FuriosaMockGenerator {
         }
 
         response = super::common::render_basic_gpu_metrics(response, gpus);
-        super::common::render_system_metrics(response)
+        response
     }
 }
 

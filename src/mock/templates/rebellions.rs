@@ -160,8 +160,6 @@ impl RebellionsMockGenerator {
         self.add_gpu_info_metric(&mut template, gpus);
         self.add_vendor_metrics(&mut template, gpus);
 
-        super::common::add_system_metrics(&mut template, &self.instance_name);
-
         template
     }
 
@@ -319,7 +317,7 @@ impl RebellionsMockGenerator {
             }
         }
 
-        super::common::render_system_metrics(response)
+        response
     }
 }
 
@@ -460,9 +458,9 @@ mod tests {
         }
         assert!(out.contains("gpu=\"RBLN-CA22\", instance=\"node-0001\""));
         assert!(out.contains("model=\"ATOM-Plus\""));
-        assert!(out.contains(&format!(
-            "all_smi_gpu_memory_total_bytes{{gpu=\"RBLN-CA22\", instance=\"node-0001\", gpu_uuid=\""
-        )));
+        assert!(out.contains(
+            "all_smi_gpu_memory_total_bytes{gpu=\"RBLN-CA22\", instance=\"node-0001\", gpu_uuid=\""
+        ));
         assert!(out.lines().any(
             |l| l.starts_with("all_smi_gpu_memory_total_bytes{") && l.ends_with(" 16877879296")
         ));

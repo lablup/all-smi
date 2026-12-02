@@ -57,6 +57,85 @@ pub const LINUX_INTEL_CPU: HostCpuProfile = HostCpuProfile {
     socket_temperature: false,
 };
 
+/// x86_64 Linux host with an AMD CPU, as read by `src/device/cpu_linux.rs`.
+pub const LINUX_AMD_CPU: HostCpuProfile = HostCpuProfile {
+    architecture: "x86_64",
+    platform_type: "Amd",
+    reports_power: false,
+    socket_temperature: false,
+};
+
+/// aarch64 Linux host (Grace, Jetson), as read by `src/device/cpu_linux.rs`.
+/// `uname -m` reports `aarch64` there.
+pub const LINUX_ARM_CPU: HostCpuProfile = HostCpuProfile {
+    architecture: "aarch64",
+    platform_type: "Arm",
+    reports_power: false,
+    socket_temperature: false,
+};
+
+/// Linux CPU reader profile for a `/proc/cpuinfo` model name. The reader
+/// picks the platform type the same way, from `intel` or `amd` in the
+/// lowercased model name, and treats an aarch64 host as ARM.
+pub fn host_cpu_profile(model: &str) -> HostCpuProfile {
+    let lower = model.to_lowercase();
+    if lower.contains("intel") {
+        LINUX_INTEL_CPU
+    } else if lower.contains("amd") {
+        LINUX_AMD_CPU
+    } else {
+        LINUX_ARM_CPU
+    }
+}
+
+/// The mock CPU as the Linux CPU reader reports it: one row per logical
+/// CPU, `core_count` equal to the logical CPU count (the reader counts
+/// `processor` lines for both), and every socket carrying the overall
+/// utilization.
+pub fn linux_reader_cpu(cpu: &CpuMetrics) -> CpuMetrics {
+    let mut view = cpu.clone();
+    let logical = cpu.thread_count.max(cpu.core_count);
+    view.core_count = logical;
+    view.thread_count = logical;
+    let source = &cpu.per_core_utilization;
+    if !source.is_empty() {
+        view.per_core_utilization = (0..logical as usize)
+            .map(|k| source[k % source.len()])
+            .collect();
+    }
+    view.socket_utilizations = vec![cpu.utilization; cpu.socket_count.max(1) as usize];
+    view
+}
+
+/// Emit the CPU and memory families of a Linux host: the CPU as
+/// [`linux_reader_cpu`] sees it, with the profile its model name selects.
+/// Render the values with [`render_linux_host_metrics`].
+pub fn add_linux_host_metrics(
+    template: &mut String,
+    instance: &str,
+    cpu: &CpuMetrics,
+    memory: &MemoryMetrics,
+) {
+    add_cpu_metrics(
+        template,
+        instance,
+        &linux_reader_cpu(cpu),
+        host_cpu_profile(&cpu.model),
+    );
+    add_memory_metrics(template, instance, &HostMemory::from_metrics(memory));
+}
+
+/// Fill the placeholders [`add_linux_host_metrics`] wrote. The Linux
+/// reader leaves CPU power unset, so no power value is rendered.
+pub fn render_linux_host_metrics(
+    response: String,
+    cpu: &CpuMetrics,
+    memory: &MemoryMetrics,
+) -> String {
+    let response = render_cpu_metrics(response, &linux_reader_cpu(cpu), 0.0);
+    render_memory_metrics(response, &HostMemory::from_metrics(memory))
+}
+
 /// P/E split of an Apple Silicon CPU, when the mock CPU carries one.
 fn apple_split(cpu: &CpuMetrics) -> Option<(u32, u32)> {
     match (cpu.p_core_count, cpu.e_core_count) {

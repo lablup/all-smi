@@ -1,27 +1,33 @@
+# HELP all_smi_up 1 once the exporter has completed a collection cycle, 0 before that
+# TYPE all_smi_up gauge
+all_smi_up{instance="node-0001", hostname="node-0001"} 1
+# HELP all_smi_build_info Build information for the running all-smi binary; always 1
+# TYPE all_smi_build_info gauge
+all_smi_build_info{instance="node-0001", hostname="node-0001", version="0.29.1", os="linux", arch="aarch64"} 1
 # HELP all_smi_gpu_utilization GPU utilization percentage
 # TYPE all_smi_gpu_utilization gauge
-all_smi_gpu_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 73.7
+all_smi_gpu_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 77.2
 # HELP all_smi_gpu_memory_used_bytes GPU memory used in bytes
 # TYPE all_smi_gpu_memory_used_bytes gauge
-all_smi_gpu_memory_used_bytes{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 6194200923
+all_smi_gpu_memory_used_bytes{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 57633003815
 # HELP all_smi_gpu_memory_total_bytes GPU memory total in bytes
 # TYPE all_smi_gpu_memory_total_bytes gauge
 all_smi_gpu_memory_total_bytes{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 68719476736
 # HELP all_smi_gpu_temperature_celsius GPU temperature in celsius
 # TYPE all_smi_gpu_temperature_celsius gauge
-all_smi_gpu_temperature_celsius{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 53
+all_smi_gpu_temperature_celsius{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 57
 # HELP all_smi_gpu_power_consumption_watts GPU power consumption in watts
 # TYPE all_smi_gpu_power_consumption_watts gauge
-all_smi_gpu_power_consumption_watts{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 15.711
+all_smi_gpu_power_consumption_watts{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 16.562
 # HELP all_smi_gpu_frequency_mhz GPU frequency in MHz
 # TYPE all_smi_gpu_frequency_mhz gauge
-all_smi_gpu_frequency_mhz{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 1071
+all_smi_gpu_frequency_mhz{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 1058
 # HELP all_smi_ane_utilization ANE utilization in mW (omitted when the native metrics source is unavailable)
 # TYPE all_smi_ane_utilization gauge
 all_smi_ane_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 0
 # HELP all_smi_dla_utilization DLA utilization percentage
 # TYPE all_smi_dla_utilization gauge
-all_smi_dla_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 79.1
+all_smi_dla_utilization{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0"} 118.2
 # HELP all_smi_gpu_info GPU/NPU device information
 # TYPE all_smi_gpu_info gauge
 all_smi_gpu_info{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="JetsonGPU", gpu_index="0", type="GPU", architecture="Tegra", cuda_version="12.6", gpu_type="Integrated", l4t_version="R36", lib_name="CUDA", lib_version="12.6"} 1
@@ -30,7 +36,7 @@ all_smi_gpu_info{gpu="NVIDIA Jetson AGX Orin", instance="node-0001", gpu_uuid="J
 all_smi_cpu_info{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0", architecture="aarch64", platform_type="Arm"} 1
 # HELP all_smi_cpu_utilization CPU utilization percentage
 # TYPE all_smi_cpu_utilization gauge
-all_smi_cpu_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 45.27
+all_smi_cpu_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 42.90
 # HELP all_smi_cpu_socket_count Number of CPU sockets
 # TYPE all_smi_cpu_socket_count gauge
 all_smi_cpu_socket_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 1
@@ -42,45 +48,45 @@ all_smi_cpu_core_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="no
 all_smi_cpu_thread_count{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 12
 # HELP all_smi_cpu_frequency_mhz CPU frequency in MHz
 # TYPE all_smi_cpu_frequency_mhz gauge
-all_smi_cpu_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 1414
+all_smi_cpu_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 1826
 # HELP all_smi_cpu_temperature_celsius CPU temperature in celsius
 # TYPE all_smi_cpu_temperature_celsius gauge
-all_smi_cpu_temperature_celsius{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 75
+all_smi_cpu_temperature_celsius{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", index="0"} 66
 # HELP all_smi_cpu_socket_utilization Per-socket CPU utilization percentage
 # TYPE all_smi_cpu_socket_utilization gauge
-all_smi_cpu_socket_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 45.27
+all_smi_cpu_socket_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 42.90
 # HELP all_smi_cpu_socket_frequency_mhz Per-socket CPU frequency in MHz
 # TYPE all_smi_cpu_socket_frequency_mhz gauge
-all_smi_cpu_socket_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 1414
+all_smi_cpu_socket_frequency_mhz{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", cpu_index="0", socket_id="0"} 1826
 # HELP all_smi_cpu_core_utilization Per-core CPU utilization percentage
 # TYPE all_smi_cpu_core_utilization gauge
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 40.01
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 36.25
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 28.38
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 35.78
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 38.51
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 27.50
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 45.85
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 63.03
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 57.03
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 49.29
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 55.75
-all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 65.92
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="0", core_type="C", cpu_tier="C"} 63.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="1", core_type="C", cpu_tier="C"} 74.73
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="2", core_type="C", cpu_tier="C"} 35.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="3", core_type="C", cpu_tier="C"} 61.09
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="4", core_type="C", cpu_tier="C"} 11.32
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="5", core_type="C", cpu_tier="C"} 49.82
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="6", core_type="C", cpu_tier="C"} 61.62
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="7", core_type="C", cpu_tier="C"} 31.79
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="8", core_type="C", cpu_tier="C"} 46.50
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="9", core_type="C", cpu_tier="C"} 20.92
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="10", core_type="C", cpu_tier="C"} 17.04
+all_smi_cpu_core_utilization{cpu_model="ARM ARM Processor (Part: 0xd42)", instance="node-0001", hostname="node-0001", core_id="11", core_type="C", cpu_tier="C"} 40.78
 # HELP all_smi_memory_total_bytes Total system memory in bytes
 # TYPE all_smi_memory_total_bytes gauge
 all_smi_memory_total_bytes{instance="node-0001", hostname="node-0001", index="0"} 68719476736
 # HELP all_smi_memory_used_bytes Used system memory in bytes
 # TYPE all_smi_memory_used_bytes gauge
-all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 6194200923
+all_smi_memory_used_bytes{instance="node-0001", hostname="node-0001", index="0"} 57633003815
 # HELP all_smi_memory_available_bytes Available system memory in bytes
 # TYPE all_smi_memory_available_bytes gauge
-all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 62525275813
+all_smi_memory_available_bytes{instance="node-0001", hostname="node-0001", index="0"} 11086472921
 # HELP all_smi_memory_free_bytes Free system memory in bytes
 # TYPE all_smi_memory_free_bytes gauge
-all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 25010110325
+all_smi_memory_free_bytes{instance="node-0001", hostname="node-0001", index="0"} 4434589168
 # HELP all_smi_memory_utilization Memory utilization percentage
 # TYPE all_smi_memory_utilization gauge
-all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 9.01
+all_smi_memory_utilization{instance="node-0001", hostname="node-0001", index="0"} 83.87
 # HELP all_smi_memory_buffers_bytes Memory used for buffers in bytes
 # TYPE all_smi_memory_buffers_bytes gauge
 all_smi_memory_buffers_bytes{instance="node-0001", hostname="node-0001", index="0"} 1073741824
@@ -92,13 +98,14 @@ all_smi_memory_cached_bytes{instance="node-0001", hostname="node-0001", index="0
 all_smi_disk_total_bytes{instance="node-0001", mount_point="/", index="0"} 13194139533312
 # HELP all_smi_disk_available_bytes Available disk space in bytes
 # TYPE all_smi_disk_available_bytes gauge
-all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 3704111334392
-# HELP all_smi_disk_utilization_percent Disk utilization percentage
-# TYPE all_smi_disk_utilization_percent gauge
-all_smi_disk_utilization_percent{instance="node-0001", mount_point="/", index="0"} 71.93
-# HELP all_smi_disk_read_bytes_per_sec Disk read bytes per second
-# TYPE all_smi_disk_read_bytes_per_sec gauge
-all_smi_disk_read_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 81240366
-# HELP all_smi_disk_write_bytes_per_sec Disk write bytes per second
-# TYPE all_smi_disk_write_bytes_per_sec gauge
-all_smi_disk_write_bytes_per_sec{instance="node-0001", mount_point="/", index="0"} 30315754
+all_smi_disk_available_bytes{instance="node-0001", mount_point="/", index="0"} 4039383126422
+# HELP all_smi_chassis_info Chassis/node identification information
+# TYPE all_smi_chassis_info gauge
+all_smi_chassis_info{hostname="node-0001", instance="node-0001", platform="Linux"} 1
+# HELP all_smi_chassis_power_watts Total chassis power consumption in watts
+# TYPE all_smi_chassis_power_watts gauge
+all_smi_chassis_power_watts{hostname="node-0001", instance="node-0001"} 16.56
+# HELP all_smi_energy_consumed_joules_total Cumulative energy consumption in Joules.
+# TYPE all_smi_energy_consumed_joules_total counter
+all_smi_energy_consumed_joules_total{host="node-0001", scope="gpu", gpu_index="0", gpu_uuid="JetsonGPU"} 102.732
+all_smi_energy_consumed_joules_total{host="node-0001", scope="chassis"} 102.740

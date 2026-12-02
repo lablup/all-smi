@@ -192,6 +192,27 @@ async fn start_server(
     }))
 }
 
+/// The device name a node of `platform` serves: the requested name, or the
+/// platform's own default while the NVIDIA default is still in place.
+pub fn platform_device_name(platform_type: &PlatformType, requested: &str) -> String {
+    use crate::mock::constants as c;
+    if requested != c::DEFAULT_NVIDIA_GPU_NAME {
+        return requested.to_string();
+    }
+    match platform_type {
+        PlatformType::Tenstorrent => c::DEFAULT_TENSTORRENT_NAME,
+        PlatformType::Furiosa => c::DEFAULT_FURIOSA_NAME,
+        PlatformType::Neuron => c::DEFAULT_NEURON_NAME,
+        PlatformType::Rebellions => c::DEFAULT_REBELLIONS_NAME,
+        PlatformType::AmdGpu => c::DEFAULT_AMD_GPU_NAME,
+        PlatformType::Gaudi => c::DEFAULT_GAUDI_NAME,
+        PlatformType::Intel => c::DEFAULT_INTEL_GPU_NAME,
+        PlatformType::Jetson => c::DEFAULT_JETSON_NAME,
+        _ => requested,
+    }
+    .to_string()
+}
+
 /// Start all servers and background tasks
 pub async fn start_servers(args: Args) -> Result<()> {
     let port_range = match args.port_range {
@@ -203,25 +224,7 @@ pub async fn start_servers(args: Args) -> Result<()> {
     let nodes = Arc::new(Mutex::new(HashMap::new()));
     let mut file = File::create(&args.o)?;
 
-    // Use appropriate GPU/NPU name based on platform
-    let device_name = if args.gpu_name == crate::mock::constants::DEFAULT_NVIDIA_GPU_NAME {
-        // If using default GPU name, switch to platform-specific default
-        match platform_type {
-            PlatformType::Tenstorrent => {
-                crate::mock::constants::DEFAULT_TENSTORRENT_NAME.to_string()
-            }
-            PlatformType::Furiosa => crate::mock::constants::DEFAULT_FURIOSA_NAME.to_string(),
-            PlatformType::Neuron => crate::mock::constants::DEFAULT_NEURON_NAME.to_string(),
-            PlatformType::Rebellions => crate::mock::constants::DEFAULT_REBELLIONS_NAME.to_string(),
-            PlatformType::AmdGpu => crate::mock::constants::DEFAULT_AMD_GPU_NAME.to_string(),
-            PlatformType::Gaudi => crate::mock::constants::DEFAULT_GAUDI_NAME.to_string(),
-            PlatformType::Intel => crate::mock::constants::DEFAULT_INTEL_GPU_NAME.to_string(),
-            PlatformType::Jetson => crate::mock::constants::DEFAULT_JETSON_NAME.to_string(),
-            _ => args.gpu_name.clone(),
-        }
-    } else {
-        args.gpu_name.clone()
-    };
+    let device_name = platform_device_name(&platform_type, &args.gpu_name);
 
     // Initialize nodes
     for (instance_counter, port) in (args.start_index..).zip(port_range.clone()) {
