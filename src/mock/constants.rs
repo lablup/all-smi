@@ -25,6 +25,11 @@ pub const DEFAULT_AMD_DRIVER_VERSION: &str = "30.10.1";
 pub const DEFAULT_AMD_ROCM_VERSION: &str = "7.0.2";
 pub const DEFAULT_TENSTORRENT_NAME: &str = "Tenstorrent Grayskull e75 120W";
 pub const DEFAULT_FURIOSA_NAME: &str = "Furiosa RNGD";
+/// Firmware version the Furiosa mock reports on `all_smi_gpu_info` and
+/// `all_smi_furiosa_firmware_info`.
+pub const DEFAULT_FURIOSA_FIRMWARE_VERSION: &str = "2025.3.0";
+/// PEs per RNGD card; the reader reports the same count as `core_count`.
+pub const FURIOSA_PES_PER_DEVICE: usize = 8;
 /// Default device name for the AWS Neuron mock. Anchored on the
 /// `trn1` generation, whose `neuron-ls` reports `device_name` as
 /// `Trainium1`; the reader prefixes the vendor.
