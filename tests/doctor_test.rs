@@ -46,7 +46,7 @@ async fn doctor_run_returns_valid_report_shape() {
     // Version string is sourced from CARGO_PKG_VERSION and must not be empty.
     assert!(!report.version.is_empty());
     // Timestamp must parse as ISO-8601.
-    assert!(chrono::DateTime::parse_from_rfc3339(&report.timestamp).is_ok());
+    assert!(report.timestamp.parse::<jiff::Timestamp>().is_ok());
     // Every check ID is stable and contains a dot.
     for outcome in &report.checks {
         assert!(!outcome.id.is_empty(), "check id must not be empty");

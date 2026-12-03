@@ -679,7 +679,7 @@ impl TenstorrentMockGenerator {
     pub fn render_tenstorrent_response(&self, template: &str, gpus: &[GpuMetrics]) -> String {
         let mut response = template.to_string();
         let mut rng = rng();
-        let now_secs = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0);
+        let now_secs = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);
 
         for (i, gpu) in gpus.iter().enumerate() {
             let t = Telemetry::sample(i, gpu, now_secs, &mut rng);
@@ -755,7 +755,7 @@ impl MockGenerator for TenstorrentMockGenerator {
         Ok(MockData {
             response,
             content_type: "text/plain; version=0.0.4".to_string(),
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             platform: MockPlatform::Custom("Tenstorrent".to_string()),
         })
     }

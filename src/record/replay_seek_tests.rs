@@ -21,7 +21,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use chrono::{TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::{DECODED_FRAMES, FILE_OPENS, FRAME_CACHE_MAX, Replayer};
 
@@ -41,10 +41,9 @@ fn write_fixture(path: &Path, frames: u64, cadence_secs: u64, interval_ms: Optio
         )
         .unwrap();
     }
-    let start = Utc.with_ymd_and_hms(2026, 4, 20, 0, 0, 0).unwrap();
+    let start: Timestamp = "2026-04-20T00:00:00Z".parse().unwrap();
     for i in 0..frames {
-        let ts = (start + chrono::Duration::seconds((i * cadence_secs) as i64))
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let ts = (start + SignedDuration::from_secs((i * cadence_secs) as i64)).to_string();
         writeln!(
             f,
             "{{\"schema\":1,\"timestamp\":\"{ts}\",\"hostname\":\"a\",\"gpus\":[]}}"

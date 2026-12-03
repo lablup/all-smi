@@ -52,7 +52,6 @@ use crate::device::types::{GpuInfo, ProcessInfo};
 #[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
 #[cfg(target_os = "linux")]
-use chrono::Local;
 #[cfg(target_os = "linux")]
 use serde::Deserialize;
 #[cfg(target_os = "linux")]
@@ -466,7 +465,9 @@ impl GoogleTpuReader {
         // Initialize static cache on first call
         self.ensure_static_cache_initialized(&devices);
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         devices

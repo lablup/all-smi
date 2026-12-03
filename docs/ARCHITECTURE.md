@@ -967,7 +967,7 @@ The Strategy pattern implementation integrates seamlessly with the existing arch
 ### Data Processing
 - **serde**: High-performance serialization
 - **regex**: Compiled pattern matching
-- **chrono**: Comprehensive datetime handling
+- **jiff**: Date and time handling (timestamps, local time formatting)
 
 ### UI/Terminal
 - **crossterm**: Cross-platform terminal control

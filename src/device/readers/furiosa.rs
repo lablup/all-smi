@@ -24,7 +24,6 @@ use crate::device::readers::common_cache::{
 use crate::device::readers::detail_keys::{MAX_PE_UTILIZATION_ENTRIES, pe_utilization_detail_key};
 use crate::device::types::{GpuInfo, ProcessInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -370,7 +369,9 @@ impl FuriosaNpuReader {
             return Vec::new();
         };
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         let mut any_failed = false;
@@ -430,7 +431,9 @@ impl FuriosaNpuReader {
             return Vec::new();
         };
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         devices

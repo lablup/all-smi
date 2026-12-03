@@ -205,7 +205,7 @@ impl GpuReader for AmdGpuReader {
 
             let info = GpuInfo {
                 uuid: format!("GPU-{}", device.device_path.pci), // AMD doesn't have UUIDs like NVIDIA, use PCI
-                time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
                 name: device_name, // Use cached device name
                 device_type: "GPU".to_string(),
                 host_id: get_hostname(),

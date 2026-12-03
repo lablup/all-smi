@@ -1017,7 +1017,7 @@ fn main() -> Result<()> {
     let chassis = smi.get_chassis_info();
 
     let report = json!({
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "gpus": gpus,
         "cpus": cpus,
         "memory": memory,

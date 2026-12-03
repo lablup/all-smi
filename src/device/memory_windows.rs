@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use chrono::Local;
 use std::sync::RwLock;
 use sysinfo::System;
 
@@ -72,7 +71,7 @@ impl MemoryReader for WindowsMemoryReader {
         let swap_free_bytes = system.free_swap();
 
         let hostname = get_hostname();
-        let now = Local::now();
+        let now = jiff::ZonedDateTime::now();
 
         memory_info.push(MemoryInfo {
             index: 0, // Overwritten by AllSmi::get_memory_info when flattening readers
@@ -89,7 +88,7 @@ impl MemoryReader for WindowsMemoryReader {
             swap_used_bytes,
             swap_free_bytes,
             utilization,
-            time: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
         });
 
         memory_info

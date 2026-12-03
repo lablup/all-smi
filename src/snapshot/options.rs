@@ -20,7 +20,6 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::{SnapshotArgs, SnapshotFormat, SnapshotIncludes};
@@ -192,7 +191,9 @@ impl Snapshot {
     pub(crate) fn new(hostname: String) -> Self {
         Self {
             schema: SNAPSHOT_SCHEMA_VERSION,
-            timestamp: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            timestamp: jiff::Timestamp::now()
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
             hostname,
             gpus: None,
             cpus: None,

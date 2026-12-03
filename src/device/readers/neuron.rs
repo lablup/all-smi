@@ -49,7 +49,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::Local;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -351,7 +350,9 @@ impl GpuReader for NeuronReader {
         }
 
         let monitor = self.monitor_snapshot();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
         let driver_version = self.driver_version();
 

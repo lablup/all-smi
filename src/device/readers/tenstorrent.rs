@@ -17,7 +17,6 @@ use crate::device::process_list::{get_all_processes, merge_gpu_processes};
 use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use crate::device::types::{GpuInfo, ProcessInfo};
 use crate::utils::{get_hostname, with_global_system};
-use chrono::Local;
 use luwen_api::ChipDetectOptions;
 use luwen_api::chip::{Chip, ChipImpl, Telemetry};
 use luwen_def::Arch;
@@ -230,7 +229,9 @@ impl GpuReader for TenstorrentReader {
             None => return Vec::new(),
         };
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         cached_chips

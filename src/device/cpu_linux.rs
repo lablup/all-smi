@@ -18,7 +18,6 @@ use std::path::Path;
 use std::sync::RwLock;
 use sysinfo::System;
 
-use chrono::Local;
 use once_cell::sync::Lazy;
 
 use crate::device::container_info::{ContainerInfo, parse_cpu_stat_with_container_limits};
@@ -437,7 +436,9 @@ impl LinuxCpuReader {
         self.system.write().unwrap().refresh_cpu_usage();
         let hostname = get_hostname();
         let instance = hostname.clone();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
 
         let base_frequency = self.current_base_frequency(static_info.base_frequency_mhz);
         let total_cores = static_info.total_cores;

@@ -223,7 +223,7 @@ pub async fn run(opts: DoctorOptions) -> Result<Report> {
 
     let summary = summarise(&outcomes);
     let version = env!("CARGO_PKG_VERSION").to_string();
-    let timestamp = chrono::Utc::now().to_rfc3339();
+    let timestamp = jiff::Timestamp::now().to_string();
 
     Ok(Report {
         schema: REPORT_SCHEMA_VERSION,

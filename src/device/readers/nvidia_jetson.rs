@@ -20,7 +20,6 @@ use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo, Retr
 use crate::device::readers::nvidia::read_meminfo_memory;
 use crate::device::types::{GpuInfo, ProcessInfo};
 use crate::utils::{get_hostname, hz_to_mhz, millicelsius_to_celsius, with_global_system};
-use chrono::Local;
 use std::collections::HashSet;
 use std::fs;
 use std::sync::OnceLock;
@@ -193,7 +192,9 @@ impl GpuReader for NvidiaJetsonGpuReader {
 
         let info = GpuInfo {
             uuid: "JetsonGPU".to_string(),
-            time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
             name: static_info.name.clone(),
             device_type: "GPU".to_string(),
             host_id: get_hostname(), // For local mode, host_id is just the hostname

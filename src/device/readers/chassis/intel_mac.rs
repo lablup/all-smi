@@ -31,7 +31,6 @@ use crate::device::macos_native::get_thermal_state;
 use crate::device::macos_native::smc::SmcConnection;
 use crate::device::{ChassisInfo, ChassisReader, FanInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -108,7 +107,9 @@ impl ChassisReader for IntelMacChassisReader {
             fan_speeds: snapshot.fans,
             psu_status: Vec::new(), // Not applicable for laptops/desktops
             detail,
-            time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
         })
     }
 }

@@ -29,7 +29,6 @@ use crate::device::readers::windows_gpu_perf::{self, ids::AdapterLuid};
 use crate::device::readers::windows_video_controller::VideoControllerCache;
 use crate::device::types::{GPU_METRIC_UNAVAILABLE, GpuInfo, ProcessInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -80,7 +79,9 @@ impl AmdWindowsGpuReader {
         let controllers = self.controllers.rows();
         let mut gpu_list = Vec::new();
         let hostname = get_hostname();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
 
         for (idx, controller) in controllers.iter().enumerate() {
             let name = controller.name.clone().unwrap_or_default();

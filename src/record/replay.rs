@@ -46,8 +46,8 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use flate2::read::GzDecoder;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use zstd::stream::read::Decoder as ZstdDecoder;
 
@@ -138,7 +138,7 @@ struct RawFrame {
 pub struct ReplayFrame {
     pub seq: u64,
     pub snapshot: Snapshot,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// Streaming replay cursor.
@@ -179,7 +179,7 @@ pub struct Replayer {
     /// read back from the cache: frame 0 is evicted once more than
     /// [`FRAME_CACHE_MAX`] frames have been read, and is never cached
     /// after a re-open that skipped ahead from an index frame.
-    first_ts: Option<DateTime<Utc>>,
+    first_ts: Option<Timestamp>,
     /// Sequence number of the next fresh data frame to materialise from
     /// disk (i.e., the next one the reader has not yet seen).
     next_disk_seq: u64,
@@ -206,7 +206,7 @@ struct IndexPoint {
     /// before the index frame (always, for files the recorder wrote). A
     /// seek uses it to pick the checkpoint right before its target
     /// without decoding anything.
-    timestamp: Option<DateTime<Utc>>,
+    timestamp: Option<Timestamp>,
 }
 
 impl Replayer {
@@ -496,7 +496,7 @@ impl Replayer {
 
     /// Timestamp of the recording's first data frame, or `None` for a
     /// file with no data frames.
-    pub fn first_timestamp(&self) -> Option<DateTime<Utc>> {
+    pub fn first_timestamp(&self) -> Option<Timestamp> {
         self.first_ts
     }
 
@@ -581,7 +581,10 @@ impl Replayer {
         offset_from_start: Duration,
     ) -> Result<Option<&ReplayFrame>, ReplayError> {
         let first_ts = self.first_frame_timestamp()?;
-        let target = first_ts + chrono::Duration::from_std(offset_from_start).unwrap_or_default();
+        let target = SignedDuration::try_from(offset_from_start)
+            .ok()
+            .and_then(|offset| first_ts.checked_add(offset).ok())
+            .unwrap_or(Timestamp::MAX);
 
         if !self.seek_within_cache(target) {
             self.reposition_for(target, offset_from_start)?;
@@ -592,7 +595,7 @@ impl Replayer {
 
     /// Move the cursor to the first cached frame at or after `target`,
     /// when the cache is known to contain it. No I/O.
-    fn seek_within_cache(&mut self, target: DateTime<Utc>) -> bool {
+    fn seek_within_cache(&mut self, target: Timestamp) -> bool {
         let (Some(front), Some(back)) = (self.cache.front(), self.cache.back()) else {
             return false;
         };
@@ -618,7 +621,7 @@ impl Replayer {
     /// [`Self::walk_to`] has a short way to go.
     fn reposition_for(
         &mut self,
-        target: DateTime<Utc>,
+        target: Timestamp,
         offset_from_start: Duration,
     ) -> Result<(), ReplayError> {
         let floor = self.index_floor(target);
@@ -673,7 +676,7 @@ impl Replayer {
 
     /// The last known checkpoint whose data frame is earlier than `target`.
     /// The first frame at or after `target` comes after it.
-    fn index_floor(&self, target: DateTime<Utc>) -> Option<u64> {
+    fn index_floor(&self, target: Timestamp) -> Option<u64> {
         self.index_points
             .iter()
             .rev()
@@ -684,7 +687,7 @@ impl Replayer {
     /// Step the cursor forward to the first frame at or after `target`.
     /// Returns whether it moved, which tells the caller the frame before
     /// the landing is earlier than the target.
-    fn walk_forward(&mut self, target: DateTime<Utc>) -> Result<bool, ReplayError> {
+    fn walk_forward(&mut self, target: Timestamp) -> Result<bool, ReplayError> {
         let mut stepped_forward = false;
         loop {
             match self.current() {
@@ -706,7 +709,7 @@ impl Replayer {
 
     /// Step the cursor to the first frame at or after `target`, forward or
     /// backward from wherever it is.
-    fn walk_to(&mut self, target: DateTime<Utc>) -> Result<(), ReplayError> {
+    fn walk_to(&mut self, target: Timestamp) -> Result<(), ReplayError> {
         if self.walk_forward(target)? {
             // The frame before this one was earlier than the target.
             return Ok(());
@@ -767,10 +770,10 @@ impl Replayer {
     /// Duration from frame 0 to the currently-displayed frame.
     pub fn elapsed(&self) -> Option<Duration> {
         let cur = self.current()?;
-        (cur.timestamp - self.first_ts?).to_std().ok()
+        Duration::try_from(cur.timestamp.duration_since(self.first_ts?)).ok()
     }
 
-    fn first_frame_timestamp(&self) -> Result<DateTime<Utc>, ReplayError> {
+    fn first_frame_timestamp(&self) -> Result<Timestamp, ReplayError> {
         self.first_ts
             .ok_or_else(|| ReplayError::Empty(self.path.clone()))
     }
@@ -1002,14 +1005,12 @@ enum ClassifiedLine {
     Ignore,
 }
 
-/// Parse an ISO-8601 / RFC3339 timestamp into a UTC `DateTime`. Falls back
-/// to `Utc::now()` if the timestamp is missing or unparseable — the
+/// Parse an RFC 3339 timestamp into a `Timestamp`. Falls back to the Unix
+/// epoch if the timestamp is missing or unparseable — the
 /// snapshot shape mandates a valid timestamp, so this only matters for
 /// robustness against hand-crafted fixtures.
-fn parse_ts(ts: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(ts)
-        .map(|dt| dt.with_timezone(&Utc))
-        .unwrap_or_else(|_| Utc.timestamp_opt(0, 0).single().unwrap_or_else(Utc::now))
+fn parse_ts(ts: &str) -> Timestamp {
+    ts.parse().unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 #[cfg(test)]

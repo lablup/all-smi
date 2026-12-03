@@ -1018,12 +1018,11 @@ mod tests {
     #[test]
     fn test_push_alert_transition_caps_ring() {
         use crate::ui::alerts::{AlertLevel, AlertTransition, RuleKind};
-        use chrono::Local;
 
         let mut state = AppState::new();
         for i in 0..60 {
             state.push_alert_transition(AlertTransition {
-                timestamp: Local::now(),
+                timestamp: jiff::ZonedDateTime::now(),
                 host: format!("h{i}"),
                 gpu_index: Some(0),
                 rule: RuleKind::Temperature,
