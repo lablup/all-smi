@@ -22,7 +22,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
 
-use chrono::Local;
 use crossterm::{
     queue,
     style::{Color, Print},
@@ -89,7 +88,7 @@ impl FrameRenderer {
         } else {
             let limit = (rows as usize).saturating_sub(3).max(1);
             for t in snapshot.heavy.alert_history.iter().take(limit) {
-                let ts = t.timestamp.format("%H:%M:%S").to_string();
+                let ts = t.timestamp.strftime("%H:%M:%S").to_string();
                 let line = format!("  {ts}  {msg}", msg = t.message);
                 let color = match t.to {
                     crate::ui::alerts::AlertLevel::Crit => Color::Red,
@@ -142,7 +141,9 @@ impl FrameRenderer {
         let mut buffer = BufferWriter::new();
 
         // Write time/date header to buffer first
-        let current_time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let current_time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let version = env!("CARGO_PKG_VERSION");
         let header_text = format!("all-smi - {current_time}");
         let version_text = format!("v{version}");

@@ -16,8 +16,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Local;
-
 use crate::device::{ChassisInfo, FanInfo};
 
 use super::prometheus_labels::Labels;
@@ -73,7 +71,9 @@ impl ChassisParseState {
             host_id: host.to_string(),
             hostname,
             instance,
-            time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
             ..Default::default()
         });
 

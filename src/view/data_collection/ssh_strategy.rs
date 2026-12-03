@@ -35,7 +35,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::app_state::{AppState, ConnectionStatus};
@@ -415,7 +414,9 @@ async fn exec_and_parse(
     mut status: ConnectionStatus,
 ) -> Result<(Vec<GpuInfo>, ConnectionStatus), (ConnectionStatus,)> {
     status.transport_chip = Some(transport.chip_label().to_string());
-    let timestamp = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let timestamp = jiff::Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
 
     let cmd = match transport {
         SshTransport::Native => NATIVE_SNAPSHOT_CMD,

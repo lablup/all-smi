@@ -16,7 +16,6 @@ use crate::device::cpu_topology::tier_utilization;
 use crate::device::{CoreType, CoreUtilization, CpuInfo, CpuReader, CpuSocketInfo, CpuTier};
 use crate::utils::cached_probe::CachedProbe;
 use crate::utils::system::get_hostname;
-use chrono::Local;
 use serde::Deserialize;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -190,7 +189,9 @@ impl WindowsCpuReader {
 
         let hostname = get_hostname();
         let instance = hostname.clone();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
 
         let system = self.system.read().expect("system lock poisoned");
 

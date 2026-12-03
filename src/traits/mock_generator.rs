@@ -123,7 +123,7 @@ pub struct MockData {
     pub content_type: String,
 
     /// Timestamp when data was generated
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 
     /// Platform that generated this data
     pub platform: MockPlatform,

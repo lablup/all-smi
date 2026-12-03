@@ -25,7 +25,6 @@ use crate::utils::command::new_command;
 #[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
 #[cfg(target_os = "linux")]
-use chrono::Local;
 #[cfg(target_os = "linux")]
 use once_cell::sync::Lazy;
 #[cfg(target_os = "linux")]
@@ -169,7 +168,9 @@ impl GaudiNpuReader {
         // Initialize static cache on first call
         self.ensure_static_cache_initialized(&metrics_data.devices);
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         metrics_data

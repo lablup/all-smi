@@ -214,7 +214,7 @@ impl MockGenerator for FuriosaMockGenerator {
         Ok(MockData {
             response,
             content_type: "text/plain; version=0.0.4".to_string(),
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             platform: MockPlatform::Custom("Furiosa".to_string()),
         })
     }

@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use chrono::{DateTime, Local};
 use std::time::Duration;
 
 #[derive(Debug)]
@@ -39,7 +38,7 @@ impl std::error::Error for NotificationError {}
 #[derive(Clone, Debug)]
 pub struct Notification {
     pub message: String,
-    pub created_at: DateTime<Local>,
+    pub created_at: jiff::Timestamp,
     pub duration_seconds: u64,
     pub notification_type: NotificationType,
 }
@@ -77,7 +76,7 @@ impl Notification {
 
         Ok(Self {
             message,
-            created_at: Local::now(),
+            created_at: jiff::Timestamp::now(),
             duration_seconds,
             notification_type,
         })
@@ -96,9 +95,7 @@ impl Notification {
     }
 
     fn get_elapsed_time(&self) -> Result<Duration, NotificationError> {
-        Local::now()
-            .signed_duration_since(self.created_at)
-            .to_std()
+        Duration::try_from(jiff::Timestamp::now().duration_since(self.created_at))
             .map_err(|_| NotificationError::SystemTimeError)
     }
 }

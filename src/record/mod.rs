@@ -449,7 +449,9 @@ fn snapshot_from_collection_data(
 ) -> Snapshot {
     let mut snap = Snapshot {
         schema: SNAPSHOT_SCHEMA_VERSION,
-        timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        timestamp: jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
         hostname: "remote".to_string(),
         gpus: None,
         cpus: None,

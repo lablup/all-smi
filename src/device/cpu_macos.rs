@@ -27,7 +27,6 @@ use crate::device::{
 use crate::utils::cached_probe::CachedProbe;
 use crate::utils::command::new_command;
 use crate::utils::system::get_hostname;
-use chrono::Local;
 use std::ffi::CString;
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -140,7 +139,9 @@ impl MacOsCpuReader {
     fn get_cpu_info_from_system(&self) -> Result<CpuInfo, Box<dyn std::error::Error>> {
         let hostname = get_hostname();
         let instance = hostname.clone();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
 
         if self.is_apple_silicon {
             self.get_apple_silicon_cpu_info(hostname, instance, time)

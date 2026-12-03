@@ -24,7 +24,6 @@
 use crate::device::macos_native::get_native_metrics_manager;
 use crate::device::{ChassisInfo, ChassisReader};
 use crate::utils::get_hostname;
-use chrono::Local;
 use std::collections::HashMap;
 
 /// Chassis reader for Apple Silicon Macs using native APIs
@@ -114,7 +113,9 @@ impl ChassisReader for AppleSiliconNativeChassisReader {
             fan_speeds: Vec::new(), // Fan control is managed by macOS
             psu_status: Vec::new(), // Not applicable for laptops/desktops
             detail,
-            time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
         })
     }
 }

@@ -21,7 +21,6 @@ use crate::device::readers::common_cache::{
 use crate::device::readers::detail_keys::CARD_POWER_WATTS_DETAIL_KEY;
 use crate::device::types::{GPU_METRIC_UNAVAILABLE, GpuInfo, ProcessInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, Visitor};
 use std::collections::HashMap;
@@ -319,7 +318,9 @@ impl RebellionsNpuReader {
             return Vec::new();
         };
 
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let hostname = get_hostname();
 
         self.gpu_info_from_response(RblnResponse::clone(&response), &time, &hostname)

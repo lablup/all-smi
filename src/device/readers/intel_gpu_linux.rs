@@ -71,7 +71,6 @@ use crate::device::readers::intel_gpu_sysfs::{
 };
 use crate::device::types::{GpuInfo, MAX_GPU_FAN_RPM, ProcessInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -454,7 +453,9 @@ impl IntelGpuReader {
 impl GpuReader for IntelGpuReader {
     fn get_gpu_info(&self) -> Vec<GpuInfo> {
         let hostname = get_hostname();
-        let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let mut out = Vec::with_capacity(self.cards.len());
 
         // Per-refresh lazy cache for the fdinfo VRAM fallback: one

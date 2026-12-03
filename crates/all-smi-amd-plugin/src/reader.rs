@@ -16,7 +16,6 @@ use all_smi::device::GpuReader;
 use all_smi::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use all_smi::device::types::{GpuInfo, MAX_GPU_FAN_RPM, ProcessInfo};
 use all_smi::utils::get_hostname;
-use chrono::Local;
 use libamdgpu_top::AMDGPU::{DeviceHandle, GPU_INFO, GpuMetrics, MetricsInfo};
 use libamdgpu_top::stat::{self, FdInfoStat, ProcInfo};
 use libamdgpu_top::{AppDeviceInfo, DevicePath, VramUsage};

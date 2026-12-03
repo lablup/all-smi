@@ -50,12 +50,7 @@ use flate2::write::GzEncoder;
 /// Minimal snapshot fixture with just enough detail for replay to have
 /// something to serialize.
 fn fixture_snapshot(ts_secs: i64, hostname: &str) -> Snapshot {
-    use chrono::{TimeZone, Utc};
-    let ts = Utc
-        .timestamp_opt(ts_secs, 0)
-        .single()
-        .unwrap()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let ts = jiff::Timestamp::from_second(ts_secs).unwrap().to_string();
     Snapshot {
         schema: SNAPSHOT_SCHEMA_VERSION,
         timestamp: ts,
@@ -330,9 +325,9 @@ fn seek_without_index_frames_linear_scan() {
     let target = &frames[target_idx];
     let first = &frames[0];
     // Both timestamps should parse; delta should be ~10 seconds.
-    let first_ts = chrono::DateTime::parse_from_rfc3339(&first.timestamp).unwrap();
-    let target_ts = chrono::DateTime::parse_from_rfc3339(&target.timestamp).unwrap();
-    let delta = (target_ts - first_ts).num_seconds();
+    let first_ts = first.timestamp.parse::<jiff::Timestamp>().unwrap();
+    let target_ts = target.timestamp.parse::<jiff::Timestamp>().unwrap();
+    let delta = target_ts.duration_since(first_ts).as_secs();
     assert_eq!(delta, 10);
     let _ = Duration::from_secs;
 }

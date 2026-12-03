@@ -14,7 +14,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::Local;
 use regex::Regex;
 
 use crate::device::cpu_topology::{coarse_core_type, tier_rank};
@@ -366,7 +365,9 @@ impl MetricsParser {
             detail.insert("index".to_string(), gpu_index.to_string());
             let new_gpu = GpuInfo {
                 uuid: gpu_uuid.to_string(),
-                time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: jiff::ZonedDateTime::now()
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
                 name: gpu_name.to_string(),
                 device_type: "GPU".to_string(), // Default to GPU, can be overridden by gpu_info metric
                 host_id: host.to_string(),      // Host identifier (e.g., "10.82.128.41:9090")
@@ -754,7 +755,9 @@ impl MetricsParser {
                 apple_silicon_info: None,
                 cpu_tiers: Vec::new(),
                 per_core_utilization: Vec::new(),
-                time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: jiff::ZonedDateTime::now()
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
             }
         });
 
@@ -938,7 +941,9 @@ impl MetricsParser {
                 swap_used_bytes: 0,
                 swap_free_bytes: 0,
                 utilization: 0.0,
-                time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: jiff::ZonedDateTime::now()
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                    .to_string(),
             });
 
         crate::update_metric_field!(metric_name, value, memory_info, {

@@ -32,7 +32,6 @@ use crate::device::readers::nvidia_vgpu::collect_vgpu_info;
 use crate::device::readers::nvml_handle::{SharedNvmlError, shared_nvml};
 use crate::device::types::{GpuInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo};
 use crate::utils::{get_hostname, with_global_system};
-use chrono::Local;
 use nvml_wrapper::enum_wrappers::device::{PerformanceState, TemperatureThreshold};
 use nvml_wrapper::enums::device::{DeviceArchitecture, UsedGpuMemory};
 use nvml_wrapper::{Nvml, cuda_driver_version_major, cuda_driver_version_minor};
@@ -401,7 +400,9 @@ impl NvidiaGpuReader {
 
                     let info = GpuInfo {
                         uuid,
-                        time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                        time: jiff::ZonedDateTime::now()
+                            .strftime("%Y-%m-%d %H:%M:%S")
+                            .to_string(),
                         name,
                         device_type: "GPU".to_string(),
                         host_id: get_hostname(),
@@ -964,7 +965,9 @@ fn get_gpu_info_nvidia_smi() -> Vec<GpuInfo> {
         return Vec::new();
     };
 
-    let time = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let time = jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string();
     let hostname = get_hostname();
 
     let mut gpu_info = Vec::new();

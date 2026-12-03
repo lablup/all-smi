@@ -21,7 +21,6 @@
 
 use crate::device::{ChassisInfo, ChassisReader};
 use crate::utils::get_hostname;
-use chrono::Local;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -195,7 +194,9 @@ impl ChassisReader for GenericChassisReader {
             fan_speeds: Vec::new(),
             psu_status: Vec::new(),
             detail,
-            time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
         })
     }
 }

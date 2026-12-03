@@ -539,7 +539,7 @@ fn export_users_csv(state: &mut AppState) -> Result<String, String> {
             ));
         }
     }
-    let ts = chrono::Local::now().format("%Y%m%dT%H%M%S");
+    let ts = jiff::ZonedDateTime::now().strftime("%Y%m%dT%H%M%S");
     let path = base.join(format!("users-{ts}.csv"));
 
     let mut body = String::new();

@@ -27,8 +27,6 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use chrono::{DateTime, Local};
-
 use crate::common::config::AlertConfig;
 use crate::device::GpuInfo;
 
@@ -103,7 +101,7 @@ impl Default for RuleState {
 /// ring-buffer entry and (optionally) a webhook POST.
 #[derive(Debug, Clone)]
 pub struct AlertTransition {
-    pub timestamp: DateTime<Local>,
+    pub timestamp: jiff::ZonedDateTime,
     pub host: String,
     pub gpu_index: Option<i32>,
     pub rule: RuleKind,
@@ -304,7 +302,7 @@ impl Alerter {
             let card_key = device_id(gpu);
             self.mark_flash(&card_key);
             out.push(AlertTransition {
-                timestamp: Local::now(),
+                timestamp: jiff::ZonedDateTime::now(),
                 host: gpu.hostname.clone(),
                 gpu_index: gpu.detail.get("index").and_then(|s| s.parse().ok()),
                 rule: RuleKind::Temperature,
@@ -364,7 +362,7 @@ impl Alerter {
                 let card_key = device_id(gpu);
                 self.mark_flash(&card_key);
                 out.push(AlertTransition {
-                    timestamp: Local::now(),
+                    timestamp: jiff::ZonedDateTime::now(),
                     host: gpu.hostname.clone(),
                     gpu_index: gpu.detail.get("index").and_then(|s| s.parse().ok()),
                     rule: RuleKind::IdleUtilization,
@@ -393,7 +391,7 @@ impl Alerter {
                 let card_key = device_id(gpu);
                 self.mark_flash(&card_key);
                 out.push(AlertTransition {
-                    timestamp: Local::now(),
+                    timestamp: jiff::ZonedDateTime::now(),
                     host: gpu.hostname.clone(),
                     gpu_index: gpu.detail.get("index").and_then(|s| s.parse().ok()),
                     rule: RuleKind::IdleUtilization,
@@ -459,7 +457,7 @@ impl Alerter {
             let card_key = device_id(gpu);
             self.mark_flash(&card_key);
             out.push(AlertTransition {
-                timestamp: Local::now(),
+                timestamp: jiff::ZonedDateTime::now(),
                 host: gpu.hostname.clone(),
                 gpu_index: gpu.detail.get("index").and_then(|s| s.parse().ok()),
                 rule: RuleKind::Power,
@@ -533,7 +531,11 @@ pub struct WebhookPayload {
 impl From<&AlertTransition> for WebhookPayload {
     fn from(t: &AlertTransition) -> Self {
         Self {
-            timestamp: t.timestamp.to_rfc3339(),
+            timestamp: t
+                .timestamp
+                .timestamp()
+                .display_with_offset(t.timestamp.offset())
+                .to_string(),
             host: t.host.clone(),
             gpu_index: t.gpu_index,
             rule: t.rule.as_label().to_string(),

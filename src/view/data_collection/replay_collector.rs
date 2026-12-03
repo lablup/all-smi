@@ -160,7 +160,7 @@ impl ReplayDriver {
             }
             Some(next_ts) => {
                 let next_offset = first_ts
-                    .and_then(|first| (next_ts - first).to_std().ok())
+                    .and_then(|first| Duration::try_from(next_ts.duration_since(first)).ok())
                     .unwrap_or(Duration::ZERO);
                 let delta = next_offset.saturating_sub(current_offset);
                 // `Duration::from_secs_f32` panics on NaN or negative

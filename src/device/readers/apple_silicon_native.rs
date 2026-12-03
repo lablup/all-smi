@@ -31,7 +31,6 @@ use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use crate::device::types::GPU_METRIC_UNAVAILABLE;
 use crate::device::{GpuInfo, GpuReader, ProcessInfo};
 use crate::utils::get_hostname;
-use chrono::Local;
 use once_cell::sync::{Lazy, OnceCell};
 use std::sync::{
     Arc, Mutex,
@@ -281,7 +280,9 @@ fn build_gpu_info(
             .uuid
             .clone()
             .unwrap_or_else(|| "AppleSiliconGPU".to_string()),
-        time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        time: jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string(),
         name: static_info.name.clone(),
         device_type: "GPU".to_string(),
         host_id: get_hostname(),

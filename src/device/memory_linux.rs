@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use chrono::Local;
 use once_cell::sync::Lazy;
 use std::fs;
 
@@ -55,7 +54,7 @@ impl MemoryReader for LinuxMemoryReader {
         {
             // Use container memory limits
             let hostname = get_hostname();
-            let now = Local::now();
+            let now = jiff::ZonedDateTime::now();
 
             // For containers, we primarily care about the limit and usage
             // Other values like buffers/cached are from /proc/meminfo but less relevant
@@ -74,7 +73,7 @@ impl MemoryReader for LinuxMemoryReader {
                 swap_used_bytes: 0,
                 swap_free_bytes: 0,
                 utilization,
-                time: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
             });
 
             return memory_info;
@@ -123,7 +122,7 @@ impl MemoryReader for LinuxMemoryReader {
             };
 
             let hostname = get_hostname();
-            let now = Local::now();
+            let now = jiff::ZonedDateTime::now();
 
             memory_info.push(MemoryInfo {
                 index: 0,                  // Overwritten by AllSmi::get_memory_info when flattening readers
@@ -140,7 +139,7 @@ impl MemoryReader for LinuxMemoryReader {
                 swap_used_bytes,
                 swap_free_bytes,
                 utilization,
-                time: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                time: now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
             });
         }
 
