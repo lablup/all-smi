@@ -497,18 +497,26 @@ fn library_pin_retries_after_failure_then_holds() {
 
 #[test]
 fn real_pin_stops_reopening_once_pinned() {
-    // Runs on any host: with a driver the first call pins and later calls
-    // do not reopen; without one every call is a fresh attempt.
+    // Runs on every host, with a per-platform contract. On Linux and Windows
+    // the pin really opens the library: with a driver the first call pins and
+    // later calls do not reopen; without one every call is a fresh attempt.
+    // On other targets (macOS) the pin is a no-op that never attempts an open
+    // and the attempt counter does not exist (it reads a constant 0).
     let before = pin_open_attempts();
     let mut pinned = false;
     for _ in 0..100 {
         pinned = pin_library();
     }
     let made = pin_open_attempts() - before;
-    if pinned {
-        assert!(made <= 1);
+    if cfg!(any(target_os = "linux", target_os = "windows")) {
+        if pinned {
+            assert!(made <= 1);
+        } else {
+            assert_eq!(made, 100);
+        }
     } else {
-        assert_eq!(made, 100);
+        assert!(!pinned);
+        assert_eq!(made, 0);
     }
 }
 

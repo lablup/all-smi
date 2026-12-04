@@ -890,6 +890,9 @@ jobs:
       - name: macOS CPU reader
         run: cargo test --lib device::cpu_macos
 
+      - name: NVML handle
+        run: cargo test --lib device::readers::nvml_handle
+
   launchd-service:
     name: launchd Service Smoke Test
     runs-on: macos-15
