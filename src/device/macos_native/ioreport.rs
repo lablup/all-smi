@@ -21,6 +21,9 @@
 //! - `Energy Model`: Power consumption (CPU, GPU, ANE, DRAM)
 //! - `CPU Stats`: CPU core performance states and residency
 //! - `GPU Stats`: GPU performance states and residency
+//! - `PMP` / `PMP0` / `PMP1`, subgroup `Energy`: CPU cluster power histograms,
+//!   opened only when the `Energy Model` CPU counters are not being published
+//!   (`pmp_source`, and the `pmp` module docs)
 //!
 //! The subscription holds only the channels of these groups that something
 //! reads (24 of 383 on an M5 Max); `channel_filter` has the rules and the
@@ -77,10 +80,13 @@
 //!
 //! ## Energy Model: power from publication timestamps
 //!
-//! The mJ counters do not advance continuously. On an M5 Max (macOS 27) the
-//! driver publishes all of them together in batches 2.03 to 2.23 s apart
-//! (measured spans 2027.5 to 2228.1 ms); between publications both the value
-//! and its timestamp are frozen. Dividing by the poll window misreads at every
+//! The mJ counters do not advance continuously, and on many Macs they do not
+//! advance at all (next section). The cadence described here is what a host
+//! shows while something privileged is asking for them, which was the case on
+//! both hosts it was measured on. On an M5 Max (macOS 27) the driver publishes
+//! all of them together in batches 2.03 to 2.23 s apart (measured spans 2027.5
+//! to 2228.1 ms); between publications both the value and its timestamp are
+//! frozen. Dividing by the poll window misreads at every
 //! interval. At 1 s it alternates between 0 W and a whole batch over 1 s
 //! (about 2x). Holding the zero ticks is not enough either, because the window
 //! stays quantized to the poll grid: a 2.1 s batch spans 2 s or 3 s of polls,
@@ -133,6 +139,45 @@
 //! one. A channel whose elements carry no usable timestamp is timed by when
 //! each sample was taken, which is the old poll-window behavior.
 //!
+//! ## Energy Model: who makes the counters publish
+//!
+//! The mJ channels belong to the PMGR driver (`AppleT<chip>PMGR`), which
+//! updates them only while a privileged client samples them.
+//! `/usr/bin/powermetrics` and `/usr/libexec/PerfPowerServices` both hold the
+//! private entitlement `com.apple.private.pmgr.nrg.reporting`; an ordinary
+//! process cannot, and root does not grant it. System monitors that keep a
+//! `powermetrics` running therefore make the counters live for everyone else.
+//! all-smi does not start one, and reads whatever is there. Measured
+//! (issue #549), as a normal user:
+//!
+//! | chip | macOS | resident `powermetrics` | CPU mJ counters |
+//! |---|---|---|---|
+//! | M1 Ultra | 27.3 | yes | publish every ~2 s |
+//! | M5 Max | 27.3.1 | yes | publish every ~2 s |
+//! | M2 Max | 27.0 | no | frozen, last stamp 227 s old |
+//! | M3 Ultra | 27.2.1 | not checked | frozen, last stamp 1368 s old |
+//! | M4 | 27.3.1 | no | frozen, last stamp 915 s old |
+//! | M5 Ultra | 27.3 | not checked | no change over 6 s |
+//! | M6 | 27.3 | no | no CPU channel in the group |
+//!
+//! With the handling described below, a run on macOS 27 read CPU power from
+//! the PMP histogram on an M4 and an M6, from the live counters on an M5 Max,
+//! and reported it as absent, not 0 W, on an M2 Max (27.0), which has frozen
+//! counters and no `PMP` group.
+//!
+//! The dependence is verified on the M1 Ultra: with the resident
+//! `powermetrics` suspended for 60 s, `DIE_0_CPU Energy` kept its value while
+//! its stamp aged with the clock, and an IOReport reader polling every 5 s did
+//! not make it publish. After the resume the first publication carried
+//! 891922 mJ, the whole ~64 s gap, and the ~2 s cadence returned. A frozen
+//! counter thus holds an old nonzero value under an old stamp, may publish
+//! once in many minutes, and freezes the ANE and DRAM channels with it.
+//! `GPU Energy` (nJ) comes from the AGX driver and is unaffected.
+//!
+//! [`EnergyTracker`] reports such a rail as having no reading. For the CPU
+//! the PMP histogram then takes over where the chip has one; for ANE and DRAM
+//! there is no other source.
+//!
 //! The timestamps have to be read from raw samples. In the output of
 //! `IOReportCreateSamplesDelta` an element's timestamp is the older sample's,
 //! so a delta cannot say when the energy it carries was published. Residency
@@ -144,9 +189,13 @@
 //! - asitop project by tlkh
 //! - OSXPrivateSDK IOReport.h
 
-use super::energy::{EnergyObservation, EnergyReadings, EnergyTracker, classify_energy_channel};
+use super::energy::{
+    EnergyObservation, EnergyReadings, EnergyTracker, classify_energy_channel, package_power,
+};
+use super::pmp::{CpuPowerSource, select_cpu_power};
 use channel_filter::{
     KeepChannel, keep_cpu_channel, keep_energy_channel, keep_gpu_channel, retain_channels,
+    retain_channels_or_none,
 };
 use core_foundation::base::{
     CFEqual, CFGetTypeID, CFRelease, CFRetain, CFType, CFTypeRef, TCFType,
@@ -166,9 +215,21 @@ use std::time::Instant;
 #[path = "ioreport/channel_filter.rs"]
 mod channel_filter;
 
+#[path = "ioreport/pmp_source.rs"]
+mod pmp_source;
+use pmp_source::PmpSource;
+
+#[path = "ioreport/subscription.rs"]
+mod subscription;
+use subscription::Subscription;
+
 #[cfg(test)]
 #[path = "ioreport/diagnostics.rs"]
 mod diagnostics;
+
+#[cfg(test)]
+#[path = "ioreport/cpu_source_diagnostics.rs"]
+mod cpu_source_diagnostics;
 
 #[cfg(test)]
 #[path = "ioreport/energy_comparison.rs"]
@@ -188,6 +249,8 @@ struct CFStringRefs {
     gpu_perf_states: CFStringRef,
     raw_elements: CFStringRef,
     io_report_channels: CFStringRef,
+    pmp_groups: [CFStringRef; 3],
+    pmp_energy: CFStringRef,
 }
 
 // SAFETY: CFStringRef is an immutable reference type. Once created and retained,
@@ -245,7 +308,16 @@ impl CFStringRefs {
                 ptr
             };
 
+            let retained = |name: &str| {
+                let s = CFString::new(name);
+                let ptr = s.as_concrete_TypeRef();
+                CFRetain(ptr as *const c_void);
+                ptr
+            };
+
             Self {
+                pmp_groups: PMP_GROUPS.map(retained),
+                pmp_energy: retained(PMP_ENERGY),
                 energy_model,
                 cpu_stats,
                 cpu_perf_states,
@@ -279,17 +351,25 @@ struct ChannelGroupQuery {
     subgroup: CFStringRef,
     /// Which of the group's channels to subscribe to (see `channel_filter`).
     keep: KeepChannel,
+    /// Subscribe to the whole group when `keep` accepts none of it, rather
+    /// than treating the group as absent.
+    whole_group_if_unmatched: bool,
 }
 
 unsafe impl Send for ChannelGroupQuery {}
 
 impl ChannelGroupQuery {
     /// Run the query and keep only the channels something reads. Returns null
-    /// when the group does not exist on this host.
+    /// when the group does not exist on this host, or when none of it is kept
+    /// and `whole_group_if_unmatched` is off.
     fn copy_channels(self) -> CFDictionaryRef {
         let description =
             unsafe { IOReportCopyChannelsInGroup(self.group, self.subgroup, 0, 0, 0) };
-        retain_channels(description, self.keep)
+        if self.whole_group_if_unmatched {
+            retain_channels(description, self.keep)
+        } else {
+            retain_channels_or_none(description, self.keep)
+        }
     }
 }
 
@@ -299,8 +379,8 @@ impl ChannelGroupQuery {
 /// SAFETY: holds an owned (+1 retained) reference to an immutable
 /// CFDictionary that is never released and never mutated after publication.
 /// Immutable CF objects are safe to read concurrently, and the only consumer,
-/// [`IOReport::new`], reads it solely as the source of a
-/// `CFDictionaryCreateMutableCopy`.
+/// [`Subscription::open`], called for the main subscription and for the PMP
+/// one, reads it solely as the source of a `CFDictionaryCreateMutableCopy`.
 struct MergedChannels(CFDictionaryRef);
 
 unsafe impl Send for MergedChannels {}
@@ -331,9 +411,17 @@ fn build_merged_channels() -> Result<CFDictionaryRef, &'static str> {
     let refs = get_cfstring_refs();
 
     // Spawn all three before joining any, so they overlap.
-    let energy = spawn_channel_query(refs.energy_model, ptr::null(), keep_energy_channel);
-    let cpu = spawn_channel_query(refs.cpu_stats, refs.cpu_perf_states, keep_cpu_channel);
-    let gpu = spawn_channel_query(refs.gpu_stats, refs.gpu_perf_states, keep_gpu_channel);
+    let spawn = |group, subgroup, keep| {
+        spawn_channel_query(ChannelGroupQuery {
+            group,
+            subgroup,
+            keep,
+            whole_group_if_unmatched: true,
+        })
+    };
+    let energy = spawn(refs.energy_model, ptr::null(), keep_energy_channel);
+    let cpu = spawn(refs.cpu_stats, refs.cpu_perf_states, keep_cpu_channel);
+    let gpu = spawn(refs.gpu_stats, refs.gpu_perf_states, keep_gpu_channel);
 
     // `Err` means that worker panicked, which is distinct from a group that
     // simply does not exist on this host: the latter returns a null dictionary.
@@ -408,16 +496,7 @@ impl ChannelQuery {
 /// panics when it does. This is reached from `AllSmi::with_config`, a library
 /// entry point that reports failure through `Result`, so a refused thread
 /// degrades to running the query inline instead of unwinding through it.
-fn spawn_channel_query(
-    group: CFStringRef,
-    subgroup: CFStringRef,
-    keep: KeepChannel,
-) -> ChannelQuery {
-    let query = ChannelGroupQuery {
-        group,
-        subgroup,
-        keep,
-    };
+fn spawn_channel_query(query: ChannelGroupQuery) -> ChannelQuery {
     match std::thread::Builder::new()
         .name("all-smi-ioreport".to_string())
         .spawn(move || OwnedDict(query.copy_channels()))
@@ -1165,6 +1244,10 @@ const CPU_STATS: &str = "CPU Stats";
 const CPU_PERF_STATES: &str = "CPU Core Performance States";
 const GPU_STATS: &str = "GPU Stats";
 const GPU_PERF_STATES: &str = "GPU Performance States";
+/// Every name the PMP group goes by: `PMP` on single-die chips, `PMP0` and
+/// `PMP1` on the larger ones (see the `pmp` module docs).
+const PMP_GROUPS: [&str; 3] = ["PMP", "PMP0", "PMP1"];
+const PMP_ENERGY: &str = "Energy";
 
 /// Key of the raw element data inside each channel of a sample.
 const RAW_ELEMENTS: &str = "RawElements";
@@ -1179,13 +1262,17 @@ const MIN_DELTA_WINDOW: std::time::Duration = std::time::Duration::from_millis(5
 
 /// IOReport subscription manager
 pub struct IOReport {
-    subscription: IOReportSubscriptionRef,
-    channels: CFMutableDictionaryRef,
+    subscription: Subscription,
     /// Baseline for the residency delta.
     prev_sample: Option<(CFDictionaryRef, Instant)>,
     /// Per-channel energy baselines, fed by every raw sample taken here.
     energy: EnergyTracker,
-    /// How long the most recent `IOReportCreateSamples` call took.
+    /// The CPU rail's other source, sampled only while `energy` finds that
+    /// rail quiet.
+    pmp: PmpSource,
+    /// Where the CPU reading came from after the most recent sample.
+    cpu_source: Option<CpuPowerSource>,
+    /// How long the most recent `IOReportCreateSamples` calls took.
     last_sample_duration: std::time::Duration,
 }
 
@@ -1197,47 +1284,16 @@ impl IOReport {
     /// building more than one client over the process's life) pays only for
     /// the subscription itself.
     pub fn new() -> Result<Self, &'static str> {
-        // Borrowed from the process-wide cache, which retains it. Not ours to
-        // release.
-        let merged = merged_channels()?;
-
-        unsafe {
-            // Create mutable copy for subscription. The cached dictionary must
-            // stay pristine, so the subscription always gets its own copy.
-            let count = core_foundation::dictionary::CFDictionaryGetCount(merged) as isize;
-            let channels = core_foundation::dictionary::CFDictionaryCreateMutableCopy(
-                core_foundation::base::kCFAllocatorDefault,
-                count,
-                merged,
-            );
-
-            if channels.is_null() {
-                return Err("Failed to create mutable channel dictionary");
-            }
-
-            // Create subscription
-            let mut subscribed_channels: CFMutableDictionaryRef = ptr::null_mut();
-            let subscription = IOReportCreateSubscription(
-                ptr::null(),
-                channels,
-                &mut subscribed_channels,
-                0,
-                ptr::null(),
-            );
-
-            if subscription.is_null() {
-                CFRelease(channels as *const c_void);
-                return Err("Failed to create IOReport subscription");
-            }
-
-            Ok(Self {
-                subscription,
-                channels,
-                prev_sample: None,
-                energy: EnergyTracker::default(),
-                last_sample_duration: std::time::Duration::ZERO,
-            })
-        }
+        // The description is borrowed from the process-wide cache, which
+        // retains it. Not ours to release.
+        Ok(Self {
+            subscription: Subscription::open(merged_channels()?)?,
+            prev_sample: None,
+            energy: EnergyTracker::default(),
+            pmp: PmpSource::default(),
+            cpu_source: None,
+            last_sample_duration: std::time::Duration::ZERO,
+        })
     }
 
     /// Get a delta sample over the specified duration.
@@ -1347,12 +1403,22 @@ impl IOReport {
         Ok(Some(IOReportIterator::new(delta)))
     }
 
-    /// Power per rail as of the most recent raw sample.
+    /// Power per rail as of the most recent raw sample. The CPU rail comes
+    /// from the PMP histogram while the `Energy Model` has no reading for it.
     pub fn energy_readings(&self) -> EnergyReadings {
-        self.energy.readings()
+        EnergyReadings {
+            cpu: self.cpu_power().map(|(watts, _)| watts),
+            ..self.energy.readings()
+        }
     }
 
-    /// How long the most recent `IOReportCreateSamples` call took.
+    /// The CPU rail's reading and its source.
+    fn cpu_power(&self) -> Option<(f64, CpuPowerSource)> {
+        select_cpu_power(self.energy.readings().cpu, self.pmp.watts())
+    }
+
+    /// How long the most recent `IOReportCreateSamples` call took, together
+    /// with the PMP histogram's own call when one was made.
     ///
     /// That call is the floor of every collection: the providers do their
     /// work per sample, so it costs about the same whether the subscription
@@ -1368,13 +1434,11 @@ impl IOReport {
     /// tracker sees all of them, in order, and reads its timestamps from raw
     /// samples rather than from a delta.
     fn take_sample(&mut self) -> Result<CFDictionaryRef, &'static str> {
-        // SAFETY: `self.subscription` and `self.channels` are owned by
-        // `self` and stay valid until `Drop`. The returned sample is a +1
-        // reference; ownership passes to the caller, which is responsible
-        // for releasing it (directly, or via `IOReportIterator`'s `Drop`).
+        // The returned sample is a +1 reference; ownership passes to the
+        // caller, which is responsible for releasing it (directly, or via
+        // `IOReportIterator`'s `Drop`).
         let started = Instant::now();
-        let sample =
-            unsafe { IOReportCreateSamples(self.subscription, self.channels, ptr::null()) };
+        let sample = self.subscription.sample();
         self.last_sample_duration = started.elapsed();
         if sample.is_null() {
             return Err("Failed to create IOReport sample");
@@ -1382,22 +1446,29 @@ impl IOReport {
         let observed_at_ns = mach_now_ns();
         self.energy
             .observe_sample(observed_at_ns, energy_observations(sample));
+        if self.energy.cpu_rail_is_quiet() {
+            self.last_sample_duration += self.pmp.sample();
+        } else {
+            self.pmp.pause();
+        }
+        let source = self.cpu_power().map(|(_, source)| source);
+        if source != self.cpu_source {
+            tracing::debug!(from = ?self.cpu_source, to = ?source, "CPU power source changed");
+            self.cpu_source = source;
+        }
         Ok(sample)
     }
 }
 
 impl Drop for IOReport {
     fn drop(&mut self) {
-        unsafe {
-            if let Some((prev, _)) = self.prev_sample.take()
-                && !prev.is_null()
-            {
-                CFRelease(prev as *const c_void);
-            }
-            if !self.channels.is_null() {
-                CFRelease(self.channels as *const c_void);
-            }
-            // Note: subscription cleanup is handled by the system
+        if let Some((prev, _)) = self.prev_sample.take()
+            && !prev.is_null()
+        {
+            // SAFETY: the baseline is an owned (+1) sample, taken out of
+            // `self` so it is released exactly once. The subscriptions release
+            // themselves.
+            unsafe { CFRelease(prev as *const c_void) };
         }
     }
 }
@@ -1415,12 +1486,14 @@ unsafe impl Sync for IOReport {}
 /// Collected metrics from IOReport
 #[derive(Debug, Default, Clone)]
 pub struct IOReportMetrics {
-    // Power metrics (in watts)
-    pub cpu_power: f64,
-    pub gpu_power: f64,
-    pub ane_power: f64,
-    pub dram_power: f64,
-    pub package_power: f64,
+    // Power metrics (in watts). `None` when the rail has no reading, which is
+    // not the same as 0 W (see the `energy` module docs).
+    pub cpu_power: Option<f64>,
+    pub gpu_power: Option<f64>,
+    pub ane_power: Option<f64>,
+    pub dram_power: Option<f64>,
+    /// CPU + GPU + ANE, from [`package_power`].
+    pub package_power: Option<f64>,
 
     // CPU frequency metrics (in MHz)
     pub s_cluster_freq: u32,
@@ -1454,7 +1527,7 @@ impl IOReportMetrics {
             gpu_power: power.gpu,
             ane_power: power.ane,
             dram_power: power.dram,
-            package_power: power.package(),
+            package_power: package_power(power.cpu, power.gpu, power.ane),
             ..Self::default()
         };
 
@@ -1727,7 +1800,8 @@ mod tests {
             return;
         };
         assert_ne!(
-            report.channels as CFDictionaryRef, cached,
+            report.subscription.channels(),
+            cached,
             "a subscription must not hold the cached dictionary itself"
         );
     }
@@ -1743,10 +1817,9 @@ mod tests {
         let Ok(second) = IOReport::new() else {
             return;
         };
-        assert!(!first.channels.is_null());
-        assert!(!second.channels.is_null());
         assert_ne!(
-            first.channels, second.channels,
+            first.subscription.channels(),
+            second.subscription.channels(),
             "each subscription needs its own channel dictionary"
         );
     }

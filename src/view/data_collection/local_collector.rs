@@ -72,12 +72,8 @@ fn inject_gpu_power(chassis_info: Vec<ChassisInfo>, gpu_info: &[GpuInfo]) -> Vec
     chassis_info
         .into_iter()
         .map(|mut ci| {
-            if ci.total_power_watts.is_none() {
-                let total = crate::metrics::gpu_readings::total_power_watts(gpu_info);
-                if total > 0.0 {
-                    ci.total_power_watts = Some(total);
-                }
-            }
+            let total = crate::metrics::gpu_readings::total_power_watts(gpu_info);
+            crate::metrics::gpu_readings::fill_chassis_power(&mut ci, total);
             ci
         })
         .collect()

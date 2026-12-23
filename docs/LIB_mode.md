@@ -331,7 +331,7 @@ fn print_gpu_details() -> Result<()> {
 | `name` | `String` | Device name (e.g., "NVIDIA GeForce RTX 4090") |
 | `device_type` | `String` | Device category ("GPU", "NPU", etc.) |
 | `utilization` | `f64` | GPU utilization percentage (0-100) |
-| `ane_utilization` | `f64` | ANE utilization (Apple Silicon) |
+| `ane_utilization` | `f64` | ANE power in milliwatts (Apple Silicon), `-1.0` when there is no reading; `ane_utilization_reading()` returns it as an `Option` |
 | `dla_utilization` | `Option<f64>` | DLA utilization (NVIDIA Jetson, RTX Spark N1X NPU) |
 | `tensorcore_utilization` | `Option<f64>` | TensorCore utilization (TPU) |
 | `temperature` | `u32` | Temperature in Celsius |
@@ -503,7 +503,7 @@ fn print_cpu_info() -> Result<()> {
 | `cache_size_mb` | `u32` | Total cache size in MB |
 | `utilization` | `f64` | Overall CPU utilization |
 | `temperature` | `Option<u32>` | CPU temperature (if available) |
-| `power_consumption` | `Option<f64>` | Power consumption in Watts |
+| `power_consumption` | `Option<f64>` | Power consumption in Watts; `None` when there is no reading, which on Apple Silicon depends on the chip and on what else is running (see [API.md](../API.md#apple-silicon-power-availability)) |
 | `per_socket_info` | `Vec<CpuSocketInfo>` | Per-socket information |
 | `apple_silicon_info` | `Option<AppleSiliconCpuInfo>` | Apple Silicon details |
 | `per_core_utilization` | `Vec<CoreUtilization>` | Per-core utilization |
@@ -690,7 +690,7 @@ fn print_chassis_info() -> Result<()> {
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `total_power_watts` | `Option<f64>` | Combined power (CPU+GPU+ANE) |
+| `total_power_watts` | `Option<f64>` | Combined power (CPU+GPU+ANE); on Apple Silicon `None` when CPU power is unknown, CPU+GPU when only ANE power is |
 | `inlet_temperature` | `Option<f64>` | Inlet temperature |
 | `outlet_temperature` | `Option<f64>` | Outlet temperature |
 | `thermal_pressure` | `Option<String>` | Thermal pressure level |

@@ -23,14 +23,15 @@ use std::time::{Duration, Instant};
 use axum::extract::State;
 use tokio::sync::RwLock;
 
-use super::{Collected, publish_tick, run_loop_with};
+use super::{Collected, integrate_power_samples, publish_tick, run_loop_with};
 use crate::api::FrameBus;
 use crate::api::handlers::{SharedState, metrics_handler};
 use crate::api::metrics::render::{
     MetricsRenderInputs, RENDER_COUNT, render_prometheus_exposition,
 };
 use crate::app_state::AppState;
-use crate::device::MemoryInfo;
+use crate::device::{ChassisInfo, CpuInfo, MemoryInfo};
+use crate::metrics::energy::{EnergyAccountant, EnergyKey};
 
 fn memory() -> MemoryInfo {
     MemoryInfo {
@@ -258,4 +259,31 @@ async fn metrics_body_is_rendered_once_per_tick_not_per_scrape() {
     let frame = bus.latest().await.expect("published frame");
     assert_eq!(frame.snapshot.memory.as_ref().map(Vec::len), Some(1));
     assert!(frame.snapshot.processes.is_none());
+}
+
+/// Issue #549: `/metrics` energy counters stand still while CPU and chassis
+/// power have no reading, instead of jumping by the last reading times the
+/// absence once it returns.
+#[test]
+fn unread_power_does_not_advance_the_energy_counters() {
+    let mut state = AppState::new();
+    state.energy = EnergyAccountant::new(Duration::from_millis(1));
+    // Two polls without a reading, further apart than the gap threshold.
+    for watts in [Some(60.0), None, None, Some(60.0)] {
+        let cpu = CpuInfo {
+            power_consumption: watts,
+            ..CpuInfo::test_default()
+        };
+        let chassis = ChassisInfo {
+            total_power_watts: watts,
+            ..Default::default()
+        };
+        integrate_power_samples(&mut state, &[], &[cpu], &[chassis]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let integrator = state.energy.integrator();
+    for key in [EnergyKey::cpu(""), EnergyKey::chassis("")] {
+        assert!(integrator.has_samples(&key));
+        assert_eq!(integrator.lifetime_joules(&key), 0.0, "{key:?}");
+    }
 }

@@ -26,6 +26,8 @@
 //! ## Modules
 //! - `ioreport`: IOReport API for power and residency metrics
 //! - `energy`: Energy Model channel classification and per-channel power
+//! - `pmp`: CPU power from the PMP energy histograms, the source used when the
+//!   Energy Model CPU counters are not being published
 //! - `smc`: Apple SMC for temperature and system power metrics
 //! - `thermal`: NSProcessInfo thermal state binding
 //! - `manager`: Unified manager for native metrics collection
@@ -33,6 +35,7 @@
 mod energy;
 mod ioreport;
 mod metrics;
+mod pmp;
 mod thermal;
 
 pub mod manager;
@@ -45,9 +48,37 @@ pub mod smc;
 // native metrics manager. NSProcessInfo.thermalState is architecture-agnostic.
 pub use thermal::get_thermal_state;
 
+// Named by the readers that turn a collection into their own rows.
+pub(crate) use metrics::NativeMetricsData;
+
 // Re-export public types for use by apple_silicon_native reader and main
 pub use manager::{
     CollectionTimings, NativeMetricsManager, acquire_native_metrics_manager,
     get_native_metrics_manager, initialize_native_metrics_manager, release_native_metrics_manager,
     shutdown_native_metrics_manager,
 };
+
+/// Builds collections for the readers' tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::energy::package_power;
+    use super::ioreport::IOReportMetrics;
+    use super::{NativeMetricsData, smc::SMCMetrics, thermal::ThermalState};
+
+    /// A collection whose power rails are the given watts, assembled the way
+    /// the manager does it.
+    pub(crate) fn native_data(
+        cpu: Option<f64>,
+        gpu: Option<f64>,
+        ane: Option<f64>,
+    ) -> NativeMetricsData {
+        let ioreport = IOReportMetrics {
+            cpu_power: cpu,
+            gpu_power: gpu,
+            ane_power: ane,
+            package_power: package_power(cpu, gpu, ane),
+            ..IOReportMetrics::default()
+        };
+        NativeMetricsData::from_components(ioreport, SMCMetrics::default(), ThermalState::Nominal)
+    }
+}

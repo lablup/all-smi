@@ -17,6 +17,7 @@ use std::time::Instant;
 use crate::app_state::AppState;
 use crate::common::config::AppConfig;
 use crate::metrics::energy::EnergyKey;
+use crate::metrics::gpu_readings;
 
 /// Aggregates data from multiple sources and manages history tracking
 pub struct DataAggregator;
@@ -54,8 +55,9 @@ impl DataAggregator {
 
         // Collect `(key, watts)` pairs first so we do not hold an
         // immutable borrow over `state.*_info` while taking the
-        // mutable borrow on `state.energy`.
-        let mut samples: Vec<(EnergyKey, f64)> = Vec::with_capacity(
+        // mutable borrow on `state.energy`. `None` is a CPU or chassis that
+        // was polled and had no reading.
+        let mut samples: Vec<(EnergyKey, Option<f64>)> = Vec::with_capacity(
             state.gpu_info.len() + state.cpu_info.len() + state.chassis_info.len(),
         );
 
@@ -70,33 +72,29 @@ impl DataAggregator {
         for gpu in &state.gpu_info {
             if let Some(watts) = gpu.power_consumption_reading() {
                 let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
-                samples.push((key, watts));
+                samples.push((key, Some(watts)));
             }
         }
 
         // Per-CPU samples (Apple Silicon, some Intel/AMD chipsets).
         for cpu in &state.cpu_info {
-            if let Some(power) = cpu.power_consumption {
-                let key = EnergyKey::cpu(cpu.hostname.clone());
-                samples.push((key, power));
-            }
+            let key = EnergyKey::cpu(cpu.hostname.clone());
+            samples.push((key, cpu.power_consumption));
         }
 
         // Per-chassis samples.
         for chassis in &state.chassis_info {
-            if let Some(power) = chassis.total_power_watts {
-                // Local/API chassis records have historically used the exporter
-                // hostname as their counter identity. Remote records instead
-                // use the configured endpoint identifier so two endpoints that
-                // report the same hostname cannot share energy accounting.
-                let host = if state.is_local_mode {
-                    &chassis.hostname
-                } else {
-                    &chassis.host_id
-                };
-                let key = EnergyKey::chassis(host.clone());
-                samples.push((key, power));
-            }
+            // Local/API chassis records have historically used the exporter
+            // hostname as their counter identity. Remote records instead
+            // use the configured endpoint identifier so two endpoints that
+            // report the same hostname cannot share energy accounting.
+            let host = if state.is_local_mode {
+                &chassis.hostname
+            } else {
+                &chassis.host_id
+            };
+            let key = EnergyKey::chassis(host.clone());
+            samples.push((key, chassis.total_power_watts));
         }
 
         // First-sample WAL seeding. The index is populated by
@@ -105,6 +103,10 @@ impl DataAggregator {
         let wal_index = &mut state.energy_wal_replay;
         let integrator = state.energy.integrator_mut();
         for (key, watts) in samples {
+            let Some(watts) = watts else {
+                integrator.record_absence(&key, now);
+                continue;
+            };
             if !integrator.has_samples(&key) && !wal_index.is_empty() {
                 wal_index.seed_if_matches(&key, integrator);
             }
@@ -174,19 +176,14 @@ impl DataAggregator {
 
     fn update_gpu_history(&self, state: &mut AppState) {
         let has_gpu_data = !state.gpu_info.is_empty();
-        let is_apple_silicon = state.gpu_info.iter().any(|gpu| {
-            gpu.detail
-                .get("architecture")
-                .map(|arch| arch == "Apple Silicon")
-                .unwrap_or(false)
-        });
+        let is_apple_silicon = gpu_readings::has_apple_silicon(&state.gpu_info);
 
         if has_gpu_data
             && (state.gpu_info.iter().any(|gpu| gpu.total_memory > 0) || is_apple_silicon)
         {
             // Skip the cycle's GPU samples entirely when nothing reported,
             // rather than pushing a fabricated 0 into the history graphs.
-            let avg_utilization = crate::metrics::gpu_readings::mean_utilization(&state.gpu_info);
+            let avg_utilization = gpu_readings::mean_utilization(&state.gpu_info);
 
             let avg_memory = state
                 .gpu_info
@@ -201,7 +198,7 @@ impl DataAggregator {
                 .sum::<f64>()
                 / state.gpu_info.len() as f64;
 
-            let avg_temperature = crate::metrics::gpu_readings::mean_temperature(&state.gpu_info);
+            let avg_temperature = gpu_readings::mean_temperature(&state.gpu_info);
 
             if let Some(util) = avg_utilization {
                 state.utilization_history.push_back(util);
@@ -210,16 +207,19 @@ impl DataAggregator {
             if let Some(temp) = avg_temperature {
                 state.temperature_history.push_back(temp);
             }
-            state
-                .package_power_history
-                .push_back(current_package_power_watts(state));
-
-            if detect_apple_silicon(state) {
-                state
-                    .ane_power_history
-                    .push_back(current_ane_power_watts(state));
+            // A tick without a reading adds no point.
+            if let Some(watts) =
+                gpu_readings::view_power_watts(&state.gpu_info, state.is_local_mode)
+            {
+                state.package_power_history.push_back(watts);
             }
-            if let Some(dla) = crate::metrics::gpu_readings::mean_dla_utilization(&state.gpu_info) {
+
+            if is_apple_silicon
+                && let Some(watts) = gpu_readings::first_ane_power_watts(&state.gpu_info)
+            {
+                state.ane_power_history.push_back(watts);
+            }
+            if let Some(dla) = gpu_readings::mean_dla_utilization(&state.gpu_info) {
                 state.dla_utilization_history.push_back(dla);
             }
 
@@ -306,36 +306,6 @@ impl DataAggregator {
     }
 }
 
-fn detect_apple_silicon(state: &AppState) -> bool {
-    state.gpu_info.iter().any(|gpu| {
-        gpu.detail
-            .get("architecture")
-            .map(|arch| arch == "Apple Silicon")
-            .unwrap_or(false)
-    })
-}
-
-fn current_package_power_watts(state: &AppState) -> f64 {
-    if detect_apple_silicon(state) {
-        state
-            .gpu_info
-            .iter()
-            .find_map(|gpu| {
-                gpu.detail
-                    .get("combined_power_mw")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .map(|mw| mw / 1000.0)
-            })
-            .unwrap_or_else(|| crate::metrics::gpu_readings::total_power_watts(&state.gpu_info))
-    } else {
-        crate::metrics::gpu_readings::total_power_watts(&state.gpu_info)
-    }
-}
-
-fn current_ane_power_watts(state: &AppState) -> f64 {
-    crate::metrics::gpu_readings::first_ane_power_watts(&state.gpu_info).unwrap_or(0.0)
-}
-
 impl Default for DataAggregator {
     fn default() -> Self {
         Self::new()
@@ -369,6 +339,34 @@ mod tests {
         }
     }
 
+    /// Issue #549: a tick without a package or ANE reading adds no point, and
+    /// a remote cluster keeps charting the GPUs' power.
+    #[test]
+    fn unread_power_rails_add_no_history_points() {
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let aggregator = DataAggregator::new();
+        let mut state = AppState::new();
+        state.is_local_mode = true;
+
+        state.gpu_info = vec![apple(None)];
+        aggregator.update_gpu_history(&mut state);
+        assert!(state.package_power_history.is_empty());
+        assert!(state.ane_power_history.is_empty());
+
+        state.gpu_info = vec![apple(Some("12500"))];
+        state.gpu_info[0].ane_utilization = 500.0;
+        aggregator.update_gpu_history(&mut state);
+        assert_eq!(state.package_power_history.back(), Some(&12.5));
+        assert_eq!(state.ane_power_history.back(), Some(&0.5));
+
+        state.is_local_mode = false;
+        state.gpu_info = vec![apple(None)];
+        aggregator.update_gpu_history(&mut state);
+        assert_eq!(state.package_power_history.back(), Some(&3.0));
+        assert_eq!(state.ane_power_history.len(), 1);
+    }
+
     #[test]
     fn cpu_temperature_history_stays_empty_without_a_sensor() {
         let mut state = AppState::new();
@@ -388,6 +386,44 @@ mod tests {
             2,
             "other CPU histories keep advancing"
         );
+    }
+
+    /// Issue #549: CPU and chassis time without a reading is not charged at
+    /// the last reading, however long it lasted. GPUs keep their old rule.
+    #[test]
+    fn unread_cpu_and_chassis_power_adds_no_energy() {
+        use crate::device::CpuInfo;
+        use crate::metrics::energy::EnergyAccountant;
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let mut state = AppState::new();
+        state.energy = EnergyAccountant::new(Duration::from_millis(1));
+        state.is_local_mode = true;
+        let aggregator = DataAggregator::new();
+        // Two polls without a reading, further apart than the gap threshold.
+        for watts in [Some(60.0), None, None, Some(60.0)] {
+            state.gpu_info = vec![apple(None)];
+            if watts.is_none() {
+                state.gpu_info[0].power_consumption = crate::device::types::GPU_METRIC_UNAVAILABLE;
+            }
+            state.cpu_info = vec![CpuInfo {
+                power_consumption: watts,
+                ..CpuInfo::test_default()
+            }];
+            state.chassis_info = vec![ChassisInfo {
+                total_power_watts: watts,
+                ..Default::default()
+            }];
+            aggregator.update_energy_counters(&mut state);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let gpu = &state.gpu_info[0];
+        let gpu = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
+        let integrator = state.energy.integrator();
+        assert_eq!(integrator.session_joules(&EnergyKey::cpu("")), 0.0);
+        assert_eq!(integrator.session_joules(&EnergyKey::chassis("")), 0.0);
+        assert!(integrator.session_joules(&gpu) > 0.0);
+        assert!(integrator.has_samples(&EnergyKey::cpu("")));
     }
 
     #[test]

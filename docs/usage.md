@@ -303,7 +303,7 @@ Webhook redirects are not followed. Configure the final destination URL directly
 - CPU cards show utilization, core/thread counts, clocks, and available temperature/power readings; Apple Silicon exposes P/E cluster information.
 - Memory cards show RAM and swap. The swap row is hidden when no swap is configured; active swap is highlighted in red.
 - Process views show available PID, command, user, CPU, and GPU memory information, with sorting and GPU-process filtering.
-- Chassis readings are platform-dependent estimates, not a universal wall-power meter. On generic Linux hosts, power can be an aggregate GPU reading and inlet/outlet temperatures are the minimum/maximum readable thermal zones, not dedicated BMC inlet/outlet probes. Intel Macs use SMC estimates; Apple Silicon exposes CPU/GPU/ANE components.
+- Chassis readings are platform-dependent estimates, not a universal wall-power meter. On generic Linux hosts, power can be an aggregate GPU reading and inlet/outlet temperatures are the minimum/maximum readable thermal zones, not dedicated BMC inlet/outlet probes. Intel Macs use SMC estimates; Apple Silicon exposes CPU/GPU/ANE components, and hides a component or shows `N/A` when macOS publishes no reading for it (see [Apple Silicon power availability](../API.md#apple-silicon-power-availability)).
 
 See [hardware requirements](installation.md) and the [metric reference](../API.md) for availability.
 

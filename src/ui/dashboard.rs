@@ -52,12 +52,7 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     // (see device/readers/apple_silicon_native.rs); previously this lookup
     // used "Architecture" and never matched, so the special-case path
     // (thermal pressure display, unified memory totals, etc.) was dead.
-    let is_apple_silicon = state.gpu_info().iter().any(|gpu| {
-        gpu.detail
-            .get("architecture")
-            .map(|arch| arch == "Apple Silicon")
-            .unwrap_or(false)
-    });
+    let is_apple_silicon = gpu_readings::has_apple_silicon(state.gpu_info());
 
     // Calculate GPU cores/count based on mode
     // - Remote mode: show number of GPUs in the cluster
@@ -97,27 +92,10 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     };
 
     // Calculate total power
-    // For Apple Silicon: use combined power (CPU + GPU + ANE) from native metrics
+    // For Apple Silicon: use combined power (CPU + GPU + ANE) from native
+    // metrics, or nothing when the CPU has no reading
     // For other platforms: sum GPU power consumption
-    let total_power_watts = if is_apple_silicon {
-        // Try to get combined power from GPU detail (set by native metrics manager)
-        state
-            .gpu_info()
-            .iter()
-            .filter_map(|gpu| {
-                gpu.detail
-                    .get("combined_power_mw")
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .map(|mw| mw / 1000.0) // Convert mW to W
-            })
-            .next() // Only one GPU entry for Apple Silicon
-            .unwrap_or_else(|| {
-                // Fallback to GPU power if combined power not available
-                gpu_readings::total_power_watts(state.gpu_info())
-            })
-    } else {
-        gpu_readings::total_power_watts(state.gpu_info())
-    };
+    let total_power_watts = gpu_readings::view_power_watts(state.gpu_info(), is_local_mode);
 
     // Calculate total CPU cores
     let total_cpu_cores = state
@@ -194,7 +172,9 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     // others read absent. Apple Silicon keeps its previous meaning, the
     // combined CPU+GPU+ANE figure of its single GPU row.
     let avg_power = if is_apple_silicon {
-        (total_gpus > 0).then(|| total_power_watts / total_gpus as f64)
+        total_power_watts
+            .filter(|_| total_gpus > 0)
+            .map(|watts| watts / total_gpus as f64)
     } else {
         gpu_readings::mean_power_watts(state.gpu_info())
     };
@@ -246,7 +226,10 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
                 ("Avg. Temp", avg_temperature_display, Color::Magenta),
                 (
                     "Total Power",
-                    format!("{:.1}kW", total_power_watts / 1000.0),
+                    total_power_watts.map_or_else(
+                        || "N/A".to_string(),
+                        |watts| format!("{:.1}kW", watts / 1000.0),
+                    ),
                     Color::Red,
                 ),
             ],
@@ -551,6 +534,24 @@ mod tests {
         let rendered = render_system_view(&state);
         assert!(rendered.contains("200.0W"), "{rendered}");
         assert!(!rendered.contains("100.0W"), "{rendered}");
+    }
+
+    /// Issue #549: locally on Apple Silicon the total is the package's or
+    /// nothing. Remote rows never carry it, so a cluster shows GPU power.
+    #[test]
+    fn total_power_is_na_when_the_package_has_no_reading() {
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let mut state = make_local_state();
+        state.gpu_info = vec![apple(None)];
+        let rendered = render_system_view(&state);
+        assert!(!rendered.contains("0.0kW"), "{rendered}");
+        state.gpu_info = vec![apple(Some("212500"))];
+        assert!(render_system_view(&state).contains("0.2kW"));
+
+        let mut state = make_remote_state(1);
+        state.gpu_info = vec![apple(None)];
+        assert!(render_system_view(&state).contains("0.0kW"));
     }
 
     /// With no device reporting power, the average is N/A rather than 0 W,

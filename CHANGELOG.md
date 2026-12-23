@@ -2,6 +2,18 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- Fixed Apple Silicon CPU power reading 0 W on Macs where macOS does not publish the `Energy Model` counters. Those counters advance only while a process with a private Apple entitlement samples them, so without one they stay frozen, and on M6 there is no CPU counter at all. all-smi now detects this and estimates CPU power from the `PMP` energy histograms where the chip has them (measured on M4, M5 Max, and M6; M5 Ultra has them too). No sudo and no external process is involved. Hosts whose counters are live keep the reading they had, and never open the second source (#549).
+- Behavior change: a power rail without a reading is now absent instead of 0 W. On Macs that publish no counters and have no `PMP` energy histograms (M1 Ultra, M2 Max, and M3 Ultra among those checked) that covers CPU power; ANE power has no second source, so it is absent wherever the counters are not published. `all_smi_cpu_power_consumption_watts`, `all_smi_chassis_cpu_power_watts`, `all_smi_ane_utilization`, `all_smi_ane_power_watts`, and `all_smi_chassis_ane_power_watts` are omitted, the TUI hides the value or shows `N/A`, and snapshots carry `null` for CPU power and the existing `-1.0` marker for `ane_utilization`. `all_smi_combined_power_watts` and `all_smi_chassis_power_watts` are omitted when CPU power is unknown, instead of reporting GPU power as the total, and are CPU + GPU when only the ANE is unknown. The first ~2 s after start, before a live counter has published twice, are absent for the same reason. `all_smi_energy_consumed_joules_total` leaves out CPU and chassis time without a power reading once it exceeds `gap_interpolate_seconds`, instead of charging the last reading for it (#549).
+- Fixed CPU, ANE, and DRAM power reporting an average over many minutes as the current value when a counter that had not been published for a while was published once (#549).
+- Fixed the macOS native collection keeping its IOReport subscription after a client was dropped, which leaked a mach port and about 16 KB per client (#549).
+- Fixed energy WAL compaction discarding the replayed total of a device that has had no power reading since the restart, so its `all_smi_energy_consumed_joules_total` started again from zero (#549).
+- Fixed `Total Power` of a cluster with Macs collected over SSH showing the package power of the first Mac alone instead of the sum over all hosts (#549).
+- Breaking (library API): on macOS, `cpu_power_mw`, `gpu_power_mw`, `ane_power_mw`, and `combined_power_mw` of the collection that `device::macos_native::manager::NativeMetricsManager` returns are `Option<f64>` instead of `f64` (#549).
+
+[Full changelog](https://github.com/lablup/all-smi/compare/v0.30.0...main)
+
 ## v0.30.0 (2026/12/02)
 
 - Fixed the Tenstorrent limit gauges exporting raw registers: `all_smi_tenstorrent_tdp_limit_watts` and `all_smi_tenstorrent_tdc_limit_amperes` now report the limit packed in the upper 16 bits (for example 160 instead of 10485905), falling back to the Blackhole `tdp_limit_max` / `tdc_limit_max` tags, and `all_smi_tenstorrent_thermal_limit_celsius` reports the low half of `thm_limits` as tt-smi does. Each is omitted when the firmware reports no limit (#539).

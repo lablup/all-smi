@@ -111,3 +111,50 @@ async fn a_wal_above_the_threshold_snapshots_once_and_compacts_exactly() {
     assert_eq!(snapshots() - before, 1);
     assert!((replayed_total(&wal_path) - 2_000.0).abs() < 1e-6);
 }
+
+/// Issue #549: a CPU that has had no power reading since the restart has not
+/// claimed its replayed total. Compacting the file meanwhile must keep that
+/// total, and must not count it twice once it is claimed.
+#[tokio::test(flavor = "current_thread")]
+async fn compaction_keeps_the_totals_nobody_has_claimed_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let wal_path = dir.path().join("unclaimed.bin");
+    let cpu = EnergyKey::cpu("test-host");
+    let mut writer = WalWriter::open(&wal_path).unwrap();
+    writer
+        .write_record(cpu.host_hash(), cpu.device_hash(), 5_000.0)
+        .unwrap();
+    drop(writer);
+
+    let mut app = AppState::new();
+    app.energy_wal_replay = replay_from_path(&wal_path, app.energy.integrator_mut()).unwrap();
+    let state: Shared = Arc::new(RwLock::new(app));
+    let cpu_total = || {
+        let index = replay_from_path(&wal_path, &mut PowerIntegrator::default()).unwrap();
+        index.lookup(cpu.host_hash(), cpu.device_hash())
+    };
+    // Zeroed records past the threshold carry no energy but make it compact.
+    let compact = async || {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&wal_path)
+            .unwrap();
+        file.set_len(WAL_MAX_BYTES + 24).unwrap();
+        drop(file);
+        let writer = WalWriter::open(&wal_path).unwrap();
+        drop(flush_cycle(writer, &wal_path, &state).await);
+        assert!(std::fs::metadata(&wal_path).unwrap().len() < 1024);
+    };
+
+    compact().await;
+    assert_eq!(cpu_total(), Some(5_000.0));
+
+    {
+        let mut s = state.write().await;
+        let app = &mut *s;
+        app.energy_wal_replay
+            .seed_if_matches(&cpu, app.energy.integrator_mut());
+    }
+    compact().await;
+    assert_eq!(cpu_total(), Some(5_000.0));
+}

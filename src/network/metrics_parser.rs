@@ -2422,6 +2422,29 @@ all_smi_gpu_temperature_celsius{gpu="NVIDIA A100", instance="node-1", uuid="GPU-
         assert!(gpu.performance_state.is_none());
     }
 
+    /// Issue #549: an endpoint that omits the CPU, ANE and total power series
+    /// has no such readings here either, not 0 W.
+    #[test]
+    fn omitted_power_series_stay_absent_for_remote_hosts() {
+        let text = r#"
+all_smi_gpu_utilization{gpu="Apple M4", instance="mac", uuid="AppleSiliconGPU", index="0"} 20
+all_smi_gpu_power_consumption_watts{gpu="Apple M4", instance="mac", uuid="AppleSiliconGPU", index="0"} 1.5
+all_smi_cpu_utilization{cpu_model="Apple M4", instance="mac", hostname="mac", index="0"} 40
+all_smi_chassis_gpu_power_watts{hostname="mac", instance="mac"} 1.5
+"#;
+        let parsed = create_test_parser().parse_metrics_with_chassis(text, "mac:9090");
+        assert_eq!(
+            parsed.metrics.gpu_info[0].power_consumption_reading(),
+            Some(1.5)
+        );
+        assert_eq!(parsed.metrics.gpu_info[0].ane_utilization_reading(), None);
+        assert_eq!(parsed.metrics.cpu_info[0].power_consumption, None);
+        let chassis = &parsed.chassis_info[0];
+        assert_eq!(chassis.total_power_watts, None);
+        assert!(!chassis.detail.contains_key("cpu_power_watts"));
+        assert!(!chassis.detail.contains_key("ane_power_watts"));
+    }
+
     #[test]
     fn parser_rejects_out_of_range_pstate() {
         // NVML defines P0–P15 only. Values outside [0, 15] from a

@@ -28,7 +28,7 @@ use crate::device::macos_native::{
     NativeMetricsManager, get_native_metrics_manager, initialize_native_metrics_manager,
 };
 use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
-use crate::device::types::GPU_METRIC_UNAVAILABLE;
+use crate::device::types::{APPLE_SILICON_PLATFORM, GPU_METRIC_UNAVAILABLE};
 use crate::device::{GpuInfo, GpuReader, ProcessInfo};
 use crate::utils::get_hostname;
 use once_cell::sync::{Lazy, OnceCell};
@@ -153,7 +153,7 @@ impl GpuReader for AppleSiliconNativeGpuReader {
                 utilization: data.gpu_active_residency,
                 ane_power_mw: data.ane_power_mw,
                 frequency: data.gpu_frequency,
-                power_watts: data.gpu_power_mw / 1000.0,
+                power_watts: data.gpu_power_mw.map(|mw| mw / 1000.0),
                 thermal_pressure_level: data.thermal_pressure_level,
                 combined_power_mw: data.combined_power_mw,
                 cpu_temperature: data.cpu_temperature,
@@ -183,17 +183,17 @@ impl GpuReader for AppleSiliconNativeGpuReader {
 
 /// One successful collection from the native metrics manager.
 ///
-/// Every field here is unconditionally present on `NativeMetricsData`, so an
-/// `Option<NativeSample>` carries exactly one bit of information: whether the
-/// native source produced anything at all. The two `Option` members below are
-/// SMC sensors that can individually be missing while IOReport is healthy.
+/// `Option<NativeSample>` says whether the native source produced anything at
+/// all. The `Option` members can individually be missing while it is healthy:
+/// a power rail whose counter is not being published (issue #549), or an SMC
+/// sensor this Mac does not have.
 struct NativeSample {
     utilization: f64,
-    ane_power_mw: f64,
+    ane_power_mw: Option<f64>,
     frequency: u32,
-    power_watts: f64,
+    power_watts: Option<f64>,
     thermal_pressure_level: Option<String>,
-    combined_power_mw: f64,
+    combined_power_mw: Option<f64>,
     cpu_temperature: Option<f64>,
     gpu_temperature: Option<f64>,
 }
@@ -218,7 +218,10 @@ fn build_gpu_info(
     sample: Option<&NativeSample>,
 ) -> GpuInfo {
     let mut detail = static_info.detail.clone();
-    detail.insert("architecture".to_string(), "Apple Silicon".to_string());
+    detail.insert(
+        "architecture".to_string(),
+        APPLE_SILICON_PLATFORM.to_string(),
+    );
     detail.insert("api".to_string(), "Native (IOReport/SMC)".to_string());
 
     // Explicit, queryable reason for the omitted series. The value series
@@ -239,8 +242,9 @@ fn build_gpu_info(
         detail.insert("thermal_pressure".to_string(), thermal_level.clone());
     }
 
-    // Add combined power (CPU + GPU + ANE) for metrics export
-    if let Some(combined_power) = sample.map(|s| s.combined_power_mw) {
+    // Add combined power (CPU + GPU + ANE) for metrics export. Left out when
+    // the CPU rail has no reading, because GPU power alone is not the total.
+    if let Some(combined_power) = sample.and_then(|s| s.combined_power_mw) {
         detail.insert("combined_power_mw".to_string(), combined_power.to_string());
     }
 
@@ -289,7 +293,9 @@ fn build_gpu_info(
         hostname: get_hostname(),
         instance: get_hostname(),
         utilization: sample.map_or(GPU_METRIC_UNAVAILABLE, |s| s.utilization),
-        ane_utilization: sample.map_or(GPU_METRIC_UNAVAILABLE, |s| s.ane_power_mw),
+        ane_utilization: sample
+            .and_then(|s| s.ane_power_mw)
+            .unwrap_or(GPU_METRIC_UNAVAILABLE),
         dla_utilization: None,
         tensorcore_utilization: None,
         temperature,
@@ -298,7 +304,9 @@ fn build_gpu_info(
         used_memory: get_used_memory(),
         total_memory: get_total_memory(),
         frequency: sample.map_or(0, |s| s.frequency),
-        power_consumption: sample.map_or(GPU_METRIC_UNAVAILABLE, |s| s.power_watts),
+        power_consumption: sample
+            .and_then(|s| s.power_watts)
+            .unwrap_or(GPU_METRIC_UNAVAILABLE),
         gpu_core_count: apple_info.and_then(|i| i.gpu_core_count),
         // Apple Silicon reports thermal pressure as a qualitative enum
         // (Nominal / Fair / Serious / Critical) via the `detail` map, not
@@ -479,11 +487,11 @@ mod tests {
     fn idle_sample() -> NativeSample {
         NativeSample {
             utilization: 0.0,
-            ane_power_mw: 0.0,
+            ane_power_mw: Some(0.0),
             frequency: 338,
-            power_watts: 0.0,
+            power_watts: Some(0.0),
             thermal_pressure_level: Some("Nominal".to_string()),
-            combined_power_mw: 1200.0,
+            combined_power_mw: Some(1200.0),
             cpu_temperature: Some(48.6),
             gpu_temperature: Some(46.2),
         }
@@ -519,6 +527,7 @@ mod tests {
     /// by the real reader on the degraded path, rendered by the real
     /// Prometheus exporter. This is what a scrape of a macOS host with no
     /// IOReport now looks like.
+    #[cfg(feature = "cli")] // the exporter is part of the CLI
     #[test]
     fn degraded_row_renders_no_gpu_value_series() {
         use crate::api::metrics::{MetricExporter, gpu::GpuMetricExporter};
@@ -541,6 +550,7 @@ mod tests {
     }
 
     /// Same seam, healthy path: every family is back, including the zeros.
+    #[cfg(feature = "cli")] // the exporter is part of the CLI
     #[test]
     fn healthy_row_renders_every_value_series() {
         use crate::api::metrics::{MetricExporter, gpu::GpuMetricExporter};
@@ -606,6 +616,36 @@ mod tests {
             info.detail.get("native_metrics").map(String::as_str),
             Some("available")
         );
+    }
+
+    /// IOReport healthy but nobody publishing the mJ counters: the ANE and
+    /// the combined total lose their series, GPU power and the rest stay.
+    #[cfg(feature = "cli")] // the exporter is part of the CLI
+    #[test]
+    fn unpublished_rails_are_omitted_while_the_gpu_keeps_reporting() {
+        use crate::api::metrics::{MetricExporter, gpu::GpuMetricExporter};
+
+        let sample = NativeSample {
+            ane_power_mw: None,
+            combined_power_mw: None,
+            power_watts: Some(3.5),
+            ..idle_sample()
+        };
+        let info = build_gpu_info(&static_info(), None, Some(&sample));
+        assert_eq!(info.ane_utilization_reading(), None);
+        assert_eq!(info.power_consumption_reading(), Some(3.5));
+        assert!(!info.detail.contains_key("combined_power_mw"));
+
+        let rendered = GpuMetricExporter::new(&[info]).export_metrics();
+        for family in [
+            "all_smi_ane_utilization{",
+            "all_smi_ane_power_watts{",
+            "all_smi_combined_power_watts{",
+        ] {
+            assert!(!rendered.contains(family), "{family} leaked:\n{rendered}");
+        }
+        assert!(rendered.contains("all_smi_gpu_power_consumption_watts{"));
+        assert!(rendered.contains("native_metrics=\"available\""));
     }
 
     /// IOReport healthy but the SMC die sensors missing: temperature alone

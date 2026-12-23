@@ -21,7 +21,8 @@
 //!
 //! This reader uses native macOS APIs (no sudo required)
 
-use crate::device::macos_native::get_native_metrics_manager;
+use crate::device::macos_native::{NativeMetricsData, get_native_metrics_manager};
+use crate::device::types::APPLE_SILICON_PLATFORM;
 use crate::device::{ChassisInfo, ChassisReader};
 use crate::utils::get_hostname;
 use std::collections::HashMap;
@@ -51,72 +52,65 @@ impl ChassisReader for AppleSiliconNativeChassisReader {
         let manager = get_native_metrics_manager()?;
         let data = manager.collect_once().ok()?;
 
-        // Build detail map with platform-specific information
-        let mut detail = HashMap::new();
-        detail.insert("platform".to_string(), "Apple Silicon".to_string());
-        detail.insert("api".to_string(), "Native (IOReport/SMC)".to_string());
+        Some(build_chassis_info(&self.hostname, data))
+    }
+}
 
-        // Add individual power components to detail with bounds validation
-        // Power values must be non-negative and within reasonable bounds (0-10000W)
-        let validate_power = |mw: f64| -> f64 { (mw / 1000.0).clamp(0.0, 10000.0) };
+/// Assemble the chassis row from one collection.
+///
+/// A power component without a reading is left out of `detail`, and the total
+/// is absent unless both the CPU and the GPU were read. The collectors leave
+/// an absent total alone on this platform (see
+/// `metrics::gpu_readings::fill_chassis_power`), so GPU power never stands in
+/// for the whole package.
+fn build_chassis_info(hostname: &str, data: NativeMetricsData) -> ChassisInfo {
+    // Build detail map with platform-specific information
+    let mut detail = HashMap::new();
+    detail.insert("platform".to_string(), APPLE_SILICON_PLATFORM.to_string());
+    detail.insert("api".to_string(), "Native (IOReport/SMC)".to_string());
 
-        let cpu_power_watts = validate_power(data.cpu_power_mw);
-        let gpu_power_watts = validate_power(data.gpu_power_mw);
-        let ane_power_watts = validate_power(data.ane_power_mw);
+    // Power values must be non-negative and within reasonable bounds (0-10000W)
+    let watts = |mw: f64| (mw / 1000.0).clamp(0.0, 10000.0);
 
-        detail.insert(
-            "cpu_power_watts".to_string(),
-            format!("{cpu_power_watts:.2}"),
-        );
-        detail.insert(
-            "gpu_power_watts".to_string(),
-            format!("{gpu_power_watts:.2}"),
-        );
-        detail.insert(
-            "ane_power_watts".to_string(),
-            format!("{ane_power_watts:.2}"),
-        );
-
-        // Add cluster frequency information
-        if data.e_cluster_frequency > 0 {
-            detail.insert(
-                "e_cluster_freq_mhz".to_string(),
-                data.e_cluster_frequency.to_string(),
-            );
+    for (key, power_mw) in [
+        ("cpu_power_watts", data.cpu_power_mw),
+        ("gpu_power_watts", data.gpu_power_mw),
+        ("ane_power_watts", data.ane_power_mw),
+    ] {
+        if let Some(mw) = power_mw {
+            detail.insert(key.to_string(), format!("{:.2}", watts(mw)));
         }
-        if data.p_cluster_frequency > 0 {
-            detail.insert(
-                "p_cluster_freq_mhz".to_string(),
-                data.p_cluster_frequency.to_string(),
-            );
-        }
+    }
 
-        // Calculate total power (combined_power_mw includes CPU+GPU+ANE)
-        let total_power_watts = if data.combined_power_mw > 0.0 {
-            Some(validate_power(data.combined_power_mw))
-        } else {
-            // Fallback: sum individual components if combined is not available
-            let sum = cpu_power_watts + gpu_power_watts + ane_power_watts;
-            if sum > 0.0 { Some(sum) } else { None }
-        };
+    // Add cluster frequency information
+    if data.e_cluster_frequency > 0 {
+        detail.insert(
+            "e_cluster_freq_mhz".to_string(),
+            data.e_cluster_frequency.to_string(),
+        );
+    }
+    if data.p_cluster_frequency > 0 {
+        detail.insert(
+            "p_cluster_freq_mhz".to_string(),
+            data.p_cluster_frequency.to_string(),
+        );
+    }
 
-        // Clone hostname once and use for all identifier fields
-        let hostname = self.hostname.clone();
-        Some(ChassisInfo {
-            host_id: hostname.clone(),
-            hostname: hostname.clone(),
-            instance: hostname,
-            total_power_watts,
-            inlet_temperature: None,  // Not available on Apple Silicon
-            outlet_temperature: None, // Not available on Apple Silicon
-            thermal_pressure: data.thermal_pressure_level,
-            fan_speeds: Vec::new(), // Fan control is managed by macOS
-            psu_status: Vec::new(), // Not applicable for laptops/desktops
-            detail,
-            time: jiff::ZonedDateTime::now()
-                .strftime("%Y-%m-%d %H:%M:%S")
-                .to_string(),
-        })
+    ChassisInfo {
+        host_id: hostname.to_string(),
+        hostname: hostname.to_string(),
+        instance: hostname.to_string(),
+        // CPU+GPU+ANE, or CPU+GPU when the ANE has no reading
+        total_power_watts: data.combined_power_mw.map(watts),
+        inlet_temperature: None,  // Not available on Apple Silicon
+        outlet_temperature: None, // Not available on Apple Silicon
+        thermal_pressure: data.thermal_pressure_level,
+        fan_speeds: Vec::new(), // Fan control is managed by macOS
+        psu_status: Vec::new(), // Not applicable for laptops/desktops
+        detail,
+        time: jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string(),
     }
 }
 
@@ -128,5 +122,68 @@ mod tests {
     fn test_apple_silicon_native_chassis_reader_creation() {
         let reader = AppleSiliconNativeChassisReader::new();
         assert!(!reader.hostname.is_empty());
+    }
+
+    fn data(cpu: Option<f64>, ane: Option<f64>) -> NativeMetricsData {
+        use crate::device::macos_native::testing::native_data;
+        native_data(cpu, Some(4.0), ane)
+    }
+
+    #[cfg(feature = "cli")] // the exporter is part of the CLI
+    fn export(info: ChassisInfo) -> String {
+        use crate::api::metrics::{MetricExporter, chassis::ChassisMetricExporter};
+        ChassisMetricExporter::new(&[info]).export_metrics()
+    }
+
+    #[test]
+    fn every_component_known_reports_components_and_total() {
+        let info = build_chassis_info("mac", data(Some(20.0), Some(0.0)));
+        assert_eq!(info.total_power_watts, Some(24.0));
+        assert_eq!(info.detail["cpu_power_watts"], "20.00");
+        assert_eq!(info.detail["ane_power_watts"], "0.00", "an idle ANE is 0 W");
+
+        #[cfg(feature = "cli")]
+        {
+            let rendered = export(info);
+            for family in ["chassis_power", "chassis_cpu_power", "chassis_ane_power"] {
+                assert!(rendered.contains(&format!("all_smi_{family}_watts{{")));
+            }
+        }
+    }
+
+    /// No CPU reading: no CPU component and no total, neither from the reader
+    /// nor from the collectors' GPU-only fill-in, and no series for them.
+    #[test]
+    fn an_unread_cpu_leaves_no_component_and_no_total() {
+        let info = build_chassis_info("mac", data(None, None));
+        #[cfg(feature = "cli")] // so are the collectors
+        let info = {
+            let mut info = info;
+            crate::metrics::gpu_readings::fill_chassis_power(&mut info, 4.0);
+            info
+        };
+        assert_eq!(info.total_power_watts, None);
+        assert!(!info.detail.contains_key("cpu_power_watts"));
+        assert!(!info.detail.contains_key("ane_power_watts"));
+        assert_eq!(info.detail["gpu_power_watts"], "4.00");
+
+        #[cfg(feature = "cli")]
+        {
+            let rendered = export(info);
+            for family in ["chassis_power", "chassis_cpu_power", "chassis_ane_power"] {
+                assert!(
+                    !rendered.contains(&format!("all_smi_{family}_watts")),
+                    "{family} leaked:\n{rendered}"
+                );
+            }
+            assert!(rendered.contains("all_smi_chassis_gpu_power_watts{"));
+        }
+    }
+
+    #[test]
+    fn an_unread_ane_leaves_the_total_at_cpu_plus_gpu() {
+        let info = build_chassis_info("mac", data(Some(20.0), None));
+        assert_eq!(info.total_power_watts, Some(24.0));
+        assert!(!info.detail.contains_key("ane_power_watts"));
     }
 }

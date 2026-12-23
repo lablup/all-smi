@@ -46,6 +46,7 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::common::config::ThemeConfig;
+use crate::metrics::gpu_readings::package_power_watts;
 use crate::ui::braille::sparkline_braille;
 use crate::ui::buffer::BufferWriter;
 use crate::ui::scale::{
@@ -262,7 +263,8 @@ fn draw_tiny_metrics<W: Write>(stdout: &mut W, state: &dyn ViewState, width: usi
     let cpu = compact_pct(state.cpu_utilization_history().back().copied());
     let gpu = compact_pct(state.utilization_history().back().copied());
     let memory = compact_memory_pct(state);
-    let power = format!("{:.0}W", current_power_watts(state));
+    let power = package_power_watts(state.gpu_info())
+        .map_or_else(|| "N/A".to_string(), |watts| format!("{watts:.0}W"));
     let temp = state
         .cpu_temperature_history()
         .back()
@@ -434,7 +436,8 @@ fn draw_ram_sparkline<W: Write>(
 
 /// Draw the power metric: `Pwr <W>W <sparkline>`.
 ///
-/// For Apple Silicon: reads `combined_power_mw` from `gpu.detail`.
+/// For Apple Silicon: reads `combined_power_mw` from `gpu.detail`, `N/A` when
+/// the package has no reading.
 /// For Linux/NVIDIA: sums `gpu.power_consumption` across all GPUs.
 ///
 /// The sparkline tracks the dedicated package-power history maintained by the
@@ -444,9 +447,10 @@ fn draw_power_sparkline<W: Write>(
     state: &dyn ViewState,
     sparkline_width: Option<usize>,
 ) {
-    let power_watts = current_power_watts(state);
-
-    let value_str = format!("{power_watts:>5.1}W");
+    let value_str = match package_power_watts(state.gpu_info()) {
+        Some(watts) => format!("{watts:>5.1}W"),
+        None => format!("{:>6}", "N/A"),
+    };
 
     let history: Vec<f64> = state.package_power_history().iter().copied().collect();
     // Soft axis clamped to (0, power ceiling), where the ceiling is the summed
@@ -470,33 +474,6 @@ fn draw_power_sparkline<W: Write>(
         let sparkline = sparkline_braille(&history, width, Some(range));
         print_colored_text(stdout, " ", Color::DarkGrey, None, None);
         print_colored_text(stdout, &sparkline, ThemeConfig::power_color(), None, None);
-    }
-}
-
-fn current_power_watts(state: &dyn ViewState) -> f64 {
-    let is_apple_silicon = state.gpu_info().iter().any(|gpu| {
-        gpu.detail
-            .get("architecture")
-            .map(|arch| arch == "Apple Silicon")
-            .unwrap_or(false)
-    });
-
-    if is_apple_silicon {
-        // Apple Silicon: combined CPU+GPU+ANE power from the native metrics manager
-        state
-            .gpu_info()
-            .iter()
-            .filter_map(|gpu| {
-                gpu.detail
-                    .get("combined_power_mw")
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .map(|mw| mw / 1000.0)
-            })
-            .next()
-            .unwrap_or_else(|| crate::metrics::gpu_readings::total_power_watts(state.gpu_info()))
-    } else {
-        // Linux/NVIDIA: aggregate GPU power
-        crate::metrics::gpu_readings::total_power_watts(state.gpu_info())
     }
 }
 
@@ -726,6 +703,31 @@ mod tests {
     fn test_trend_glyph_non_finite_reads_level() {
         assert_eq!(trend_glyph(&[f64::NAN, 50.0], 1.0, 5.0), "\u{2192}");
         assert_eq!(trend_glyph(&[50.0, f64::NAN], 1.0, 5.0), "\u{2192}");
+    }
+
+    /// Issue #549: GPU power is not shown as the package's when the CPU has
+    /// no reading, at any width.
+    #[test]
+    fn unread_package_power_shows_as_unavailable() {
+        use crate::app_state::AppState;
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let render = |combined, cols| {
+            let mut state = AppState::new();
+            state.gpu_info = vec![apple(combined)];
+            let mut buf: Vec<u8> = Vec::new();
+            draw_local_header_bar(&mut buf, &state, cols);
+            String::from_utf8_lossy(&buf).into_owned()
+        };
+        for cols in [50, 80, 160] {
+            assert!(render(Some("12500"), cols).contains("W"), "{cols} columns");
+            let unread = render(None, cols);
+            assert!(unread.contains("N/A"), "{cols} columns: {unread}");
+            assert!(
+                !unread.contains("3.0W") && !unread.contains("3W"),
+                "{unread}"
+            );
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@
 //! size budget; see its module docs for what the comparison is for.
 
 use super::super::energy::{EnergyRail, joules_per_count, sum_rails};
+use super::cpu_source_diagnostics::watts as format_watts;
 use super::{EnergyObservation, classify_energy_channel, strip_die_prefix};
 use std::collections::BTreeMap;
 
@@ -212,8 +213,11 @@ pub(super) fn print_energy_comparison(
     // and package-over-die choices included.
     let rails = sum_rails(classified);
     println!(
-        "# summed by rule over the common window: cpu={:.3}W gpu={:.3}W ane={:.3}W dram={:.3}W",
-        rails.cpu, rails.gpu, rails.ane, rails.dram
+        "# summed by rule over the common window: cpu={} gpu={} ane={} dram={}",
+        format_watts(rails.cpu),
+        format_watts(rails.gpu),
+        format_watts(rails.ane),
+        format_watts(rails.dram)
     );
     println!(
         "# candidates no rule sums: {}",

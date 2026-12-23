@@ -93,6 +93,7 @@ all-smi does not ship a container image, and container deployment is not a suppo
 - **No sudo required:** Uses native macOS APIs for metrics collection
   - Uses IOReport API and Apple SMC directly
   - Provides actual temperature readings from SMC sensors
+  - CPU and ANE power depend on the chip and on what macOS publishes at the moment; see [Apple Silicon power availability](../API.md#apple-silicon-power-availability)
   - Run with: `all-smi local`
 
 ### macOS (Intel)

@@ -249,6 +249,10 @@ impl Default for ThermalProximityConfig {
 /// `crate::device::macos_native::manager` for the full policy.
 pub const GPU_METRIC_UNAVAILABLE: f64 = -1.0;
 
+/// `detail["platform"]` of an Apple Silicon chassis row, and
+/// `detail["architecture"]` of its GPU row.
+pub const APPLE_SILICON_PLATFORM: &str = "Apple Silicon";
+
 /// Upper bound on a plausible [`GpuInfo::fan_speed_rpm`] reading, shared by
 /// every producer and consumer of the value so none of them can disagree
 /// about what counts as a garbled tachometer read: the reader clamps

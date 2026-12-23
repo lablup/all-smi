@@ -28,7 +28,11 @@
 //! 2. 60 ticks at 100 ms of every tracked channel's counter delta (`dv`),
 //!    publication span (`dts`), and publication age, read from raw samples of
 //!    the real subscription, next to the rail readings `EnergyTracker`
-//!    produced from them and how long the sample call took.
+//!    produced from them and how long the sample call took. A channel whose
+//!    last publication is past the staleness limit is marked `FROZEN`. The CPU
+//!    rail is printed as reported, with its source, and next to it what each
+//!    source reads on its own: `em` for the `Energy Model` counters, `pmp` for
+//!    the PMP histogram (`none` on a chip without one).
 //! 3. The same sampling continued silently to 32 s, with a second,
 //!    unfiltered subscription sampled beside the real one on every tick. For
 //!    every channel that could feed a rail under some naming (a name starting
@@ -40,14 +44,16 @@
 //!    compared with `GPU Energy` on an M1 Ultra: the mJ channels publish
 //!    twice per ~2.1 s and `GPU Energy` every 109 to 139 ms, so only a window
 //!    tens of seconds long compares them to within a few percent.
-//! 4. Summary statistics of the tracker's rails over every tick.
+//! 4. Summary statistics of the reported rails over the ticks that read them.
 //! 5. The SMC temperature key inventory (`smc::temperature_report`).
 //!
 //! Use it to record another chip next to the fixtures in
 //! `tests/fixtures/ioreport/` and to check that its publication cadence
 //! matches what the tracker assumes.
 
+use super::super::energy::STALE_PUBLICATION_NS;
 use super::super::smc::{SMC, temperature_report::temperature_key_report};
+use super::cpu_source_diagnostics::watts;
 use super::energy_comparison::{History, print_energy_comparison};
 use super::*;
 use std::collections::{BTreeMap, HashMap};
@@ -75,53 +81,20 @@ fn is_rail_candidate(name: &str) -> bool {
 }
 
 /// A subscription to every `Energy Model` channel, with no filter.
-struct UnfilteredEnergy {
-    subscription: IOReportSubscriptionRef,
-    channels: CFMutableDictionaryRef,
-}
+struct UnfilteredEnergy(Subscription);
 
 impl UnfilteredEnergy {
     /// Subscribe to every channel `description` lists. Borrows `description`;
     /// the caller still owns and releases it.
     fn open(description: CFDictionaryRef) -> Option<Self> {
-        if description.is_null() {
-            return None;
-        }
-        // SAFETY: `description` is a live dictionary the caller keeps alive
-        // for this call. The mutable copy is +1 and owned by the returned
-        // value, which releases it in `Drop`; on the failure path it is
-        // released here. The subscription is handled like `IOReport::new`'s.
-        unsafe {
-            let count = core_foundation::dictionary::CFDictionaryGetCount(description) as isize;
-            let channels = core_foundation::dictionary::CFDictionaryCreateMutableCopy(
-                core_foundation::base::kCFAllocatorDefault,
-                count,
-                description,
-            );
-            if channels.is_null() {
-                return None;
-            }
-            let mut subscribed: CFMutableDictionaryRef = ptr::null_mut();
-            let subscription =
-                IOReportCreateSubscription(ptr::null(), channels, &mut subscribed, 0, ptr::null());
-            if subscription.is_null() {
-                CFRelease(channels as *const c_void);
-                return None;
-            }
-            Some(Self {
-                subscription,
-                channels,
-            })
-        }
+        Subscription::open(description).ok().map(Self)
     }
 
     /// One raw sample: when it was taken, and every rail-candidate channel
     /// in it with its value and publication timestamp.
     fn sample(&self) -> Option<(u64, Vec<EnergyObservation>)> {
-        // SAFETY: both pointers are owned by `self` and valid until `Drop`.
         // The sample is +1, read while alive, and released once below.
-        let sample =
-            unsafe { IOReportCreateSamples(self.subscription, self.channels, ptr::null()) };
+        let sample = self.0.sample();
         if sample.is_null() {
             return None;
         }
@@ -142,13 +115,6 @@ impl UnfilteredEnergy {
             .collect();
         unsafe { CFRelease(sample as *const c_void) };
         Some((observed_at_ns, observations))
-    }
-}
-
-impl Drop for UnfilteredEnergy {
-    fn drop(&mut self) {
-        // SAFETY: `channels` is the +1 copy made in `open`, released once.
-        unsafe { CFRelease(self.channels as *const c_void) };
     }
 }
 
@@ -221,6 +187,10 @@ fn ioreport_energy_diagnostics() {
     let mut histories: BTreeMap<String, History> = BTreeMap::new();
     let mut rails_per_tick = Vec::new();
     let mut unfiltered_samples = 0;
+    // Sampled on every printed tick, so the estimate shows next to live
+    // counters too; the subscription under test opens its own only when it
+    // needs one.
+    let mut pmp = PmpSource::default();
     let start = Instant::now();
     for tick in 0..MAX_TICKS {
         if tick >= PRINTED_TICKS && start.elapsed() >= COMPARISON_WINDOW {
@@ -260,6 +230,7 @@ fn ioreport_energy_diagnostics() {
         if tick >= PRINTED_TICKS {
             continue;
         }
+        pmp.sample();
         let fields: Vec<String> = observations
             .iter()
             .map(|obs| {
@@ -271,9 +242,15 @@ fn ioreport_energy_diagnostics() {
                     (Some(ts), Some(prev)) => ms(ts.saturating_sub(prev)),
                     _ => "none".to_string(),
                 };
-                let age = obs
-                    .timestamp_ns
-                    .map_or("none".to_string(), |ts| ms(now_ns.saturating_sub(ts)));
+                let age = obs.timestamp_ns.map_or("none".to_string(), |ts| {
+                    let age_ns = now_ns.saturating_sub(ts);
+                    let frozen = if age_ns > STALE_PUBLICATION_NS {
+                        " FROZEN"
+                    } else {
+                        ""
+                    };
+                    format!("{}{frozen}", ms(age_ns))
+                });
                 format!(
                     "{} dv={}{} dts={dts} age={age}",
                     obs.channel,
@@ -286,14 +263,17 @@ fn ioreport_energy_diagnostics() {
             previous.insert(obs.channel, (obs.value, obs.timestamp_ns));
         }
         println!(
-            "{tick:03} t={:.3}s sample={} {} || cpu={:.2}W gpu={:.2}W ane={:.2}W dram={:.2}W",
+            "{tick:03} t={:.3}s sample={} {} || cpu={} ({:?}; em={} pmp={}) gpu={} ane={} dram={}",
             start.elapsed().as_secs_f64(),
             ms(u64::try_from(sample_took.as_nanos()).unwrap_or(u64::MAX)),
             fields.join(" | "),
-            rails.cpu,
-            rails.gpu,
-            rails.ane,
-            rails.dram
+            watts(rails.cpu),
+            report.cpu_source,
+            watts(report.energy.readings().cpu),
+            watts(pmp.watts()),
+            watts(rails.gpu),
+            watts(rails.ane),
+            watts(rails.dram)
         );
     }
     let secs = start.elapsed().as_secs_f64();
@@ -304,30 +284,24 @@ fn ioreport_energy_diagnostics() {
 
     print_energy_comparison(&histories, unfiltered_samples, secs);
 
-    // Rails from the tracker on every tick after the first CPU reading. The
-    // ticks before it have no closed span yet, which is not a zero reading.
-    let first = rails_per_tick
-        .iter()
-        .position(|r| r.cpu > 0.0)
-        .unwrap_or(rails_per_tick.len());
-    let after = &rails_per_tick[first..];
-    let column =
-        |pick: fn(&EnergyReadings) -> f64| -> Vec<f64> { after.iter().map(pick).collect() };
-    let zeros = |values: &[f64]| values.iter().filter(|w| **w == 0.0).count();
-    let (cpu, gpu, ane, dram) = (
-        column(|r| r.cpu),
-        column(|r| r.gpu),
-        column(|r| r.ane),
-        column(|r| r.dram),
-    );
-    println!(
-        "# tracker rails over the {} ticks from the first CPU reading (tick {first}), W:",
-        after.len()
-    );
-    println!("# cpu {} zero ticks={}", spread(&cpu), zeros(&cpu));
-    println!("# gpu {} zero ticks={}", spread(&gpu), zeros(&gpu));
-    println!("# ane {} zero ticks={}", spread(&ane), zeros(&ane));
-    println!("# dram {} zero ticks={}", spread(&dram), zeros(&dram));
+    // Ticks without a reading are counted apart from ticks that read 0 W.
+    println!("# reported rails over {} ticks, W:", rails_per_tick.len());
+    type Pick = fn(&EnergyReadings) -> Option<f64>;
+    let rails: [(&str, Pick); 4] = [
+        ("cpu", |r| r.cpu),
+        ("gpu", |r| r.gpu),
+        ("ane", |r| r.ane),
+        ("dram", |r| r.dram),
+    ];
+    for (name, pick) in rails {
+        let read: Vec<f64> = rails_per_tick.iter().filter_map(pick).collect();
+        println!(
+            "# {name} {} zero ticks={} without a reading={}",
+            spread(&read),
+            read.iter().filter(|w| **w == 0.0).count(),
+            rails_per_tick.len() - read.len()
+        );
+    }
 
     match SMC::new() {
         Ok(mut smc) => print!("{}", temperature_key_report(&mut smc)),

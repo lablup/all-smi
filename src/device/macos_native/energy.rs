@@ -58,6 +58,26 @@
 //! names (`ECPUDTL*`, `PCPUDTL*`, `PCPU1DTL*`) twice each, with no prefix to
 //! tell the two apart. None of them classifies, which is what keeps the key
 //! unambiguous.
+//!
+//! ## Counters nobody is publishing (issue #549)
+//!
+//! The mJ channels advance only while a privileged client is asking the PMGR
+//! driver for them (see the `ioreport` module docs). Without one the counter
+//! keeps its last nonzero value and its last timestamp, so the rail has no
+//! reading: [`EnergyReadings`] carries `None` for it, never 0 W. A channel
+//! counts as publishing only while its latest span is both short and recent.
+//! The hardware keeps accumulating while nothing is published, so the first
+//! publication after a gap carries the whole gap: on an M1 Ultra one landed
+//! with 891922 mJ over about 64 s after a 60 s freeze. That is an average
+//! over the gap, not a current reading, so it only restarts the baseline and
+//! the next publication closes the first usable span. A CPU rail that is
+//! stamped but does not move has no reading either
+//! ([`EnergyTracker::readings`]).
+//!
+//! `GPU Energy` is exempt. The AGX driver stamps it itself, whether or not
+//! anyone privileged is listening, so a rail that has it always reads: 0 W
+//! means an idle GPU, except before its first span closes and once it has not
+//! been stamped for 10 s, which read 0 W as well.
 
 use std::collections::HashMap;
 
@@ -77,7 +97,30 @@ const MIN_PUBLICATION_SPAN_NS: u64 = 50_000_000;
 
 /// How long a channel may go without publishing before its held reading is
 /// dropped, in nanoseconds. Keeps a stalled provider from showing as live.
-const STALE_PUBLICATION_NS: u64 = 10_000_000_000;
+///
+/// A span longer than this is not a current reading either, unless the caller
+/// polls so rarely that the span is mostly the poll interval (see
+/// [`current_span_limit`]).
+pub(super) const STALE_PUBLICATION_NS: u64 = 10_000_000_000;
+
+/// Age of the last publication from which a rail is called quiet, in
+/// nanoseconds. More than twice the longest normal span (2.23 s), and half of
+/// [`STALE_PUBLICATION_NS`], so a replacement source started when a rail goes
+/// quiet has a window of its own by the time the held reading expires. That
+/// holds for polls up to 5 s apart; a slower poll can find the reading expired
+/// at once, and then reports one tick without a reading.
+const QUIET_PUBLICATION_NS: u64 = 5_000_000_000;
+
+/// Longest publication span that still describes the present, for a channel
+/// last observed `poll_gap_ns` ago.
+///
+/// Normally [`STALE_PUBLICATION_NS`]. Publications between two polls are not
+/// seen one by one, so at `--interval 60` a healthy counter closes spans of
+/// about 60 s; those are the poll window's average, as residency is, and must
+/// not be mistaken for a counter that stopped.
+fn current_span_limit(poll_gap_ns: u64) -> u64 {
+    STALE_PUBLICATION_NS.max(poll_gap_ns.saturating_add(QUIET_PUBLICATION_NS))
+}
 
 /// How far ahead of the observation time a driver timestamp may sit and still
 /// be trusted, in nanoseconds.
@@ -177,20 +220,34 @@ pub(super) fn joules_per_count(unit: &str) -> f64 {
     }
 }
 
-/// Power per rail, in watts.
+/// Power per rail, in watts. `None` means the rail has no reading: its
+/// channels are missing, not publishing, or have not closed a span yet.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct EnergyReadings {
-    pub cpu: f64,
-    pub gpu: f64,
-    pub ane: f64,
-    pub dram: f64,
+    pub cpu: Option<f64>,
+    pub gpu: Option<f64>,
+    pub ane: Option<f64>,
+    pub dram: Option<f64>,
 }
 
 impl EnergyReadings {
-    /// SoC package power: CPU + GPU + ANE. DRAM sits outside the package.
-    pub fn package(&self) -> f64 {
-        self.cpu + self.gpu + self.ane
+    /// SoC package power, from [`package_power`]. DRAM sits outside the
+    /// package.
+    #[cfg(test)]
+    pub fn package(&self) -> Option<f64> {
+        package_power(self.cpu, self.gpu, self.ane)
     }
+}
+
+/// SoC package power: CPU + GPU + ANE.
+///
+/// `None` unless both the CPU and the GPU are known, because a total without
+/// one of them would pass for a much smaller total. A missing ANE reading
+/// leaves the total at CPU + GPU: the ANE is idle most of the time, and its
+/// counter stops together with the CPU one on every chip measured so far, so
+/// requiring it would discard the totals the PMP histogram makes possible.
+pub fn package_power(cpu: Option<f64>, gpu: Option<f64>, ane: Option<f64>) -> Option<f64> {
+    Some(cpu? + gpu? + ane.unwrap_or(0.0))
 }
 
 /// The package CPU roll-up. A sample that has it takes the CPU rail from it
@@ -203,17 +260,23 @@ const PACKAGE_CPU_ENERGY: &str = "CPU Energy";
 /// numbered block (`GPU<n>`, `ANE<n>`, `DRAM<n>`; `DIE_<n>_CPU Energy` for
 /// the CPU), and 2 the per-die suffix (`GPU<n>_<m>`, `ANE<n>_<m>`,
 /// `DRAM<n>_<m>`).
+///
+/// The outer `Option` is whether the family is present, the inner one whether
+/// all of its channels have a reading: a sum missing one die would understate
+/// the rail, so one unread channel leaves the family without a reading.
 #[derive(Default)]
-struct Families([Option<f64>; 3]);
+struct Families([Option<Option<f64>>; 3]);
 
 impl Families {
-    fn add(&mut self, family: usize, watts: f64) {
-        *self.0[family].get_or_insert(0.0) += watts;
+    fn add(&mut self, family: usize, watts: Option<f64>) {
+        let sum = self.0[family].get_or_insert(Some(0.0));
+        *sum = sum.zip(watts).map(|(sum, watts)| sum + watts);
     }
 
-    /// The least specific family present, or 0 W when there is none.
-    fn total(&self) -> f64 {
-        self.0.iter().flatten().next().copied().unwrap_or(0.0)
+    /// The least specific family present; `None` when there is none or it
+    /// has no reading.
+    fn total(&self) -> Option<f64> {
+        self.0.iter().flatten().next().copied().flatten()
     }
 }
 
@@ -229,18 +292,22 @@ fn family(name: &str, prefix: &str) -> usize {
 
 /// Sum per-channel watts into rails.
 ///
-/// Channels that do not classify are ignored. Where a package channel and
+/// A channel's watts may be `None` for "no reading". Channels that do not
+/// classify are ignored. Where a package channel and
 /// per-die ones could both match, only one of them feeds the rail, so a
 /// per-die sum is never added to a package total. Which one depends on the
 /// whole set, so every rail is resolved after every channel has been seen:
 /// - CPU: the package `CPU Energy` when the set has it, and the
 ///   `DIE_<n>_CPU Energy` channels summed otherwise.
-/// - GPU: `GPU Energy` when the set has it; otherwise the `GPU<n>` channels,
-///   and the `GPU<n>_<m>` channels only when there is no `GPU<n>` either.
+/// - GPU: `GPU Energy` when the set has it, 0 W included; otherwise the
+///   `GPU<n>` channels, and the `GPU<n>_<m>` channels only when there is no
+///   `GPU<n>` either.
 /// - ANE and DRAM: bare `ANE` / `DRAM` when the set has it; otherwise the
 ///   `ANE<n>` / `DRAM<n>` channels, and the `ANE<n>_<m>` / `DRAM<n>_<m>`
 ///   channels only when there is neither.
-pub fn sum_rails<'a>(channels: impl IntoIterator<Item = (&'a str, f64)>) -> EnergyReadings {
+pub fn sum_rails<'a, W: Into<Option<f64>>>(
+    channels: impl IntoIterator<Item = (&'a str, W)>,
+) -> EnergyReadings {
     let mut cpu = Families::default();
     let mut gpu_energy: Option<f64> = None;
     let mut gpu_fallback = Families::default();
@@ -248,9 +315,12 @@ pub fn sum_rails<'a>(channels: impl IntoIterator<Item = (&'a str, f64)>) -> Ener
     let mut dram = Families::default();
 
     for (name, watts) in channels {
+        let watts = watts.into();
         match classify_energy_channel(name) {
             Some(EnergyRail::Cpu) => cpu.add(usize::from(name != PACKAGE_CPU_ENERGY), watts),
-            Some(EnergyRail::Gpu) => *gpu_energy.get_or_insert(0.0) += watts,
+            Some(EnergyRail::Gpu) => {
+                *gpu_energy.get_or_insert(0.0) += watts.unwrap_or(0.0);
+            }
             Some(EnergyRail::GpuFallback) => gpu_fallback.add(family(name, "GPU"), watts),
             Some(EnergyRail::Ane) => ane.add(family(name, "ANE"), watts),
             Some(EnergyRail::Dram) => dram.add(family(name, "DRAM"), watts),
@@ -260,7 +330,7 @@ pub fn sum_rails<'a>(channels: impl IntoIterator<Item = (&'a str, f64)>) -> Ener
 
     EnergyReadings {
         cpu: cpu.total(),
-        gpu: gpu_energy.unwrap_or_else(|| gpu_fallback.total()),
+        gpu: gpu_energy.or_else(|| gpu_fallback.total()),
         ane: ane.total(),
         dram: dram.total(),
     }
@@ -297,8 +367,17 @@ struct ChannelState {
     /// observation time.
     last_observed_ns: u64,
     /// Watts over the most recent span. `None` until the first span closes,
-    /// after a counter reset, and once the channel goes stale.
+    /// after a counter reset, once the channel goes stale, and after a span
+    /// too long to describe the present (see [`current_span_limit`]).
     watts: Option<f64>,
+    /// The channel has stopped publishing: its last publication was already
+    /// stale when first seen, went stale since, or was an isolated one after
+    /// a gap. Cleared when a current span closes.
+    stopped: bool,
+    /// A counter that stands still is an idle block, not a silent driver
+    /// (`GPU Energy`). Matters only on the observation clock, where there is
+    /// no publication stamp to tell the two apart.
+    still_means_idle: bool,
     /// Timed by when samples were taken instead of by the driver's
     /// timestamps. Set once those timestamps prove unusable (missing, frozen
     /// while the value moves, or later than the observation), never cleared.
@@ -330,6 +409,8 @@ impl ChannelState {
             last_ns: published_ns,
             last_observed_ns: observed_at_ns,
             watts: None,
+            stopped: observed_at_ns.saturating_sub(published_ns) > STALE_PUBLICATION_NS,
+            still_means_idle: classify_energy_channel(&obs.channel) == Some(EnergyRail::Gpu),
             observation_clock: usable_ts.is_none(),
             last_seen: sample,
         }
@@ -346,9 +427,9 @@ impl ChannelState {
             }
             _ => None,
         };
+        let poll_gap_ns = observed_at_ns.saturating_sub(self.last_observed_ns);
         let published_ns = match stamped {
             Some(ts) => ts,
-            None if self.observation_clock => observed_at_ns,
             None => {
                 // First fallback for this channel: the driver's timestamps
                 // are unusable. Rebase the baseline onto the observation
@@ -356,10 +437,20 @@ impl ChannelState {
                 // a driver timestamp, so this span is the poll window
                 // between the previous and current observation rather than
                 // a span mixing the two clocks.
-                self.baseline_value = self.last_value;
-                self.baseline_ns = self.last_observed_ns;
-                self.observation_clock = true;
-                observed_at_ns
+                if !self.observation_clock {
+                    self.baseline_value = self.last_value;
+                    self.baseline_ns = self.last_observed_ns;
+                    self.last_ns = self.last_observed_ns;
+                    self.observation_clock = true;
+                }
+                // Without a stamp, the value moving is the only sign of a
+                // publication. A counter standing still has published
+                // nothing, so its reading is held and then expires.
+                if obs.value == self.last_value && !self.still_means_idle {
+                    self.last_ns
+                } else {
+                    observed_at_ns
+                }
             }
         };
         self.last_value = obs.value;
@@ -379,7 +470,8 @@ impl ChannelState {
         if span_ns >= MIN_PUBLICATION_SPAN_NS {
             let counts = i128::from(obs.value) - i128::from(self.baseline_value);
             let joules = counts as f64 * joules_per_count(&obs.unit);
-            self.watts = Some(joules / (span_ns as f64 / 1e9));
+            self.stopped = span_ns > current_span_limit(poll_gap_ns);
+            self.watts = (!self.stopped).then_some(joules / (span_ns as f64 / 1e9));
             self.baseline_value = obs.value;
             self.baseline_ns = published_ns;
         } else {
@@ -393,7 +485,14 @@ impl ChannelState {
 
         if observed_at_ns.saturating_sub(published_ns) > STALE_PUBLICATION_NS {
             self.watts = None;
+            self.stopped = true;
         }
+    }
+
+    /// Whether the channel has stopped publishing or is about to be called
+    /// stopped. False while a channel only waits for its first span.
+    fn is_quiet(&self) -> bool {
+        self.stopped || self.last_observed_ns.saturating_sub(self.last_ns) > QUIET_PUBLICATION_NS
     }
 }
 
@@ -436,15 +535,49 @@ impl EnergyTracker {
         }
     }
 
-    /// Power per rail as of the most recent sample. A channel with no reading
-    /// yet counts as 0 W.
+    /// Power per rail as of the most recent sample. A rail without a current
+    /// reading is `None` (see [`EnergyReadings`]).
+    ///
+    /// A CPU rail of exactly 0 W is no reading either. The CPU taking the
+    /// sample draws power, so a counter that is stamped again without having
+    /// moved is not being filled.
     pub fn readings(&self) -> EnergyReadings {
-        sum_rails(
-            self.channels
-                .iter()
-                .filter(|(_, state)| state.last_seen == self.samples)
-                .map(|(name, state)| (name.as_str(), state.watts.unwrap_or(0.0))),
-        )
+        let rails = self.rails();
+        EnergyReadings {
+            cpu: rails.cpu.filter(|watts| *watts > 0.0),
+            ..rails
+        }
+    }
+
+    /// The latest sample's channels summed into rails, as they are.
+    fn rails(&self) -> EnergyReadings {
+        sum_rails(self.latest().map(|(name, state)| (name, state.watts)))
+    }
+
+    /// Whether the CPU rail needs another source: the latest sample has no
+    /// CPU channel, one feeding the rail is not publishing, or the rail does
+    /// not move although it is stamped (see [`EnergyTracker::readings`]).
+    ///
+    /// Stays false at startup while a fresh counter waits for its first span,
+    /// and turns true a few seconds before a held reading expires.
+    pub fn cpu_rail_is_quiet(&self) -> bool {
+        let has_package = self.latest().any(|(name, _)| name == PACKAGE_CPU_ENERGY);
+        let mut feeding = self
+            .latest()
+            .filter(|(name, _)| classify_energy_channel(name) == Some(EnergyRail::Cpu))
+            .filter(|(name, _)| !has_package || *name == PACKAGE_CPU_ENERGY)
+            .peekable();
+        feeding.peek().is_none()
+            || feeding.any(|(_, state)| state.is_quiet())
+            || self.rails().cpu == Some(0.0)
+    }
+
+    /// The channels of the most recent sample.
+    fn latest(&self) -> impl Iterator<Item = (&str, &ChannelState)> {
+        self.channels
+            .iter()
+            .filter(|(_, state)| state.last_seen == self.samples)
+            .map(|(name, state)| (name.as_str(), state))
     }
 }
 
@@ -459,3 +592,7 @@ mod m1_ultra_tests;
 #[cfg(test)]
 #[path = "energy/guard_tests.rs"]
 mod guard_tests;
+
+#[cfg(test)]
+#[path = "energy/unpublished_tests.rs"]
+mod unpublished_tests;
