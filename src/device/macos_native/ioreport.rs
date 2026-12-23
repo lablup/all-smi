@@ -160,6 +160,11 @@
 //! | M5 Ultra | 27.3 | not checked | no change over 6 s |
 //! | M6 | 27.3 | no | no CPU channel in the group |
 //!
+//! With the handling described below, a run on macOS 27 read CPU power from
+//! the PMP histogram on an M4 and an M6, from the live counters on an M5 Max,
+//! and reported it as absent, not 0 W, on an M2 Max (27.0), which has frozen
+//! counters and no `PMP` group.
+//!
 //! The dependence is verified on the M1 Ultra: with the resident
 //! `powermetrics` suspended for 60 s, `DIE_0_CPU Energy` kept its value while
 //! its stamp aged with the clock, and an IOReport reader polling every 5 s did

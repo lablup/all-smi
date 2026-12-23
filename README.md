@@ -32,7 +32,7 @@
 |---|---|
 | Linux | NVIDIA, AMD Radeon/Instinct, Intel Arc/Iris Xe/Xe, NVIDIA Jetson |
 | Linux accelerators | Intel Gaudi, Google Cloud TPU, Tenstorrent Wormhole/Blackhole, Rebellions ATOM/REBEL, Furiosa RNGD, AWS Trainium/Inferentia |
-| macOS (Apple Silicon) | GPU, CPU, memory, and thermal metrics, and ANE power where macOS publishes it; no sudo required |
+| macOS (Apple Silicon) | GPU, CPU, memory, and thermal metrics; CPU and ANE power where the chip and macOS provide a reading; no sudo required |
 | macOS (Intel) | CPU, memory, and chassis metrics; no GPU monitoring |
 | Windows | NVIDIA, AMD, and Intel GPU backends, CPU and memory; sensor coverage depends on drivers and permissions |
 | Windows on ARM64 | NVIDIA RTX Spark N1X: Blackwell GPU with its NPU shown as a DLA gauge, heterogeneous Cortex-X925 / A725 CPU cores; building from source needs LLVM (clang) |
