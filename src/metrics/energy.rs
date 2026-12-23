@@ -43,6 +43,13 @@
 //!   doubling of draw, so we prefer the conservative estimate
 //!   `p_prev * dt` over an interpolation that could silently double-count
 //!   a transient spike.
+//! - Polled for longer than `gap_interpolate_seconds` without a reading: not
+//!   counted. Nothing was dropped here, the device answered that it does not
+//!   know its power, and on Apple Silicon that can last for hours (issue
+//!   #549), which the rule above would charge at the last reading in one
+//!   step. Collectors report this through
+//!   [`PowerIntegrator::record_absence`] for CPU and chassis power; a GPU
+//!   without a reading is still bridged like a missed poll.
 //! - Either power reading is `NaN`, infinite, or negative: that
 //!   endpoint is replaced with `0.0` before the trapezoidal rule is
 //!   applied. The window therefore contributes `0.5 * p_other * dt`
@@ -190,6 +197,9 @@ impl EnergyKey {
 #[derive(Clone, Copy, Debug)]
 struct DeviceState {
     last_sample: Option<Sample>,
+    /// The device has been polled without a reading for longer than the gap
+    /// threshold since `last_sample` (see [`PowerIntegrator::record_absence`]).
+    unread: bool,
     session_joules: f64,
     lifetime_joules: f64,
     /// Joule delta accumulated since the last WAL flush. Zeroed out each
@@ -207,6 +217,7 @@ impl Default for DeviceState {
     fn default() -> Self {
         Self {
             last_sample: None,
+            unread: false,
             session_joules: 0.0,
             lifetime_joules: 0.0,
             wal_pending_joules: 0.0,
@@ -281,8 +292,10 @@ impl PowerIntegrator {
         // `dt`) but contributes zero Joules for this window.
         let sanitized_now = sanitize_power(watts);
 
-        let Some(prev) = state.last_sample else {
-            // First observation: nothing to integrate yet.
+        let after_absence = std::mem::take(&mut state.unread);
+        let Some(prev) = state.last_sample.filter(|_| !after_absence) else {
+            // First observation, or the first one after a long absence:
+            // nothing to integrate yet.
             state.last_sample = Some(Sample {
                 t,
                 p: sanitized_now,
@@ -325,6 +338,22 @@ impl PowerIntegrator {
             p: sanitized_now,
         });
         delta
+    }
+
+    /// Note that a device was polled at `t` and had no power reading.
+    ///
+    /// Once that has lasted longer than the gap threshold, the time is left
+    /// out of the totals: the next sample starts a new span instead of
+    /// charging the last reading for the whole gap (module docs, "Gap
+    /// handling"). A shorter absence changes nothing, and neither does one
+    /// for a device that has never reported.
+    pub fn record_absence(&mut self, key: &EnergyKey, t: Instant) {
+        if let Some(state) = self.devices.get_mut(key)
+            && let Some(last) = state.last_sample
+            && t.saturating_duration_since(last.t) > self.gap_interpolate
+        {
+            state.unread = true;
+        }
     }
 
     /// Accumulated Joules for `key` in the current session (zeroed by
@@ -615,6 +644,42 @@ mod tests {
             "got {}",
             integ.lifetime_joules(&key)
         );
+    }
+
+    /// Issue #549: a device polled for an hour without a power reading is not
+    /// charged its last reading for that hour. Short absences are still
+    /// bridged, and the device keeps counting as seen throughout.
+    #[test]
+    fn a_long_absence_is_not_charged_but_a_short_one_is_bridged() {
+        let mut integ = PowerIntegrator::new(Duration::from_secs(10));
+        let key = EnergyKey::cpu("mac");
+        let origin = Instant::now();
+        let at = |secs| origin + Duration::from_secs(secs);
+
+        integ.record_absence(&key, origin);
+        assert!(!integ.has_samples(&key), "an absence is not a sample");
+
+        integ.record_sample(key.clone(), at(0), 60.0);
+        for secs in [3, 6] {
+            integ.record_absence(&key, at(secs));
+        }
+        integ.record_sample(key.clone(), at(9), 60.0);
+        assert!((integ.lifetime_joules(&key) - 540.0).abs() < 1e-9);
+
+        for tick in 1..=1_200 {
+            integ.record_absence(&key, at(9 + tick * 3));
+        }
+        assert!(integ.has_samples(&key));
+        integ.record_sample(key.clone(), at(3_612), 60.0);
+        assert!(
+            (integ.lifetime_joules(&key) - 540.0).abs() < 1e-9,
+            "got {}",
+            integ.lifetime_joules(&key)
+        );
+
+        // The sample after the absence starts the next span.
+        integ.record_sample(key.clone(), at(3_615), 60.0);
+        assert!((integ.lifetime_joules(&key) - 720.0).abs() < 1e-9);
     }
 
     #[test]

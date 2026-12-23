@@ -217,6 +217,33 @@ fn unreadable_or_incomplete_samples_have_no_reading() {
     assert_close(estimate(SEC, with_gpu, cluster(0, 4390)), 3.0);
 }
 
+/// Two samples in a row without a cluster agree with each other, but their
+/// sum is still not the CPU's. A pause in between does not change that.
+#[test]
+fn a_cluster_missing_from_several_samples_never_shrinks_the_sum() {
+    let whole = |count| {
+        let mut sample = cluster(0, count);
+        sample.push(histogram("PMP", "EACC0", &[("  2W", count)]));
+        sample
+    };
+    let mut tracker = PmpTracker::default();
+    tracker.observe_sample(T0, whole(0));
+    tracker.observe_sample(T0 + SEC, whole(4390));
+    assert_close(tracker.watts(), 4.0);
+    for second in 2..=5u64 {
+        if second == 4 {
+            tracker.reset();
+        }
+        tracker.observe_sample(T0 + second * SEC, cluster(0, 4390 * second as i64));
+        assert_eq!(tracker.watts(), None, "{second} s");
+    }
+    // Back to normal: one sample to start from, then a reading.
+    tracker.observe_sample(T0 + 6 * SEC, whole(4390 * 6));
+    assert_eq!(tracker.watts(), None);
+    tracker.observe_sample(T0 + 7 * SEC, whole(4390 * 7));
+    assert_close(tracker.watts(), 4.0);
+}
+
 /// `PMP0` and `PMP1` may use one channel name each, and one group may repeat
 /// it. Every one counts, against its own baseline.
 #[test]
@@ -255,4 +282,93 @@ fn the_energy_model_wins_while_it_has_a_reading() {
     assert_eq!(select_cpu_power(Some(0.0), None), Some((0.0, EnergyModel)));
     assert_eq!(select_cpu_power(None, Some(6.0)), Some((6.0, PmpHistogram)));
     assert_eq!(select_cpu_power(None, None), None);
+}
+
+/// The source at every tick when a counter that published 4 W every 2 s
+/// stops at 20 s, publishes once at 60 s, and resumes at 70 s, polled every
+/// `interval_ms` from `phase_ms`. The histogram reads 3 W throughout. The two
+/// trackers are driven the way `IOReport::take_sample` does it.
+fn hand_over(interval_ms: u64, phase_ms: u64) -> Vec<(u64, Option<CpuPowerSource>)> {
+    use crate::device::macos_native::energy::{EnergyObservation, EnergyTracker};
+    const MS: u64 = 1_000_000;
+
+    let published = |now_ms: u64| match now_ms {
+        0..20_000 => now_ms / 2_000 * 2_000,
+        20_000..60_000 => 20_000,
+        60_000..70_000 => 60_000,
+        _ => now_ms / 2_000 * 2_000,
+    };
+    let mut energy = EnergyTracker::default();
+    let mut pmp = PmpTracker::default();
+    let mut ticks = Vec::new();
+    let mut now_ms = phase_ms;
+    while now_ms < 100_000 {
+        let stamp_ms = published(now_ms);
+        let counter = EnergyObservation {
+            channel: "CPU Energy".to_string(),
+            unit: "mJ".to_string(),
+            value: stamp_ms as i64 * 4,
+            timestamp_ns: Some(T0 + stamp_ms * MS),
+        };
+        energy.observe_sample(T0 + now_ms * MS, [counter]);
+        if energy.cpu_rail_is_quiet() {
+            let ticks = now_ms as i64 * 439 / 100;
+            pmp.observe_sample(T0 + now_ms * MS, cluster(0, ticks));
+        } else {
+            pmp.reset();
+        }
+        let power = select_cpu_power(energy.readings().cpu, pmp.watts());
+        if let Some((watts, source)) = power {
+            let expected = match source {
+                CpuPowerSource::EnergyModel => 4.0,
+                CpuPowerSource::PmpHistogram => 3.0,
+            };
+            assert!((watts - expected).abs() < 0.01, "{watts} W at {now_ms} ms");
+        }
+        ticks.push((now_ms, power.map(|(_, source)| source)));
+        now_ms += interval_ms;
+    }
+    ticks
+}
+
+/// Up to a 5 s poll the histogram has a window by the time the held counter
+/// reading expires, whatever the phase, so CPU power never goes missing, and
+/// the source changes exactly twice: the lone publication is not a recovery.
+#[test]
+fn the_sources_hand_over_without_a_gap_or_flapping() {
+    use CpuPowerSource::*;
+    for interval_ms in [500, 1_000, 2_000, 3_000, 5_000] {
+        for phase_ms in (0..interval_ms).step_by(100) {
+            let context = format!("every {interval_ms} ms from {phase_ms} ms");
+            let ticks = hand_over(interval_ms, phase_ms);
+            let first = ticks.iter().position(|(_, source)| source.is_some());
+            let read = &ticks[first.expect("a reading")..];
+            assert!(read[0].0 <= 2_000 + 2 * interval_ms, "{context}");
+            let mut sources = Vec::new();
+            for (at, source) in read {
+                let source = source.unwrap_or_else(|| panic!("no reading at {at} ms, {context}"));
+                if sources.last() != Some(&source) {
+                    sources.push(source);
+                }
+            }
+            assert_eq!(
+                sources,
+                [EnergyModel, PmpHistogram, EnergyModel],
+                "{context}"
+            );
+        }
+    }
+}
+
+/// With a slower poll the counter can go from live to expired between two
+/// ticks, which leaves one tick without a reading, and no more than one.
+#[test]
+fn a_slow_poll_misses_at_most_one_tick_when_the_counter_stops() {
+    for interval_ms in [7_000, 10_000, 15_000] {
+        for phase_ms in (0..interval_ms).step_by(500) {
+            let ticks = hand_over(interval_ms, phase_ms);
+            let missed = ticks[2..].iter().filter(|(_, source)| source.is_none());
+            assert!(missed.count() <= 1, "{interval_ms} ms from {phase_ms} ms");
+        }
+    }
 }

@@ -102,7 +102,9 @@
 //! absent, the component is missing from the chassis `detail`, and the
 //! exporter omits each series. `combined_power_mw` needs both the CPU and the
 //! GPU; without an ANE reading it is their sum. A live counter also has no
-//! reading for its first ~2 s, until two publications have been seen.
+//! reading for its first ~2 s, until two publications have been seen. The
+//! energy totals leave out CPU and chassis time without a reading (see
+//! `metrics::energy`, "Gap handling").
 //!
 //! ## Collection cadence (issue #414)
 //!
@@ -121,9 +123,8 @@
 //! * **Power** is unchanged in kind. Every sample also feeds the
 //!   subscription's energy tracker, which times each Energy Model channel by
 //!   the driver's own publication timestamps and holds the last reading
-//!   between publications (issue #410), for up to 10 s, so a reading is at
-//!   most one sample
-//!   interval old rather than derived from a short window. How often the
+//!   between publications (issue #410), for up to 10 s, rather than deriving
+//!   one from a short window. How often the
 //!   counters publish is chip-specific: about every 2.1 s on an M5 Max, but
 //!   on an M1 Ultra the CPU/ANE/DRAM mJ channels publish twice per ~2.1 s at
 //!   uneven spans (0.42 to 1.69 s) and `GPU Energy` every 109 to 139 ms

@@ -70,6 +70,21 @@ pub fn package_power_watts(gpus: &[GpuInfo]) -> Option<f64> {
         .map(|mw| mw / 1000.0)
 }
 
+/// The one power figure of a view: this host's package locally, the cluster's
+/// total otherwise. `None` when the local package has no reading.
+///
+/// A cluster falls back to the sum of the GPU readings, because the rows
+/// scraped from a remote Apple Silicon endpoint carry no package total. Those
+/// of a replayed local recording do.
+pub fn view_power_watts(gpus: &[GpuInfo], is_local_mode: bool) -> Option<f64> {
+    let package = package_power_watts(gpus);
+    if is_local_mode {
+        package
+    } else {
+        package.or_else(|| Some(total_power_watts(gpus)))
+    }
+}
+
 /// Use the GPUs' total power as the chassis power when the chassis reader
 /// reported none.
 ///
@@ -252,6 +267,21 @@ pub(crate) mod tests {
         assert_eq!(package_power_watts(&[apple(Some("12500"))]), Some(12.5));
         assert_eq!(package_power_watts(&[apple(None)]), None);
         assert_eq!(package_power_watts(&[gpu(10.0, 40, 300.0)]), Some(300.0));
+    }
+
+    /// Only a cluster view may show GPU power for an Apple Silicon row, and a
+    /// replayed local recording still shows the package it recorded.
+    #[test]
+    fn view_power_falls_back_to_gpu_power_only_for_a_cluster() {
+        assert_eq!(view_power_watts(&[apple(None)], true), None);
+        assert_eq!(view_power_watts(&[apple(None)], false), Some(3.0));
+        for local in [true, false] {
+            assert_eq!(view_power_watts(&[apple(Some("12500"))], local), Some(12.5));
+            assert_eq!(
+                view_power_watts(&[gpu(10.0, 40, 300.0)], local),
+                Some(300.0)
+            );
+        }
     }
 
     #[test]

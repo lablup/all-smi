@@ -73,8 +73,9 @@
 //! the next publication closes the first usable span.
 //!
 //! `GPU Energy` is exempt. The AGX driver stamps it itself, whether or not
-//! anyone privileged is listening, so a sample that has it always has a GPU
-//! reading and 0 W there means 0 W.
+//! anyone privileged is listening, so a rail that has it always reads: 0 W
+//! means an idle GPU, except before its first span closes and once it has not
+//! been stamped for 10 s, which read 0 W as well.
 
 use std::collections::HashMap;
 
@@ -103,7 +104,9 @@ pub(super) const STALE_PUBLICATION_NS: u64 = 10_000_000_000;
 /// Age of the last publication from which a rail is called quiet, in
 /// nanoseconds. More than twice the longest normal span (2.23 s), and half of
 /// [`STALE_PUBLICATION_NS`], so a replacement source started when a rail goes
-/// quiet has a window of its own by the time the held reading expires.
+/// quiet has a window of its own by the time the held reading expires. That
+/// holds for polls up to 5 s apart; a slower poll can find the reading expired
+/// at once, and then reports one tick without a reading.
 const QUIET_PUBLICATION_NS: u64 = 5_000_000_000;
 
 /// Longest publication span that still describes the present, for a channel

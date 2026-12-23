@@ -90,13 +90,15 @@ pub struct HistogramObservation {
     pub states: Vec<(String, i64)>,
 }
 
+/// Group, channel, and which of the equally named channels of that group this
+/// is. Samples of one subscription list channels in one order, so the index
+/// keeps repeated names apart instead of mixing their counts.
+type ChannelKey = (String, String, usize);
+
 /// A channel's cumulative counts next to the power each bucket stands for.
 #[derive(Debug, Clone, PartialEq)]
 struct Histogram {
-    /// Group, channel, and which of the equally named channels of that group
-    /// this is. Samples of one subscription list channels in one order, so
-    /// the index keeps repeated names apart instead of mixing their counts.
-    key: (String, String, usize),
+    key: ChannelKey,
     /// Bucket midpoint in watts, and the cumulative count.
     buckets: Vec<(f64, i64)>,
 }
@@ -186,22 +188,33 @@ fn mean_watts(from: &[Histogram], to: &[Histogram], elapsed_ns: u64) -> Option<f
 pub struct PmpTracker {
     baseline: Option<(u64, Vec<Histogram>)>,
     watts: Option<f64>,
+    /// Every channel seen so far. A chip's clusters do not change, so a
+    /// sample that lacks one of these is incomplete however many samples in
+    /// a row lack it. Kept across [`PmpTracker::reset`].
+    known: Vec<ChannelKey>,
 }
 
 impl PmpTracker {
     /// Feed one raw sample taken at `observed_at_ns`.
     ///
     /// A sample closer than [`MIN_WINDOW_NS`] to the previous one keeps that
-    /// baseline and the reading.
+    /// baseline and the reading. One that cannot be read, or that lacks a
+    /// cluster seen before, drops both.
     pub fn observe_sample(
         &mut self,
         observed_at_ns: u64,
         observations: impl IntoIterator<Item = HistogramObservation>,
     ) {
-        let Some(current) = parse_sample(observations) else {
+        let Some(current) = parse_sample(observations).filter(|sample| self.is_complete(sample))
+        else {
             self.reset();
             return;
         };
+        for histogram in &current {
+            if !self.known.contains(&histogram.key) {
+                self.known.push(histogram.key.clone());
+            }
+        }
         if let Some((baseline_ns, baseline)) = &self.baseline {
             let elapsed_ns = observed_at_ns.saturating_sub(*baseline_ns);
             if elapsed_ns < MIN_WINDOW_NS {
@@ -220,7 +233,15 @@ impl PmpTracker {
     /// Forget the baseline and the reading, so that a later start does not
     /// average over the time in between.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        self.baseline = None;
+        self.watts = None;
+    }
+
+    /// Whether `sample` has every channel seen so far.
+    fn is_complete(&self, sample: &[Histogram]) -> bool {
+        self.known
+            .iter()
+            .all(|key| sample.iter().any(|histogram| histogram.key == *key))
     }
 }
 

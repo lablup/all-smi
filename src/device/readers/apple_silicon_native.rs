@@ -28,7 +28,7 @@ use crate::device::macos_native::{
     NativeMetricsManager, get_native_metrics_manager, initialize_native_metrics_manager,
 };
 use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
-use crate::device::types::GPU_METRIC_UNAVAILABLE;
+use crate::device::types::{APPLE_SILICON_PLATFORM, GPU_METRIC_UNAVAILABLE};
 use crate::device::{GpuInfo, GpuReader, ProcessInfo};
 use crate::utils::get_hostname;
 use once_cell::sync::{Lazy, OnceCell};
@@ -218,7 +218,10 @@ fn build_gpu_info(
     sample: Option<&NativeSample>,
 ) -> GpuInfo {
     let mut detail = static_info.detail.clone();
-    detail.insert("architecture".to_string(), "Apple Silicon".to_string());
+    detail.insert(
+        "architecture".to_string(),
+        APPLE_SILICON_PLATFORM.to_string(),
+    );
     detail.insert("api".to_string(), "Native (IOReport/SMC)".to_string());
 
     // Explicit, queryable reason for the omitted series. The value series

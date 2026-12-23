@@ -95,14 +95,7 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     // For Apple Silicon: use combined power (CPU + GPU + ANE) from native
     // metrics, or nothing when the CPU has no reading
     // For other platforms: sum GPU power consumption
-    // Remote Apple Silicon rows carry no combined power, so a cluster total is
-    // the GPUs' power on every platform.
-    let combined_power = gpu_readings::package_power_watts(state.gpu_info());
-    let total_power_watts = if is_local_mode {
-        combined_power
-    } else {
-        combined_power.or_else(|| Some(gpu_readings::total_power_watts(state.gpu_info())))
-    };
+    let total_power_watts = gpu_readings::view_power_watts(state.gpu_info(), is_local_mode);
 
     // Calculate total CPU cores
     let total_cpu_cores = state

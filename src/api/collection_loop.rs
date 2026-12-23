@@ -337,7 +337,8 @@ pub(crate) fn integrate_power_samples(
 
     let now = Instant::now();
 
-    let mut samples: Vec<(EnergyKey, f64)> =
+    // `None` is a CPU or chassis that was polled and had no reading.
+    let mut samples: Vec<(EnergyKey, Option<f64>)> =
         Vec::with_capacity(gpus.len() + cpus.len() + chassis.len());
     // Devices with no power reading contribute no sample: the integrator's
     // "has this device ever been seen?" check is what drives the exporter's
@@ -347,24 +348,27 @@ pub(crate) fn integrate_power_samples(
         if let Some(watts) = gpu.power_consumption_reading() {
             samples.push((
                 EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone()),
-                watts,
+                Some(watts),
             ));
         }
     }
     for cpu in cpus {
-        if let Some(power) = cpu.power_consumption {
-            samples.push((EnergyKey::cpu(cpu.hostname.clone()), power));
-        }
+        samples.push((EnergyKey::cpu(cpu.hostname.clone()), cpu.power_consumption));
     }
     for chassis in chassis {
-        if let Some(power) = chassis.total_power_watts {
-            samples.push((EnergyKey::chassis(chassis.hostname.clone()), power));
-        }
+        samples.push((
+            EnergyKey::chassis(chassis.hostname.clone()),
+            chassis.total_power_watts,
+        ));
     }
 
     let wal_index = &mut state.energy_wal_replay;
     let integrator = state.energy.integrator_mut();
     for (key, watts) in samples {
+        let Some(watts) = watts else {
+            integrator.record_absence(&key, now);
+            continue;
+        };
         if !integrator.has_samples(&key) && !wal_index.is_empty() {
             wal_index.seed_if_matches(&key, integrator);
         }

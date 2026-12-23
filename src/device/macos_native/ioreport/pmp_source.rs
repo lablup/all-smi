@@ -43,6 +43,9 @@ use std::time::{Duration, Instant};
 static PMP_CHANNELS: OnceLock<Option<MergedChannels>> = OnceLock::new();
 
 /// Enumerate the PMP groups, all at once, and merge what they hold.
+///
+/// `None` when no group has a CPU cluster channel, and also when one of the
+/// queries failed: its clusters would be missing from every later sum.
 fn enumerate_channels() -> Option<MergedChannels> {
     let refs = get_cfstring_refs();
     let queries = refs.pmp_groups.map(|group| {
@@ -53,9 +56,11 @@ fn enumerate_channels() -> Option<MergedChannels> {
             whole_group_if_unmatched: false,
         })
     });
+    let mut complete = true;
     let mut merged: CFDictionaryRef = ptr::null();
     for query in queries {
         let Ok(channels) = query.join() else {
+            complete = false;
             continue;
         };
         if channels.is_null() {
@@ -73,7 +78,16 @@ fn enumerate_channels() -> Option<MergedChannels> {
             CFRelease(channels as *const c_void);
         }
     }
-    (!merged.is_null()).then_some(MergedChannels(merged))
+    if merged.is_null() {
+        return None;
+    }
+    if !complete {
+        // SAFETY: `merged` is the one owned (+1) dictionary left, and it is
+        // not returned.
+        unsafe { CFRelease(merged as *const c_void) };
+        return None;
+    }
+    Some(MergedChannels(merged))
 }
 
 /// An open subscription to the CPU cluster histograms.

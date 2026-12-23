@@ -54,7 +54,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::common::config::ThemeConfig;
 use crate::device::CpuInfo;
-use crate::metrics::gpu_readings::package_power_watts;
+use crate::metrics::gpu_readings::{first_ane_power_watts, has_apple_silicon, package_power_watts};
 use crate::ui::activity_panel::{self, GRAPH_ROWS, use_multirow_graphs};
 use crate::ui::braille::sparkline_braille;
 use crate::ui::buffer::BufferWriter;
@@ -342,7 +342,7 @@ fn build_rows(state: &dyn ViewState, has_ane: bool, has_npu: bool) -> Vec<Sparkl
     if has_ane {
         // The current reading rather than the newest history entry, which is
         // an old one once the rail stops being read.
-        let ane_w = crate::metrics::gpu_readings::first_ane_power_watts(state.gpu_info());
+        let ane_w = first_ane_power_watts(state.gpu_info());
         let ane_history: Vec<f64> = if state.ane_power_history().is_empty() {
             ane_w.into_iter().collect()
         } else {
@@ -639,15 +639,6 @@ fn fit_field(s: &str, width: usize) -> String {
 // Platform detection helpers
 // ---------------------------------------------------------------------------
 
-fn detect_apple_silicon(state: &dyn ViewState) -> bool {
-    state.gpu_info().iter().any(|gpu| {
-        gpu.detail
-            .get("architecture")
-            .map(|arch| arch == "Apple Silicon")
-            .unwrap_or(false)
-    })
-}
-
 /// Whether the ANE row should be shown in the GPU Metrics panel.
 ///
 /// Returns `true` on Apple Silicon regardless of current ANE power.
@@ -655,7 +646,7 @@ fn detect_apple_silicon(state: &dyn ViewState) -> bool {
 /// load-bearing for platform identity even when the Neural Engine
 /// is completely idle.
 fn show_ane_row(state: &dyn ViewState) -> bool {
-    detect_apple_silicon(state)
+    has_apple_silicon(state.gpu_info())
 }
 
 /// Whether the DLA row should be shown: some GPU row carries a DLA reading
@@ -947,12 +938,6 @@ mod tests {
         // false), so exercise the count via the compact-line arithmetic here:
         // 3 graph + 2 = 5, matching the Apple/NVIDIA multirow height.
         assert_eq!(gpu_content_rows(&state, TALL_ROWS), 5);
-    }
-
-    #[test]
-    fn test_detect_apple_silicon() {
-        assert!(!detect_apple_silicon(&make_nvidia_state()));
-        assert!(detect_apple_silicon(&make_apple_silicon_state()));
     }
 
     #[test]

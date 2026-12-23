@@ -226,7 +226,7 @@ For command-line exports and recording, see [Snapshots, recording, and replay](d
 
 ## Energy accounting
 
-`all_smi_energy_consumed_joules_total` is a lifetime energy counter with `host` and `scope` labels (`gpu`, `cpu`, or `chassis`); GPU samples also carry `gpu_index` and `gpu_uuid`. Resetting the TUI session with `R` does not reset this counter. Configure persistence and cost estimates through [`[energy]`](docs/configuration.md#schema).
+`all_smi_energy_consumed_joules_total` is a lifetime energy counter with `host` and `scope` labels (`gpu`, `cpu`, or `chassis`); GPU samples also carry `gpu_index` and `gpu_uuid`. Resetting the TUI session with `R` does not reset this counter. A missed poll is bridged with the last reading, but CPU and chassis time that was polled without a power reading for longer than `gap_interpolate_seconds` is not counted, so on Apple Silicon these totals can miss time (see [Apple Silicon power availability](#apple-silicon-power-availability)). Configure persistence and cost estimates through [`[energy]`](docs/configuration.md#schema).
 
 ## Available Metrics
 
