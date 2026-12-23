@@ -246,8 +246,9 @@ impl MacOsCpuReader {
             .and_then(|d| d.cpu_temperature)
             .map(|t| t.round() as u32);
 
-        // Power consumption from cached native metrics
-        let power_consumption = native_data.as_ref().map(|d| d.cpu_power_mw / 1000.0);
+        // Power consumption from cached native metrics. `None` when no source
+        // has a CPU power reading, which must not turn into 0 W.
+        let power_consumption = native_data.as_ref().and_then(|d| d.cpu_power_watts());
 
         let total_cores = s_core_count + p_core_count + e_core_count;
         let total_threads = total_cores; // Apple Silicon doesn't use hyperthreading
@@ -769,7 +770,7 @@ impl MacOsCpuReader {
         if let Some(manager) = get_native_metrics_manager()
             && let Ok(data) = manager.collect_once()
         {
-            return Some(data.cpu_power_mw / 1000.0); // Convert mW to W
+            return data.cpu_power_watts();
         }
 
         None
@@ -859,6 +860,34 @@ impl CpuReader for MacOsCpuReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #549: without a CPU power reading the CPU row has none, and the
+    /// exporter omits the series instead of publishing 0 W.
+    #[cfg(feature = "cli")] // the exporter is part of the CLI
+    #[test]
+    fn an_unread_cpu_rail_is_absent_from_the_row_and_the_export() {
+        use crate::api::metrics::{MetricExporter, cpu::CpuMetricExporter};
+        use crate::device::macos_native::testing::native_data;
+
+        let export = |watts| {
+            let data = native_data(watts, Some(3.0), None);
+            let info = CpuInfo {
+                power_consumption: data.cpu_power_watts(),
+                ..CpuInfo::test_default()
+            };
+            (
+                info.power_consumption,
+                CpuMetricExporter::new(&[info]).export_metrics(),
+            )
+        };
+        let (reading, rendered) = export(None);
+        assert_eq!(reading, None);
+        assert!(!rendered.contains("all_smi_cpu_power_consumption_watts"));
+
+        let (reading, rendered) = export(Some(8.7));
+        assert_eq!(reading, Some(8.7));
+        assert!(rendered.contains("all_smi_cpu_power_consumption_watts{"));
+    }
 
     #[test]
     fn sysctl_u64_reads_64_and_32_bit_values() {

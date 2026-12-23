@@ -31,7 +31,8 @@
 //! Every function here treats "nobody reported" as `None` (or `0.0` for the
 //! sums, where an empty sum genuinely is zero) rather than inventing a value.
 
-use crate::device::GpuInfo;
+use crate::device::types::APPLE_SILICON_PLATFORM;
+use crate::device::{ChassisInfo, GpuInfo};
 
 /// Sum of the GPU power readings that are actually present, in watts.
 ///
@@ -43,6 +44,46 @@ pub fn total_power_watts(gpus: &[GpuInfo]) -> f64 {
     gpus.iter()
         .filter_map(GpuInfo::power_consumption_reading)
         .sum()
+}
+
+/// Whether any row is an Apple Silicon GPU.
+pub fn has_apple_silicon(gpus: &[GpuInfo]) -> bool {
+    gpus.iter().any(|gpu| {
+        gpu.detail
+            .get("architecture")
+            .is_some_and(|arch| arch == APPLE_SILICON_PLATFORM)
+    })
+}
+
+/// Power of this host's package in watts, as the local header and the
+/// `Pkg Power` row show it.
+///
+/// On Apple Silicon it is the reader's CPU + GPU + ANE total, and `None` when
+/// that has no reading: GPU power alone would pass for a much lower package
+/// power (issue #549). Elsewhere it is the sum of the GPU readings.
+pub fn package_power_watts(gpus: &[GpuInfo]) -> Option<f64> {
+    if !has_apple_silicon(gpus) {
+        return Some(total_power_watts(gpus));
+    }
+    gpus.iter()
+        .find_map(|gpu| gpu.detail.get("combined_power_mw")?.parse::<f64>().ok())
+        .map(|mw| mw / 1000.0)
+}
+
+/// Use the GPUs' total power as the chassis power when the chassis reader
+/// reported none.
+///
+/// Not on Apple Silicon: its reader measures the package itself, so an absent
+/// total means the CPU could not be read, and filling in the GPU's share
+/// would report that as the whole (issue #549).
+pub fn fill_chassis_power(chassis: &mut ChassisInfo, total_gpu_watts: f64) {
+    let measures_package = chassis
+        .detail
+        .get("platform")
+        .is_some_and(|platform| platform == APPLE_SILICON_PLATFORM);
+    if chassis.total_power_watts.is_none() && !measures_package && total_gpu_watts > 0.0 {
+        chassis.total_power_watts = Some(total_gpu_watts);
+    }
 }
 
 /// Mean power in watts across the GPUs that reported a power reading, or
@@ -122,7 +163,7 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::device::types::GPU_METRIC_UNAVAILABLE;
     use std::collections::HashMap;
@@ -191,6 +232,48 @@ mod tests {
         assert_eq!(first_ane_power_watts(&gpus), None);
         // A sum over nothing is genuinely zero.
         assert_eq!(total_power_watts(&gpus), 0.0);
+    }
+
+    /// The row of an Apple Silicon GPU drawing 3 W, for other modules' tests
+    /// too. The ANE has no reading.
+    pub(crate) fn apple(combined_mw: Option<&str>) -> GpuInfo {
+        let mut row = gpu(10.0, 40, 3.0);
+        row.detail
+            .insert("architecture".into(), APPLE_SILICON_PLATFORM.into());
+        if let Some(mw) = combined_mw {
+            row.detail.insert("combined_power_mw".into(), mw.into());
+        }
+        row
+    }
+
+    /// Issue #549: GPU power must not stand in for an unread package.
+    #[test]
+    fn package_power_is_absent_when_apple_silicon_has_no_total() {
+        assert_eq!(package_power_watts(&[apple(Some("12500"))]), Some(12.5));
+        assert_eq!(package_power_watts(&[apple(None)]), None);
+        assert_eq!(package_power_watts(&[gpu(10.0, 40, 300.0)]), Some(300.0));
+    }
+
+    #[test]
+    fn chassis_power_is_filled_in_only_where_the_reader_measures_none() {
+        let filled = |platform: Option<&str>, total| {
+            let mut chassis = ChassisInfo {
+                total_power_watts: total,
+                ..ChassisInfo::default()
+            };
+            if let Some(platform) = platform {
+                chassis.detail.insert("platform".into(), platform.into());
+            }
+            fill_chassis_power(&mut chassis, 300.0);
+            chassis.total_power_watts
+        };
+        assert_eq!(filled(None, None), Some(300.0));
+        assert_eq!(filled(None, Some(450.0)), Some(450.0));
+        assert_eq!(filled(Some(APPLE_SILICON_PLATFORM), None), None);
+
+        let mut idle = ChassisInfo::default();
+        fill_chassis_power(&mut idle, 0.0);
+        assert_eq!(idle.total_power_watts, None);
     }
 
     #[test]

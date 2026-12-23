@@ -17,6 +17,7 @@ use std::time::Instant;
 use crate::app_state::AppState;
 use crate::common::config::AppConfig;
 use crate::metrics::energy::EnergyKey;
+use crate::metrics::gpu_readings;
 
 /// Aggregates data from multiple sources and manages history tracking
 pub struct DataAggregator;
@@ -186,7 +187,7 @@ impl DataAggregator {
         {
             // Skip the cycle's GPU samples entirely when nothing reported,
             // rather than pushing a fabricated 0 into the history graphs.
-            let avg_utilization = crate::metrics::gpu_readings::mean_utilization(&state.gpu_info);
+            let avg_utilization = gpu_readings::mean_utilization(&state.gpu_info);
 
             let avg_memory = state
                 .gpu_info
@@ -201,7 +202,7 @@ impl DataAggregator {
                 .sum::<f64>()
                 / state.gpu_info.len() as f64;
 
-            let avg_temperature = crate::metrics::gpu_readings::mean_temperature(&state.gpu_info);
+            let avg_temperature = gpu_readings::mean_temperature(&state.gpu_info);
 
             if let Some(util) = avg_utilization {
                 state.utilization_history.push_back(util);
@@ -210,16 +211,16 @@ impl DataAggregator {
             if let Some(temp) = avg_temperature {
                 state.temperature_history.push_back(temp);
             }
-            state
-                .package_power_history
-                .push_back(current_package_power_watts(state));
-
-            if detect_apple_silicon(state) {
-                state
-                    .ane_power_history
-                    .push_back(current_ane_power_watts(state));
+            if let Some(watts) = current_package_power_watts(state) {
+                state.package_power_history.push_back(watts);
             }
-            if let Some(dla) = crate::metrics::gpu_readings::mean_dla_utilization(&state.gpu_info) {
+
+            if gpu_readings::has_apple_silicon(&state.gpu_info)
+                && let Some(watts) = gpu_readings::first_ane_power_watts(&state.gpu_info)
+            {
+                state.ane_power_history.push_back(watts);
+            }
+            if let Some(dla) = gpu_readings::mean_dla_utilization(&state.gpu_info) {
                 state.dla_utilization_history.push_back(dla);
             }
 
@@ -306,34 +307,16 @@ impl DataAggregator {
     }
 }
 
-fn detect_apple_silicon(state: &AppState) -> bool {
-    state.gpu_info.iter().any(|gpu| {
-        gpu.detail
-            .get("architecture")
-            .map(|arch| arch == "Apple Silicon")
-            .unwrap_or(false)
-    })
-}
-
-fn current_package_power_watts(state: &AppState) -> f64 {
-    if detect_apple_silicon(state) {
-        state
-            .gpu_info
-            .iter()
-            .find_map(|gpu| {
-                gpu.detail
-                    .get("combined_power_mw")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .map(|mw| mw / 1000.0)
-            })
-            .unwrap_or_else(|| crate::metrics::gpu_readings::total_power_watts(&state.gpu_info))
+/// This tick's package power history sample, or `None` to skip the tick.
+///
+/// A remote Apple Silicon endpoint's rows carry no package total, so remote
+/// mode keeps charting the sum of the GPU readings.
+fn current_package_power_watts(state: &AppState) -> Option<f64> {
+    if state.is_local_mode {
+        gpu_readings::package_power_watts(&state.gpu_info)
     } else {
-        crate::metrics::gpu_readings::total_power_watts(&state.gpu_info)
+        Some(gpu_readings::total_power_watts(&state.gpu_info))
     }
-}
-
-fn current_ane_power_watts(state: &AppState) -> f64 {
-    crate::metrics::gpu_readings::first_ane_power_watts(&state.gpu_info).unwrap_or(0.0)
 }
 
 impl Default for DataAggregator {
@@ -367,6 +350,34 @@ mod tests {
             temperature,
             ..crate::device::CpuInfo::test_default()
         }
+    }
+
+    /// Issue #549: a tick without a package or ANE reading adds no point, and
+    /// a remote cluster keeps charting the GPUs' power.
+    #[test]
+    fn unread_power_rails_add_no_history_points() {
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let aggregator = DataAggregator::new();
+        let mut state = AppState::new();
+        state.is_local_mode = true;
+
+        state.gpu_info = vec![apple(None)];
+        aggregator.update_gpu_history(&mut state);
+        assert!(state.package_power_history.is_empty());
+        assert!(state.ane_power_history.is_empty());
+
+        state.gpu_info = vec![apple(Some("12500"))];
+        state.gpu_info[0].ane_utilization = 500.0;
+        aggregator.update_gpu_history(&mut state);
+        assert_eq!(state.package_power_history.back(), Some(&12.5));
+        assert_eq!(state.ane_power_history.back(), Some(&0.5));
+
+        state.is_local_mode = false;
+        state.gpu_info = vec![apple(None)];
+        aggregator.update_gpu_history(&mut state);
+        assert_eq!(state.package_power_history.back(), Some(&3.0));
+        assert_eq!(state.ane_power_history.len(), 1);
     }
 
     #[test]

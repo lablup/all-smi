@@ -42,7 +42,8 @@ pub struct NativeMetricsData {
     pub s_cluster_frequency: u32,
     pub e_cluster_frequency: u32,
     pub p_cluster_frequency: u32,
-    pub cpu_power_mw: f64,
+    /// CPU power, or `None` when no source has a reading (never 0 for that).
+    pub cpu_power_mw: Option<f64>,
 
     // Per-core metrics (optional, for detailed reporting)
     pub core_active_residencies: Vec<f64>,
@@ -52,13 +53,14 @@ pub struct NativeMetricsData {
     // GPU metrics
     pub gpu_active_residency: f64,
     pub gpu_frequency: u32,
-    pub gpu_power_mw: f64,
+    pub gpu_power_mw: Option<f64>,
 
     // ANE metrics
-    pub ane_power_mw: f64,
+    pub ane_power_mw: Option<f64>,
 
-    // Combined metrics
-    pub combined_power_mw: f64,
+    /// CPU + GPU + ANE power. `None` unless both the CPU and the GPU are
+    /// known; without an ANE reading it is CPU + GPU.
+    pub combined_power_mw: Option<f64>,
 
     // Thermal
     pub thermal_pressure_level: Option<String>,
@@ -77,8 +79,8 @@ impl NativeMetricsData {
         smc: SMCMetrics,
         thermal: ThermalState,
     ) -> Self {
-        let combined_power_mw =
-            (ioreport.cpu_power + ioreport.gpu_power + ioreport.ane_power) * 1000.0;
+        // Convert W to mW
+        let mw = |watts: Option<f64>| watts.map(|w| w * 1000.0);
 
         Self {
             // CPU cluster metrics from IOReport
@@ -88,7 +90,7 @@ impl NativeMetricsData {
             s_cluster_frequency: ioreport.s_cluster_freq,
             e_cluster_frequency: ioreport.e_cluster_freq,
             p_cluster_frequency: ioreport.p_cluster_freq,
-            cpu_power_mw: ioreport.cpu_power * 1000.0, // Convert W to mW
+            cpu_power_mw: mw(ioreport.cpu_power),
 
             // Per-core metrics from cluster data
             core_active_residencies: Self::extract_core_residencies(&ioreport),
@@ -98,13 +100,13 @@ impl NativeMetricsData {
             // GPU metrics
             gpu_active_residency: ioreport.gpu_residency,
             gpu_frequency: ioreport.gpu_freq,
-            gpu_power_mw: ioreport.gpu_power * 1000.0,
+            gpu_power_mw: mw(ioreport.gpu_power),
 
             // ANE metrics
-            ane_power_mw: ioreport.ane_power * 1000.0,
+            ane_power_mw: mw(ioreport.ane_power),
 
             // Combined power
-            combined_power_mw,
+            combined_power_mw: mw(ioreport.package_power),
 
             // Thermal from NSProcessInfo
             thermal_pressure_level: Some(thermal.to_string()),
@@ -180,6 +182,11 @@ impl NativeMetricsData {
         types
     }
 
+    /// CPU power in watts, or `None` when no source has a reading.
+    pub fn cpu_power_watts(&self) -> Option<f64> {
+        self.cpu_power_mw.map(|mw| mw / 1000.0)
+    }
+
     /// Get CPU utilization as a percentage (0-100)
     /// Uses weighted average of cluster utilization
     pub fn cpu_utilization(&self) -> f64 {
@@ -203,7 +210,10 @@ impl NativeMetricsData {
     #[cfg_attr(not(test), allow(dead_code))] // Only the tests call it.
     pub fn is_valid(&self) -> bool {
         // Check that we got some meaningful power data
-        self.combined_power_mw > 0.0 || self.cpu_power_mw > 0.0 || self.gpu_power_mw > 0.0
+        [self.combined_power_mw, self.cpu_power_mw, self.gpu_power_mw]
+            .into_iter()
+            .flatten()
+            .any(|mw| mw > 0.0)
     }
 }
 
@@ -239,7 +249,7 @@ mod tests {
         assert!(!empty_data.is_valid());
 
         let valid_data = NativeMetricsData {
-            cpu_power_mw: 1000.0,
+            cpu_power_mw: Some(1000.0),
             ..Default::default()
         };
         assert!(valid_data.is_valid());

@@ -74,7 +74,11 @@ pub(super) fn counts(watts: f64, unit: &str, secs: f64) -> i64 {
     (watts * secs / joules_per_count(unit)).round() as i64
 }
 
-pub(super) fn assert_watts(actual: f64, expected: f64) {
+/// `actual` may be a bare figure or a reading, which must then be present.
+pub(super) fn assert_watts(actual: impl Into<Option<f64>>, expected: f64) {
+    let actual = actual
+        .into()
+        .unwrap_or_else(|| panic!("expected {expected} W, got no reading"));
     assert!(
         (actual - expected).abs() < 1e-6,
         "expected {expected} W, got {actual} W"
@@ -240,18 +244,22 @@ fn first_sighting_has_no_reading_and_continuous_channels_read_next_sample() {
     let mut tracker = EnergyTracker::default();
 
     tracker.observe_sample(t0, [gpu(0, t0), cpu(1_000, cpu_ts)]);
-    assert_eq!(tracker.readings(), EnergyReadings::default());
+    let nothing_yet = EnergyReadings {
+        gpu: Some(0.0),
+        ..EnergyReadings::default()
+    };
+    assert_eq!(tracker.readings(), nothing_yet);
 
     // Inside the 50 ms minimum: folded into the next span.
     let t_short = t0 + MS / 5;
     tracker.observe_sample(t_short, [gpu(16_000_000, t_short), cpu(1_000, cpu_ts)]);
-    assert_eq!(tracker.readings(), EnergyReadings::default());
+    assert_eq!(tracker.readings(), nothing_yet);
 
     let t2 = t0 + 100 * MS;
     tracker.observe_sample(t2, [gpu(8_200_000_000, t2), cpu(1_000, cpu_ts)]);
     let readings = tracker.readings();
     assert_watts(readings.gpu, 82.0);
-    assert_watts(readings.cpu, 0.0);
+    assert_eq!(readings.cpu, None, "no span has closed yet");
 }
 
 #[test]
@@ -324,7 +332,7 @@ fn channel_published_a_sample_later_gets_its_own_window() {
     );
     let cpu_watts = 5.0 / 2.1586;
     assert_watts(tracker.readings().cpu, cpu_watts);
-    assert_watts(tracker.readings().dram, 0.0);
+    assert_eq!(tracker.readings().dram, None);
 
     tracker.observe_sample(
         dram_pub + 80 * MS,
@@ -361,13 +369,13 @@ fn counter_reset_rebaselines_without_a_reading() {
 
     // Value went backwards.
     tracker.observe_sample(t0 + 4_010 * MS, [cpu(100, t0 + 4_000 * MS)]);
-    assert_watts(tracker.readings().cpu, 0.0);
+    assert_eq!(tracker.readings().cpu, None);
     tracker.observe_sample(t0 + 6_010 * MS, [cpu(4_100, t0 + 6_000 * MS)]);
     assert_watts(tracker.readings().cpu, 2.0);
 
     // Timestamp went backwards.
     tracker.observe_sample(t0 + 8_010 * MS, [cpu(5_000, t0 + 1_000 * MS)]);
-    assert_watts(tracker.readings().cpu, 0.0);
+    assert_eq!(tracker.readings().cpu, None);
 }
 
 #[test]
@@ -379,7 +387,24 @@ fn missing_timestamps_fall_back_to_observation_time() {
     tracker.observe_sample(t0 + 1_000 * MS, [obs("CPU Energy", "mJ", 1_500, None)]);
     assert_watts(tracker.readings().cpu, 1.5);
     tracker.observe_sample(t0 + 2_000 * MS, [obs("CPU Energy", "mJ", 1_500, None)]);
-    assert_watts(tracker.readings().cpu, 0.0);
+    assert_watts(tracker.readings().cpu, 1.5);
+
+    // The counter standing still published nothing: the reading is held, the
+    // next movement is timed from where it stopped, and it expires after 10 s.
+    tracker.observe_sample(t0 + 3_000 * MS, [obs("CPU Energy", "mJ", 5_500, None)]);
+    assert_watts(tracker.readings().cpu, 2.0);
+    tracker.observe_sample(t0 + 13_100 * MS, [obs("CPU Energy", "mJ", 5_500, None)]);
+    assert_eq!(tracker.readings().cpu, None);
+
+    // `GPU Energy` standing still is an idle GPU.
+    let mut gpu = EnergyTracker::default();
+    for (step, value) in [(0, 0), (1, 5_000_000_000), (2, 5_000_000_000)] {
+        gpu.observe_sample(
+            t0 + step * 1_000 * MS,
+            [obs("GPU Energy", "nJ", value, None)],
+        );
+    }
+    assert_watts(gpu.readings().gpu, 0.0);
 }
 
 #[test]
@@ -464,7 +489,7 @@ fn stalled_channel_with_a_future_timestamp_does_not_hold_forever() {
     for step in 1..=15 {
         tracker.observe_sample(t1 + step * 1_000 * MS, [cpu(2_000, t1 + lead)]);
     }
-    assert_watts(tracker.readings().cpu, 0.0);
+    assert_eq!(tracker.readings().cpu, None);
 }
 
 #[test]
@@ -528,7 +553,7 @@ fn held_reading_expires_after_ten_seconds() {
     tracker.observe_sample(t1 + 9_900 * MS, [cpu(2_000, t1)]);
     assert_watts(tracker.readings().cpu, 1.0);
     tracker.observe_sample(t1 + 10_100 * MS, [cpu(2_000, t1)]);
-    assert_watts(tracker.readings().cpu, 0.0);
+    assert_eq!(tracker.readings().cpu, None);
 }
 
 /// `(timestamp_ns, cumulative mJ)` for every publication of a channel
@@ -561,7 +586,9 @@ pub(super) fn poll(publications: &[(u64, i64)], poll_ms: u64) -> (Vec<f64>, Vec<
             .find(|(ts, _)| *ts <= at)
             .expect("the first publication precedes every poll");
         tracker.observe_sample(at, [cpu(value, ts)]);
-        readings.push(tracker.readings().cpu);
+        // 0 W stands for "no reading yet" here; `assert_steady` rejects it once
+        // the first span has closed.
+        readings.push(tracker.readings().cpu.unwrap_or(0.0));
         if let Some((prev_at, prev_value)) = previous {
             windowed.push((value - prev_value) as f64 * 1e-3 / ((at - prev_at) as f64 / 1e9));
         }

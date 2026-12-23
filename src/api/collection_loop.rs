@@ -138,12 +138,8 @@ impl CollectionReaders {
             .into_iter()
             .map(|mut ci| {
                 // Aggregate GPU power into chassis total if not already set.
-                if ci.total_power_watts.is_none() {
-                    let total_gpu_power = crate::metrics::gpu_readings::total_power_watts(&gpus);
-                    if total_gpu_power > 0.0 {
-                        ci.total_power_watts = Some(total_gpu_power);
-                    }
-                }
+                let total_gpu_power = crate::metrics::gpu_readings::total_power_watts(&gpus);
+                crate::metrics::gpu_readings::fill_chassis_power(&mut ci, total_gpu_power);
                 ci
             })
             .collect();

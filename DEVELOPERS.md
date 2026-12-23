@@ -509,7 +509,7 @@ The CI builds for these platforms:
 
 ### Apple Silicon Support
 
-- Uses `powermetrics` for hardware metrics (requires sudo)
+- Uses the native IOReport and SMC APIs for hardware metrics (no sudo, no external process)
 - Metal framework integration for GPU info
 - Located in `src/device/readers/apple_silicon_native.rs`
 
@@ -522,7 +522,7 @@ The CI builds for these platforms:
 - Located in `src/device/hlsmi/` (manager, parser, config, store, process)
 - Reader implementation in `src/device/readers/gaudi.rs`
 - Automatic device name mapping (e.g., HL-325L → Intel Gaudi 3 PCIe LP)
-- Follows same background process pattern as Apple Silicon's PowerMetrics
+- Follows the same singleton manager pattern as the macOS native metrics manager
 
 **Tenstorrent NPUs (Linux only):**
 - Uses `luwen` library for telemetry
@@ -607,13 +607,11 @@ Keep `README.md` as the product entry point: overview, screenshots, hardware sum
 
 ### Common Issues and Solutions
 
-#### PowerMetrics on macOS
+#### CPU or ANE power missing on Apple Silicon
 ```bash
-# Check if powermetrics is available
-which powermetrics
-
-# Test powermetrics manually
-sudo powermetrics --samplers gpu_power -i 1000 -n 1
+# Shows which source CPU power comes from, how old the energy counters are,
+# and what each source reads (about 25 s, up to four busy threads, no sudo)
+cargo test --lib ioreport_cpu_source_diagnostics -- --ignored --nocapture
 ```
 
 #### NVIDIA GPU Detection

@@ -507,11 +507,22 @@ The per-poll readings no longer ride on `all_smi_gpu_info` labels: `Current Link
 
 | Metric                          | Description            | Unit  | Labels                           |
 |---------------------------------|------------------------|-------|----------------------------------|
-| `all_smi_ane_utilization`       | ANE utilization        | mW    | `gpu_index`, `gpu_name`          |
+| `all_smi_ane_utilization`       | ANE power (legacy name) | mW   | `gpu_index`, `gpu_name`          |
 | `all_smi_ane_power_watts`       | ANE power consumption  | watts | `gpu_index`, `gpu_name`          |
 | `all_smi_thermal_pressure_info` | Thermal pressure level | info  | `gpu_index`, `gpu_name`, `level` |
 
 Note: on Apple Silicon (M1/M2/M3/M4) `all_smi_gpu_temperature_celsius` reports the SMC die reading, falling back to the CPU die when the GPU thermistor keys are not exposed, and is omitted entirely when neither sensor answers; `all_smi_thermal_pressure_info` reports the OS thermal pressure level alongside it. The CPU die reading is also published on its own as `all_smi_cpu_temperature_celsius`.
+
+#### Apple Silicon power availability
+
+macOS updates its CPU, ANE, and DRAM energy counters only while a process holding a private Apple entitlement samples them; all-smi needs no sudo and does not start such a process. A series whose rail has no reading is omitted, never reported as 0:
+
+- CPU power (`all_smi_cpu_power_consumption_watts`, `all_smi_chassis_cpu_power_watts`) comes from the counters while they are being published. Otherwise it is estimated from the power management processor's energy histograms where the chip has them (found on M4, M5 Max, M5 Ultra, and M6, and absent on M1 Ultra, M2 Max, and M3 Ultra). On an M5 Max the estimate stayed within 1.5 W of the live counter between 0.5 W and 39 W. On M4 and M6 there was no live counter to compare with, so its accuracy there is unverified.
+- ANE power (`all_smi_ane_utilization`, `all_smi_ane_power_watts`, `all_smi_chassis_ane_power_watts`) has no second source and is omitted while the counters are not published.
+- GPU power uses a counter that is always published.
+- Totals (`all_smi_combined_power_watts`, `all_smi_chassis_power_watts`) need both CPU and GPU power, and are omitted otherwise. Without an ANE reading they are CPU + GPU.
+
+After start, a live counter needs about 2 s before its first reading. The series can therefore be missing from the first scrape, and from a one-shot `all-smi snapshot`; `--samples 4 --interval 1` (JSON or CSV) has it.
 
 ### Tenstorrent NPU Metrics
 
@@ -744,6 +755,8 @@ Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored via the `tpu-info` comman
 | `all_smi_cpu_p_cluster_frequency_mhz` | P-cluster frequency            | MHz     | -      |
 | `all_smi_cpu_e_cluster_frequency_mhz` | E-cluster frequency            | MHz     | -      |
 
+On Apple Silicon, `all_smi_cpu_power_consumption_watts` is omitted when no source has a reading; see [Apple Silicon power availability](#apple-silicon-power-availability).
+
 Apple Silicon exposes two `hw.perflevelN` clusters whose tier names differ by chip: M1-M4 report Performance + Efficiency (`8P+4E`), base M5 reports Super + Efficiency (`4S+6E`), and M5 Pro/Max report Super + Performance (`6S+12P`). The `s_core_*` series are published only when the chip has Super cores, a tier the chip lacks reports zero cores and zero utilization, and its cluster frequency is omitted. `all_smi_cpu_core_utilization` labels each core with the tier (`core_type` is `S`, `P`, `E`, or `C`) that the perflevel name assigns, so base M5 E-cores appear as `E`.
 
 ### Heterogeneous CPU Tier Metrics
@@ -820,6 +833,8 @@ Chassis metrics provide visibility into system-wide power consumption, thermal c
 | `all_smi_chassis_cpu_power_watts`        | CPU power consumption                     | watts   | `hostname`, `instance`           |
 | `all_smi_chassis_gpu_power_watts`        | GPU power consumption                     | watts   | `hostname`, `instance`           |
 | `all_smi_chassis_ane_power_watts`        | ANE (Apple Neural Engine) power           | watts   | `hostname`, `instance`           |
+
+A component without a reading is omitted, and so is `all_smi_chassis_power_watts` when CPU power is unknown; see [Apple Silicon power availability](#apple-silicon-power-availability).
 
 #### Chassis temperatures and fans
 

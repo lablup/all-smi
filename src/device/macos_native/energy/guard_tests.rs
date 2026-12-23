@@ -200,7 +200,7 @@ fn ane_and_dram_count_only_the_least_specific_family() {
         for order in orders(&all) {
             let readings = sum_rails(order);
             assert_watts(rail(readings), 3.0);
-            assert_watts(other(readings), 0.0);
+            assert_eq!(other(readings), None, "no such channel in the set");
         }
         // Package and per-die only: still the package.
         for order in orders(&[all[0], all[3], all[4]]) {

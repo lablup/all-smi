@@ -33,7 +33,9 @@
 //! // Get metrics
 //! if let Some(manager) = get_native_metrics_manager() {
 //!     let data = manager.get_latest_data()?;
-//!     println!("CPU Power: {:.2}W", data.cpu_power_mw / 1000.0);
+//!     if let Some(mw) = data.cpu_power_mw {
+//!         println!("CPU Power: {:.2}W", mw / 1000.0);
+//!     }
 //! }
 //! ```
 //!
@@ -89,6 +91,19 @@
 //! * **Aggregation** (`metrics::gpu_readings`): absent fields are excluded
 //!   from means and sums rather than folded in as zero.
 //!
+//! ### Power rails without a reading (issue #549)
+//!
+//! The same rule applies per rail while this manager is healthy. On a Mac
+//! where nothing privileged samples the `Energy Model` counters, the ANE and
+//! DRAM rails have no reading, and neither does the CPU rail unless the chip
+//! has the PMP histogram (see the `ioreport` and `pmp` module docs). The
+//! rail's field in [`NativeMetricsData`] is then `None`,
+//! `CpuInfo::power_consumption` is `None`, the ANE field of `GpuInfo` reads
+//! absent, the component is missing from the chassis `detail`, and the
+//! exporter omits each series. `combined_power_mw` needs both the CPU and the
+//! GPU; without an ANE reading it is their sum. A live counter also has no
+//! reading for its first ~2 s, until two publications have been seen.
+//!
 //! ## Collection cadence (issue #414)
 //!
 //! `IOReportCreateSamples` is the floor of every collection: the providers
@@ -106,13 +121,17 @@
 //! * **Power** is unchanged in kind. Every sample also feeds the
 //!   subscription's energy tracker, which times each Energy Model channel by
 //!   the driver's own publication timestamps and holds the last reading
-//!   between publications (issue #410), so a reading is at most one sample
+//!   between publications (issue #410), for up to 10 s, so a reading is at
+//!   most one sample
 //!   interval old rather than derived from a short window. How often the
 //!   counters publish is chip-specific: about every 2.1 s on an M5 Max, but
 //!   on an M1 Ultra the CPU/ANE/DRAM mJ channels publish twice per ~2.1 s at
 //!   uneven spans (0.42 to 1.69 s) and `GPU Energy` every 109 to 139 ms
 //!   (issue #415). The tracker divides each counter delta by its own
 //!   publication span, so the sample cadence does not change the value.
+//!   While the CPU counters are not published, every sample takes a second
+//!   `IOReportCreateSamples` for the PMP histogram and CPU power is the mean
+//!   over the sample window, like residency.
 //! * **Frequency and residency** are the previous window repeated. The
 //!   residency channels are cumulative counters, so a sample every other
 //!   tick yields one 2 s time average per two 1 s ticks. The TUI history
@@ -152,6 +171,7 @@
 //! `tests/perf_tick_stages.rs` can average the sampled ticks alone next to
 //! the per-tick average.
 
+use super::energy::package_power;
 use super::ioreport::{IOReport, IOReportMetrics};
 use super::metrics::NativeMetricsData;
 use super::smc::{SMCMetrics, SmcSampler};
@@ -250,7 +270,8 @@ impl Default for NativeMetricsConfig {
 /// `tests/perf_tick_stages.rs` prints it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CollectionTimings {
-    /// `IOReportCreateSamples` for the residency sample. This is the
+    /// `IOReportCreateSamples` for the residency sample, plus the one for the
+    /// PMP histogram when the CPU counters are not published. This is the
     /// provider's own cost, paid per sample whatever the subscription holds.
     /// What the collection actually paid: zero on a collection that made no
     /// IOReport call (a reused window), the call's duration when one was
@@ -451,11 +472,6 @@ impl NativeMetricsManager {
         let mut avg = IOReportMetrics::default();
 
         for sample in samples {
-            avg.cpu_power += sample.cpu_power;
-            avg.gpu_power += sample.gpu_power;
-            avg.ane_power += sample.ane_power;
-            avg.dram_power += sample.dram_power;
-            avg.package_power += sample.package_power;
             avg.s_cluster_freq += sample.s_cluster_freq;
             avg.e_cluster_freq += sample.e_cluster_freq;
             avg.p_cluster_freq += sample.p_cluster_freq;
@@ -466,11 +482,17 @@ impl NativeMetricsManager {
             avg.gpu_residency += sample.gpu_residency;
         }
 
-        avg.cpu_power /= count;
-        avg.gpu_power /= count;
-        avg.ane_power /= count;
-        avg.dram_power /= count;
-        avg.package_power /= count;
+        // A sample without a reading for a rail does not count towards that
+        // rail's mean; 0 W would.
+        let mean = |pick: fn(&IOReportMetrics) -> Option<f64>| {
+            let known: Vec<f64> = samples.iter().filter_map(pick).collect();
+            (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
+        };
+        avg.cpu_power = mean(|s| s.cpu_power);
+        avg.gpu_power = mean(|s| s.gpu_power);
+        avg.ane_power = mean(|s| s.ane_power);
+        avg.dram_power = mean(|s| s.dram_power);
+        avg.package_power = package_power(avg.cpu_power, avg.gpu_power, avg.ane_power);
         avg.s_cluster_freq = (avg.s_cluster_freq as f64 / count) as u32;
         avg.e_cluster_freq = (avg.e_cluster_freq as f64 / count) as u32;
         avg.p_cluster_freq = (avg.p_cluster_freq as f64 / count) as u32;
@@ -946,26 +968,53 @@ mod tests {
     #[test]
     fn test_average_samples_empty() {
         let result = NativeMetricsManager::average_samples(&[]);
-        assert_eq!(result.cpu_power, 0.0);
+        assert_eq!(result.cpu_power, None);
+        assert_eq!(result.package_power, None);
     }
 
     #[test]
     fn test_average_samples() {
         let samples = vec![
             IOReportMetrics {
-                cpu_power: 2.0,
-                gpu_power: 1.0,
+                cpu_power: Some(2.0),
+                gpu_power: Some(1.0),
                 ..Default::default()
             },
             IOReportMetrics {
-                cpu_power: 4.0,
-                gpu_power: 3.0,
+                cpu_power: Some(4.0),
+                gpu_power: Some(3.0),
                 ..Default::default()
             },
         ];
 
         let avg = NativeMetricsManager::average_samples(&samples);
-        assert!((avg.cpu_power - 3.0).abs() < 0.01);
-        assert!((avg.gpu_power - 2.0).abs() < 0.01);
+        assert_eq!(avg.cpu_power, Some(3.0));
+        assert_eq!(avg.gpu_power, Some(2.0));
+        assert_eq!(avg.ane_power, None);
+        assert_eq!(avg.package_power, Some(5.0));
+    }
+
+    /// A rail is averaged over the samples that read it. Counting a missing
+    /// reading as 0 W would halve it here.
+    #[test]
+    fn averaging_skips_samples_without_a_reading() {
+        let sample = |cpu, ane| IOReportMetrics {
+            cpu_power: cpu,
+            gpu_power: Some(1.0),
+            ane_power: ane,
+            ..Default::default()
+        };
+        let avg = NativeMetricsManager::average_samples(&[
+            sample(None, None),
+            sample(Some(8.0), None),
+            sample(Some(10.0), Some(0.0)),
+        ]);
+        assert_eq!(avg.cpu_power, Some(9.0));
+        assert_eq!(avg.ane_power, Some(0.0));
+        assert_eq!(avg.package_power, Some(10.0));
+
+        let unread = NativeMetricsManager::average_samples(&[sample(None, None)]);
+        assert_eq!(unread.cpu_power, None);
+        assert_eq!(unread.package_power, None, "no total without the CPU");
     }
 }

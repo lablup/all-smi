@@ -263,7 +263,7 @@ fn m1_ultra_loaded_cpu_rail_is_the_die_sum_of_each_publication() {
         die0 += d0;
         die1 += d1;
         tracker.observe_sample(ts + 5 * MS, [die(0, die0, ts), die(1, die1, ts)]);
-        let cpu = tracker.readings().cpu;
+        let cpu = tracker.readings().cpu.unwrap_or(0.0);
 
         let (energy, window) = match held_since.take() {
             Some((tail_mj, tail_ms)) => (d0 + d1 + tail_mj, span + tail_ms),
@@ -333,7 +333,7 @@ fn m1_ultra_gpu_energy_zero_is_zero_only_over_a_full_span() {
         ts += ms(span);
         value += energy;
         tracker.observe_sample(ts + ms(age), [gpu(value, ts)]);
-        readings.push(tracker.readings().gpu);
+        readings.push(tracker.readings().gpu.unwrap_or(f64::NAN));
     }
 
     let first = 3_585_260e-9 / 0.126;

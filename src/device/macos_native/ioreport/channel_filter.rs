@@ -27,6 +27,7 @@
 //! | `Energy Model` | 5 of 364 (M5 Max), 8 of 321 (M1 Ultra) | [`classify_energy_channel`] |
 //! | `CPU Stats` / `CPU Core Performance States` | 18 of 18 | [`classify_cpu_channel`] |
 //! | `GPU Stats` / `GPU Performance States` | 1 of 1 | `GPUPH` |
+//! | `PMP*` / `Energy` (separate, opened on demand) | 4 of 6 (M4, M6) | `is_cpu_cluster_channel` |
 //!
 //! Measured on an M5 Max in a release build at a 1 s poll, the merged
 //! subscription drops from 383 to 24 channels, `IOReportCreateSamples` from
@@ -86,30 +87,62 @@ pub(super) fn keep_gpu_channel(name: &str) -> bool {
 /// subscribing to the whole group there is what happened before the filter,
 /// while an empty group could leave nothing to subscribe to.
 pub(super) fn retain_channels(description: CFDictionaryRef, keep: KeepChannel) -> CFDictionaryRef {
-    if description.is_null() {
+    let filtered = filtered_copy(description, keep);
+    if filtered.is_null() {
         return description;
+    }
+    // SAFETY: `description` is the owned dictionary passed in, replaced by
+    // `filtered` and released exactly once here.
+    unsafe { CFRelease(description as CFTypeRef) };
+    filtered
+}
+
+/// [`retain_channels`] for an optional group: null, with `description`
+/// released, when `keep` accepts nothing.
+///
+/// For a group that exists on few chips, "nothing matched" is the normal
+/// answer. `IOReportCopyChannelsInGroup` returns a dictionary without an
+/// `IOReportChannels` array, not null, for a group the host does not have.
+pub(super) fn retain_channels_or_none(
+    description: CFDictionaryRef,
+    keep: KeepChannel,
+) -> CFDictionaryRef {
+    let filtered = filtered_copy(description, keep);
+    if !description.is_null() {
+        // SAFETY: `description` is the owned dictionary passed in and is not
+        // used again; `filtered` is an independent copy.
+        unsafe { CFRelease(description as CFTypeRef) };
+    }
+    filtered
+}
+
+/// An owned (+1) copy of `description` holding only the channels `keep`
+/// accepts, or null when it has no channel array, none is accepted, or a copy
+/// cannot be made. Borrows `description`.
+fn filtered_copy(description: CFDictionaryRef, keep: KeepChannel) -> CFDictionaryRef {
+    if description.is_null() {
+        return std::ptr::null();
     }
 
     let key = CFString::new("IOReportChannels");
     let key_ref = key.as_concrete_TypeRef() as *const c_void;
 
-    // SAFETY: `description` is a live dictionary owned by this function.
+    // SAFETY: `description` is a live dictionary the caller keeps alive.
     // `CFDictionaryGetValue` follows the get rule, and the value is null- and
     // type-checked as a CFArray before it is used. Every element is null- and
     // type-checked as a CFDictionary before IOReport reads its name. `kept`
     // and `filtered` are created here (+1); `kept` is released once it has
-    // been stored in `filtered`, which retains it, and `description` is
-    // released only after `filtered` has replaced it.
+    // been stored in `filtered`, which retains it, or on the early returns.
     unsafe {
         let channels = CFDictionaryGetValue(description, key_ref);
         if channels.is_null() || CFGetTypeID(channels) != CFArrayGetTypeID() {
-            return description;
+            return std::ptr::null();
         }
         let channels = channels as CFArrayRef;
 
         let kept = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
         if kept.is_null() {
-            return description;
+            return std::ptr::null();
         }
         for index in 0..CFArrayGetCount(channels) {
             let channel = CFArrayGetValueAtIndex(channels, index);
@@ -126,17 +159,16 @@ pub(super) fn retain_channels(description: CFDictionaryRef, keep: KeepChannel) -
 
         if CFArrayGetCount(kept as CFArrayRef) == 0 {
             CFRelease(kept as CFTypeRef);
-            return description;
+            return std::ptr::null();
         }
 
         let filtered = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, description);
         if filtered.is_null() {
             CFRelease(kept as CFTypeRef);
-            return description;
+            return std::ptr::null();
         }
         CFDictionarySetValue(filtered, key_ref, kept as *const c_void);
         CFRelease(kept as CFTypeRef);
-        CFRelease(description as CFTypeRef);
         filtered as CFDictionaryRef
     }
 }

@@ -54,6 +54,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::common::config::ThemeConfig;
 use crate::device::CpuInfo;
+use crate::metrics::gpu_readings::package_power_watts;
 use crate::ui::activity_panel::{self, GRAPH_ROWS, use_multirow_graphs};
 use crate::ui::braille::sparkline_braille;
 use crate::ui::buffer::BufferWriter;
@@ -197,10 +198,9 @@ fn render_gpu_lines(state: &dyn ViewState, panel_width: usize, terminal_rows: u1
         return Vec::new();
     }
 
-    let is_apple = detect_apple_silicon(state);
     let ane = show_ane_row(state);
     let npu = show_npu_row(state);
-    let rows = build_rows(state, is_apple, ane, npu);
+    let rows = build_rows(state, ane, npu);
 
     let mut lines: Vec<String> = Vec::with_capacity(rows.len() + 2);
 
@@ -270,12 +270,7 @@ struct SparklineRow {
 // Row construction
 // ---------------------------------------------------------------------------
 
-fn build_rows(
-    state: &dyn ViewState,
-    is_apple: bool,
-    has_ane: bool,
-    has_npu: bool,
-) -> Vec<SparklineRow> {
+fn build_rows(state: &dyn ViewState, has_ane: bool, has_npu: bool) -> Vec<SparklineRow> {
     let mut rows = Vec::with_capacity(6);
     let gpu = state.gpu_info().first();
 
@@ -345,15 +340,11 @@ fn build_rows(
 
     // 4. ANE (Apple Silicon -- always shown regardless of current power)
     if has_ane {
-        let ane_w = state
-            .ane_power_history()
-            .back()
-            .copied()
-            .unwrap_or_else(|| {
-                crate::metrics::gpu_readings::first_ane_power_watts(state.gpu_info()).unwrap_or(0.0)
-            });
+        // The current reading rather than the newest history entry, which is
+        // an old one once the rail stops being read.
+        let ane_w = crate::metrics::gpu_readings::first_ane_power_watts(state.gpu_info());
         let ane_history: Vec<f64> = if state.ane_power_history().is_empty() {
-            vec![ane_w]
+            ane_w.into_iter().collect()
         } else {
             state.ane_power_history().iter().copied().collect()
         };
@@ -370,7 +361,7 @@ fn build_rows(
             label: "ANE",
             short_label: "ANE",
             color: ThemeConfig::accelerator_color(),
-            latest_str: format!("{ane_w:.1}W"),
+            latest_str: format_watts(ane_w),
             min_max_str: scale_badge(ane_rng.0, ane_rng.1),
             history: ane_history,
             range: Some(ane_rng),
@@ -428,9 +419,9 @@ fn build_rows(
     //    is the summed enforced per-GPU limits (package power is summed across
     //    all GPUs), else a nice-rounded peak. The soft min span and grid step
     //    scale with that ceiling.
-    let power_w = package_power(state, is_apple);
+    let power_w = package_power_watts(state.gpu_info());
     let power_history: Vec<f64> = if state.package_power_history().is_empty() {
-        vec![power_w]
+        power_w.into_iter().collect()
     } else {
         state.package_power_history().iter().copied().collect()
     };
@@ -445,7 +436,7 @@ fn build_rows(
         label: "Pkg Power",
         short_label: "Pkg",
         color: ThemeConfig::power_color(),
-        latest_str: format!("{power_w:.1}W"),
+        latest_str: format_watts(power_w),
         min_max_str: scale_badge(power_rng.0, power_rng.1),
         history: power_history,
         range: Some(power_rng),
@@ -685,24 +676,9 @@ fn show_npu_row(_state: &dyn ViewState) -> bool {
     false
 }
 
-fn package_power(state: &dyn ViewState, is_apple: bool) -> f64 {
-    if is_apple {
-        // Apple Silicon: combined CPU+GPU+ANE power from native metrics
-        let power_mw = state
-            .gpu_info()
-            .iter()
-            .filter_map(|gpu| {
-                gpu.detail
-                    .get("combined_power_mw")
-                    .and_then(|s| s.parse::<f64>().ok())
-            })
-            .next()
-            .unwrap_or(0.0);
-        power_mw / 1000.0
-    } else {
-        // NVIDIA / other: sum GPU board power
-        crate::metrics::gpu_readings::total_power_watts(state.gpu_info())
-    }
+/// A power value for the panel, `N/A` when there is no reading.
+fn format_watts(watts: Option<f64>) -> String {
+    watts.map_or_else(|| "N/A".to_string(), |watts| format!("{watts:.1}W"))
 }
 
 // ---------------------------------------------------------------------------
@@ -966,7 +942,7 @@ mod tests {
     fn test_gpu_content_rows_nvidia_with_npu_multirow() {
         let state = make_nvidia_state();
         // Secondary = Mem + Temp + NPU + Pkg = 4 -> ceil(4/2) = 2 compact lines.
-        assert_eq!(build_rows(&state, false, false, true).len(), 5);
+        assert_eq!(build_rows(&state, false, true).len(), 5);
         // Height helper counts NPU only when show_npu_row is true (currently
         // false), so exercise the count via the compact-line arithmetic here:
         // 3 graph + 2 = 5, matching the Apple/NVIDIA multirow height.
@@ -1006,7 +982,7 @@ mod tests {
         assert!(show_dla_row(&state));
         assert_eq!(gpu_content_rows(&state, SHORT_ROWS), without + 1);
 
-        let rows = build_rows(&state, false, false, false);
+        let rows = build_rows(&state, false, false);
         let dla = rows.iter().find(|row| row.label == "DLA").expect("DLA row");
         assert_eq!(dla.latest_str, "12.0%");
         assert_eq!(dla.history, vec![10.0, 12.0]);
@@ -1029,21 +1005,19 @@ mod tests {
     #[test]
     fn test_package_power_apple_silicon() {
         let state = make_apple_silicon_state();
-        let watts = package_power(&state, true);
-        assert!((watts - 12.5).abs() < 0.01);
+        assert_eq!(package_power_watts(&state.gpu_info), Some(12.5));
     }
 
     #[test]
     fn test_package_power_nvidia() {
         let state = make_nvidia_state();
-        let watts = package_power(&state, false);
-        assert!((watts - 320.0).abs() < 0.01);
+        assert_eq!(package_power_watts(&state.gpu_info), Some(320.0));
     }
 
     #[test]
     fn test_build_rows_nvidia() {
         let state = make_nvidia_state();
-        let rows = build_rows(&state, false, false, false);
+        let rows = build_rows(&state, false, false);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].label, "GPU Util");
         assert_eq!(rows[1].label, "GPU Mem");
@@ -1055,7 +1029,7 @@ mod tests {
     #[test]
     fn test_build_rows_apple_silicon() {
         let state = make_apple_silicon_state();
-        let rows = build_rows(&state, true, true, false);
+        let rows = build_rows(&state, true, false);
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].label, "GPU Util");
         assert_eq!(rows[3].label, "ANE");
@@ -1075,10 +1049,28 @@ mod tests {
         assert_eq!(rows[4].min_max_str, "8-18");
     }
 
+    /// Issue #549: with no CPU or ANE reading the rows say so, even though
+    /// the histories still hold older points, and they render when empty.
+    #[test]
+    fn unread_power_rails_show_as_unavailable() {
+        let mut state = make_apple_silicon_state();
+        state.gpu_info[0].detail.remove("combined_power_mw");
+        state.gpu_info[0].ane_utilization = crate::device::types::GPU_METRIC_UNAVAILABLE;
+        for clear in [false, true] {
+            if clear {
+                state.package_power_history.clear();
+                state.ane_power_history.clear();
+            }
+            let panel = render_gpu_lines(&state, 80, 24).join("\n");
+            assert_eq!(panel.matches("N/A").count(), 2, "{panel}");
+            assert!(!panel.contains("0.0W"), "{panel}");
+        }
+    }
+
     #[test]
     fn test_build_rows_with_npu_scaffolding() {
         let state = make_nvidia_state();
-        let rows = build_rows(&state, false, false, true);
+        let rows = build_rows(&state, false, true);
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[3].label, "NPU");
         assert_eq!(rows[4].label, "Pkg Power");
@@ -1198,7 +1190,7 @@ mod tests {
                 .package_power_history
                 .push_back(140.0 + i as f64 * 32.0);
         }
-        let badge = build_rows(&state, false, false, false)
+        let badge = build_rows(&state, false, false)
             .into_iter()
             .find(|row| row.short_label == "Pkg")
             .expect("Pkg row")
