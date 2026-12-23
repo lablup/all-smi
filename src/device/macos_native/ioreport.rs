@@ -214,6 +214,10 @@ mod channel_filter;
 mod pmp_source;
 use pmp_source::PmpSource;
 
+#[path = "ioreport/subscription.rs"]
+mod subscription;
+use subscription::Subscription;
+
 #[cfg(test)]
 #[path = "ioreport/diagnostics.rs"]
 mod diagnostics;
@@ -370,8 +374,8 @@ impl ChannelGroupQuery {
 /// SAFETY: holds an owned (+1 retained) reference to an immutable
 /// CFDictionary that is never released and never mutated after publication.
 /// Immutable CF objects are safe to read concurrently, and the only consumer,
-/// [`IOReport::new`], reads it solely as the source of a
-/// `CFDictionaryCreateMutableCopy`.
+/// [`Subscription::open`], called for the main subscription and for the PMP
+/// one, reads it solely as the source of a `CFDictionaryCreateMutableCopy`.
 struct MergedChannels(CFDictionaryRef);
 
 unsafe impl Send for MergedChannels {}
@@ -1253,8 +1257,7 @@ const MIN_DELTA_WINDOW: std::time::Duration = std::time::Duration::from_millis(5
 
 /// IOReport subscription manager
 pub struct IOReport {
-    subscription: IOReportSubscriptionRef,
-    channels: CFMutableDictionaryRef,
+    subscription: Subscription,
     /// Baseline for the residency delta.
     prev_sample: Option<(CFDictionaryRef, Instant)>,
     /// Per-channel energy baselines, fed by every raw sample taken here.
@@ -1276,49 +1279,16 @@ impl IOReport {
     /// building more than one client over the process's life) pays only for
     /// the subscription itself.
     pub fn new() -> Result<Self, &'static str> {
-        // Borrowed from the process-wide cache, which retains it. Not ours to
-        // release.
-        let merged = merged_channels()?;
-
-        unsafe {
-            // Create mutable copy for subscription. The cached dictionary must
-            // stay pristine, so the subscription always gets its own copy.
-            let count = core_foundation::dictionary::CFDictionaryGetCount(merged) as isize;
-            let channels = core_foundation::dictionary::CFDictionaryCreateMutableCopy(
-                core_foundation::base::kCFAllocatorDefault,
-                count,
-                merged,
-            );
-
-            if channels.is_null() {
-                return Err("Failed to create mutable channel dictionary");
-            }
-
-            // Create subscription
-            let mut subscribed_channels: CFMutableDictionaryRef = ptr::null_mut();
-            let subscription = IOReportCreateSubscription(
-                ptr::null(),
-                channels,
-                &mut subscribed_channels,
-                0,
-                ptr::null(),
-            );
-
-            if subscription.is_null() {
-                CFRelease(channels as *const c_void);
-                return Err("Failed to create IOReport subscription");
-            }
-
-            Ok(Self {
-                subscription,
-                channels,
-                prev_sample: None,
-                energy: EnergyTracker::default(),
-                pmp: PmpSource::default(),
-                cpu_source: None,
-                last_sample_duration: std::time::Duration::ZERO,
-            })
-        }
+        // The description is borrowed from the process-wide cache, which
+        // retains it. Not ours to release.
+        Ok(Self {
+            subscription: Subscription::open(merged_channels()?)?,
+            prev_sample: None,
+            energy: EnergyTracker::default(),
+            pmp: PmpSource::default(),
+            cpu_source: None,
+            last_sample_duration: std::time::Duration::ZERO,
+        })
     }
 
     /// Get a delta sample over the specified duration.
@@ -1459,13 +1429,11 @@ impl IOReport {
     /// tracker sees all of them, in order, and reads its timestamps from raw
     /// samples rather than from a delta.
     fn take_sample(&mut self) -> Result<CFDictionaryRef, &'static str> {
-        // SAFETY: `self.subscription` and `self.channels` are owned by
-        // `self` and stay valid until `Drop`. The returned sample is a +1
-        // reference; ownership passes to the caller, which is responsible
-        // for releasing it (directly, or via `IOReportIterator`'s `Drop`).
+        // The returned sample is a +1 reference; ownership passes to the
+        // caller, which is responsible for releasing it (directly, or via
+        // `IOReportIterator`'s `Drop`).
         let started = Instant::now();
-        let sample =
-            unsafe { IOReportCreateSamples(self.subscription, self.channels, ptr::null()) };
+        let sample = self.subscription.sample();
         self.last_sample_duration = started.elapsed();
         if sample.is_null() {
             return Err("Failed to create IOReport sample");
@@ -1489,16 +1457,13 @@ impl IOReport {
 
 impl Drop for IOReport {
     fn drop(&mut self) {
-        unsafe {
-            if let Some((prev, _)) = self.prev_sample.take()
-                && !prev.is_null()
-            {
-                CFRelease(prev as *const c_void);
-            }
-            if !self.channels.is_null() {
-                CFRelease(self.channels as *const c_void);
-            }
-            // Note: subscription cleanup is handled by the system
+        if let Some((prev, _)) = self.prev_sample.take()
+            && !prev.is_null()
+        {
+            // SAFETY: the baseline is an owned (+1) sample, taken out of
+            // `self` so it is released exactly once. The subscriptions release
+            // themselves.
+            unsafe { CFRelease(prev as *const c_void) };
         }
     }
 }
@@ -1830,7 +1795,8 @@ mod tests {
             return;
         };
         assert_ne!(
-            report.channels as CFDictionaryRef, cached,
+            report.subscription.channels(),
+            cached,
             "a subscription must not hold the cached dictionary itself"
         );
     }
@@ -1846,10 +1812,9 @@ mod tests {
         let Ok(second) = IOReport::new() else {
             return;
         };
-        assert!(!first.channels.is_null());
-        assert!(!second.channels.is_null());
         assert_ne!(
-            first.channels, second.channels,
+            first.subscription.channels(),
+            second.subscription.channels(),
             "each subscription needs its own channel dictionary"
         );
     }

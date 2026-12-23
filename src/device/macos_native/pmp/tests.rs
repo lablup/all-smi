@@ -127,7 +127,7 @@ fn bucket_names_parse_as_upper_bounds_in_watts() {
     assert_eq!(parse_bucket_watts("  0.250W"), Some(0.25));
     assert_eq!(parse_bucket_watts("  64W"), Some(64.0));
     for bad in [
-        "", "W", "2", "2mW", "-2W", "0W", "NaNW", "infW", "IDLE", "2W 4W",
+        "", "W", "2", "2mW", "-2W", "0W", "NaNW", "infW", "IDLE", "2W 4W", "10001W", "1e308W",
     ] {
         assert_eq!(parse_bucket_watts(bad), None, "{bad:?}");
     }

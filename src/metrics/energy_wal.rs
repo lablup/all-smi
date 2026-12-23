@@ -236,6 +236,17 @@ impl WalReplayIndex {
         self.entries.len()
     }
 
+    /// The totals no live device has claimed yet, as WAL records.
+    fn unclaimed(&self) -> impl Iterator<Item = WalRecord> + '_ {
+        self.entries
+            .iter()
+            .map(|(&(host_hash, device_hash), &joules)| WalRecord {
+                host_hash,
+                device_hash,
+                joules,
+            })
+    }
+
     /// If `key` matches a replayed `(host_hash, device_hash)` pair,
     /// seed the integrator's lifetime counter for that key with the
     /// WAL's accumulated Joules and remove the matched entry so a
@@ -249,6 +260,24 @@ impl WalReplayIndex {
             return joules;
         }
         0.0
+    }
+}
+
+/// One record of a compacted WAL: a device's lifetime total.
+#[derive(Clone, Copy, Debug)]
+struct WalRecord {
+    host_hash: u64,
+    device_hash: u64,
+    joules: f64,
+}
+
+impl WalRecord {
+    fn new(key: &EnergyKey, joules: f64) -> Self {
+        Self {
+            host_hash: key.host_hash(),
+            device_hash: key.device_hash(),
+            joules,
+        }
     }
 }
 
@@ -428,26 +457,32 @@ thread_local! {
 /// of every device, and any deltas integrated since the cycle's first
 /// drain.
 ///
+/// The totals include the replayed ones no device has claimed yet. A device
+/// claims its total with its first sample, and one that has not had a power
+/// reading since the restart may still get one: on Apple Silicon the CPU and
+/// the chassis can go without for days (issue #549). Dropping their records
+/// here would restart their counters from zero.
+///
 /// The second drain is what keeps the WAL exact. The lifetime totals
 /// already include those late deltas, so leaving them pending would write
 /// them again on the next cycle, on top of the compacted record, and a
 /// replay would count them twice. The caller writes them only if the
 /// compaction fails and the old file stays in place.
 #[cfg(feature = "cli")]
-#[allow(clippy::type_complexity)]
 async fn compaction_snapshot(
     shared_state: &std::sync::Arc<tokio::sync::RwLock<crate::app_state::AppState>>,
-) -> (Vec<(EnergyKey, f64)>, Vec<(EnergyKey, f64)>) {
+) -> (Vec<(EnergyKey, f64)>, Vec<WalRecord>) {
     #[cfg(test)]
     LIFETIME_SNAPSHOTS.with(|count| count.set(count.get() + 1));
 
     let mut state = shared_state.write().await;
     let late_deltas = state.energy.integrator_mut().drain_wal_deltas();
-    let lifetime: Vec<(EnergyKey, f64)> = state
+    let lifetime: Vec<WalRecord> = state
         .energy
         .integrator()
         .iter_stats()
-        .map(|s| (s.key.clone(), s.lifetime_joules))
+        .map(|s| WalRecord::new(s.key, s.lifetime_joules))
+        .chain(state.energy_wal_replay.unclaimed())
         .collect();
     (late_deltas, lifetime)
 }
@@ -502,8 +537,8 @@ async fn flush_cycle(
         let fsync_result = w.flush_and_fsync();
 
         // Size-triggered compaction: rewrite the WAL with exactly one
-        // record per live device so a long-running process does not
-        // grow the file indefinitely.
+        // record per device so a long-running process does not grow the
+        // file indefinitely.
         let should_compact = match fs::metadata(&wal_path_owned) {
             Ok(meta) => meta.len() > WAL_MAX_BYTES,
             Err(_) => false,
@@ -569,7 +604,7 @@ async fn flush_cycle(
 fn compact_wal(
     old_writer: WalWriter,
     wal_path: &Path,
-    lifetime_snapshot: &[(EnergyKey, f64)],
+    lifetime_snapshot: &[WalRecord],
 ) -> Result<WalWriter, (WalWriter, io::Error)> {
     let resolved = expand_tilde(wal_path);
     let tmp_path = {
@@ -592,8 +627,8 @@ fn compact_wal(
 
     let write_and_rename = || -> io::Result<()> {
         let mut tmp = WalWriter::open(&tmp_path)?;
-        for (key, joules) in lifetime_snapshot {
-            tmp.write_record(key.host_hash(), key.device_hash(), *joules)?;
+        for record in lifetime_snapshot {
+            tmp.write_record(record.host_hash, record.device_hash, record.joules)?;
         }
         tmp.flush_and_fsync()?;
         drop(tmp);
@@ -950,7 +985,7 @@ mod tests {
         }
         let writer = WalWriter::open(&path).unwrap();
         let live_key = EnergyKey::gpu("host-a", "uuid-0");
-        let snapshot = vec![(live_key.clone(), 5_000.0)];
+        let snapshot = [WalRecord::new(&live_key, 5_000.0)];
         let new_writer = compact_wal(writer, &path, &snapshot).expect("compaction succeeds");
         drop(new_writer);
 

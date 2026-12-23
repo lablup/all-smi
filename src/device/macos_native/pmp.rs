@@ -67,6 +67,11 @@ const TICKS_PER_SECOND: f64 = 4390.0;
 /// Matches the residency delta's own minimum.
 const MIN_WINDOW_NS: u64 = 50_000_000;
 
+/// Highest bucket bound taken for a power, in watts. The widest histogram
+/// recorded ends at 64 W; a label far beyond any CPU cluster is not a bound,
+/// and one near `f64::MAX` would overflow the midpoint into a NaN reading.
+const MAX_BUCKET_WATTS: f64 = 10_000.0;
+
 /// Whether a `PMP*` / `Energy` channel is a CPU cluster or its SRAM.
 ///
 /// Exact names of the recorded chips: `EACC`, `PACC`, or `MACC` with an
@@ -106,7 +111,7 @@ struct Histogram {
 /// A bucket's upper bound in watts from its state name, such as `  0.250W`.
 fn parse_bucket_watts(label: &str) -> Option<f64> {
     let watts: f64 = label.trim().strip_suffix('W')?.trim_end().parse().ok()?;
-    (watts.is_finite() && watts > 0.0).then_some(watts)
+    (watts > 0.0 && watts <= MAX_BUCKET_WATTS).then_some(watts)
 }
 
 /// Pair every state with its bucket midpoint. `None` when there are no states

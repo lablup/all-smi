@@ -174,13 +174,10 @@ fn ioreport_cpu_source_diagnostics() {
     }
 
     let main = sample_cost(|| {
-        // SAFETY: both pointers are owned by `report`; the +1 sample is
-        // null-checked and released here.
-        unsafe {
-            let sample = IOReportCreateSamples(report.subscription, report.channels, ptr::null());
-            if !sample.is_null() {
-                CFRelease(sample as *const c_void);
-            }
+        let sample = report.subscription.sample();
+        if !sample.is_null() {
+            // SAFETY: the +1 sample just taken, released once.
+            unsafe { CFRelease(sample as *const c_void) };
         }
     });
     println!("# main subscription sample: {main}");

@@ -81,53 +81,20 @@ fn is_rail_candidate(name: &str) -> bool {
 }
 
 /// A subscription to every `Energy Model` channel, with no filter.
-struct UnfilteredEnergy {
-    subscription: IOReportSubscriptionRef,
-    channels: CFMutableDictionaryRef,
-}
+struct UnfilteredEnergy(Subscription);
 
 impl UnfilteredEnergy {
     /// Subscribe to every channel `description` lists. Borrows `description`;
     /// the caller still owns and releases it.
     fn open(description: CFDictionaryRef) -> Option<Self> {
-        if description.is_null() {
-            return None;
-        }
-        // SAFETY: `description` is a live dictionary the caller keeps alive
-        // for this call. The mutable copy is +1 and owned by the returned
-        // value, which releases it in `Drop`; on the failure path it is
-        // released here. The subscription is handled like `IOReport::new`'s.
-        unsafe {
-            let count = core_foundation::dictionary::CFDictionaryGetCount(description) as isize;
-            let channels = core_foundation::dictionary::CFDictionaryCreateMutableCopy(
-                core_foundation::base::kCFAllocatorDefault,
-                count,
-                description,
-            );
-            if channels.is_null() {
-                return None;
-            }
-            let mut subscribed: CFMutableDictionaryRef = ptr::null_mut();
-            let subscription =
-                IOReportCreateSubscription(ptr::null(), channels, &mut subscribed, 0, ptr::null());
-            if subscription.is_null() {
-                CFRelease(channels as *const c_void);
-                return None;
-            }
-            Some(Self {
-                subscription,
-                channels,
-            })
-        }
+        Subscription::open(description).ok().map(Self)
     }
 
     /// One raw sample: when it was taken, and every rail-candidate channel
     /// in it with its value and publication timestamp.
     fn sample(&self) -> Option<(u64, Vec<EnergyObservation>)> {
-        // SAFETY: both pointers are owned by `self` and valid until `Drop`.
         // The sample is +1, read while alive, and released once below.
-        let sample =
-            unsafe { IOReportCreateSamples(self.subscription, self.channels, ptr::null()) };
+        let sample = self.0.sample();
         if sample.is_null() {
             return None;
         }
@@ -148,13 +115,6 @@ impl UnfilteredEnergy {
             .collect();
         unsafe { CFRelease(sample as *const c_void) };
         Some((observed_at_ns, observations))
-    }
-}
-
-impl Drop for UnfilteredEnergy {
-    fn drop(&mut self) {
-        // SAFETY: `channels` is the +1 copy made in `open`, released once.
-        unsafe { CFRelease(self.channels as *const c_void) };
     }
 }
 

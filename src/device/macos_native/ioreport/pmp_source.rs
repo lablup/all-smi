@@ -24,15 +24,12 @@
 //! without the groups pays the enumeration once per process.
 
 use super::{
-    ChannelGroupQuery, IOReportCreateSamples, IOReportCreateSubscription, IOReportIterator,
-    IOReportMergeChannels, IOReportSubscriptionRef, MergedChannels, get_cfstring_refs, mach_now_ns,
-    spawn_channel_query,
+    ChannelGroupQuery, IOReportIterator, IOReportMergeChannels, MergedChannels, Subscription,
+    get_cfstring_refs, mach_now_ns, spawn_channel_query,
 };
 use crate::device::macos_native::pmp::{HistogramObservation, PmpTracker, is_cpu_cluster_channel};
 use core_foundation::base::CFRelease;
-use core_foundation::dictionary::{
-    CFDictionaryCreateMutableCopy, CFDictionaryRef, CFMutableDictionaryRef,
-};
+use core_foundation::dictionary::CFDictionaryRef;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::OnceLock;
@@ -92,40 +89,17 @@ fn enumerate_channels() -> Option<MergedChannels> {
 
 /// An open subscription to the CPU cluster histograms.
 pub(super) struct OpenPmp {
-    subscription: IOReportSubscriptionRef,
-    channels: CFMutableDictionaryRef,
+    subscription: Subscription,
     tracker: PmpTracker,
 }
 
 impl OpenPmp {
     fn open() -> Option<Self> {
         let MergedChannels(merged) = PMP_CHANNELS.get_or_init(enumerate_channels).as_ref()?;
-        // SAFETY: `merged` is owned by the process-wide cache and never
-        // released or mutated; the subscription gets its own mutable copy,
-        // owned by the returned value and released in `Drop`, or here when
-        // the subscription fails.
-        unsafe {
-            let channels = CFDictionaryCreateMutableCopy(
-                core_foundation::base::kCFAllocatorDefault,
-                0,
-                *merged,
-            );
-            if channels.is_null() {
-                return None;
-            }
-            let mut subscribed: CFMutableDictionaryRef = ptr::null_mut();
-            let subscription =
-                IOReportCreateSubscription(ptr::null(), channels, &mut subscribed, 0, ptr::null());
-            if subscription.is_null() {
-                CFRelease(channels as *const c_void);
-                return None;
-            }
-            Some(Self {
-                subscription,
-                channels,
-                tracker: PmpTracker::default(),
-            })
-        }
+        Some(Self {
+            subscription: Subscription::open(*merged).ok()?,
+            tracker: PmpTracker::default(),
+        })
     }
 
     /// Take one raw sample and track it. Returns how long the call took.
@@ -140,11 +114,9 @@ impl OpenPmp {
     /// which clears the tracker's reading.
     pub(super) fn read(&self) -> (Duration, u64, Vec<HistogramObservation>) {
         let started = Instant::now();
-        // SAFETY: both pointers are owned by `self` and valid until `Drop`.
-        // The result is a +1 dictionary whose ownership moves into the
-        // iterator below, which releases it; null is handled there too.
-        let sample =
-            unsafe { IOReportCreateSamples(self.subscription, self.channels, ptr::null()) };
+        // A +1 dictionary whose ownership moves into the iterator below,
+        // which releases it; null is handled there too.
+        let sample = self.subscription.sample();
         let took = started.elapsed();
         let observed_at_ns = mach_now_ns();
         let histograms = IOReportIterator::new(sample)
@@ -155,14 +127,6 @@ impl OpenPmp {
             })
             .collect();
         (took, observed_at_ns, histograms)
-    }
-}
-
-impl Drop for OpenPmp {
-    fn drop(&mut self) {
-        // SAFETY: `channels` is the +1 copy made in `open`, released once.
-        // The subscription is left to the system, as `IOReport`'s is.
-        unsafe { CFRelease(self.channels as *const c_void) };
     }
 }
 

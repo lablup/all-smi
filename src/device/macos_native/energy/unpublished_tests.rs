@@ -164,6 +164,37 @@ fn slow_polling_of_a_live_counter_still_reads() {
     }
 }
 
+/// A driver that keeps stamping a CPU counter it no longer fills. The CPU
+/// taking the sample draws power, so that is no reading, and another source is
+/// needed. For the ANE the same spans are an idle block at 0 W.
+#[test]
+fn a_cpu_counter_stamped_without_moving_has_no_reading() {
+    let mut tracker = EnergyTracker::default();
+    for tick in 0..5u64 {
+        let now = T0 + tick * 2 * SEC;
+        tracker.observe_sample(now, [cpu(9_000, now), obs("ANE0", "mJ", 7, Some(now))]);
+        assert_eq!(tracker.readings().cpu, None, "tick {tick}");
+        assert_eq!(tracker.cpu_rail_is_quiet(), tick > 0, "tick {tick}");
+    }
+    assert_watts(tracker.readings().ane, 0.0);
+
+    // It moves again: the first span with energy is a reading.
+    let now = T0 + 10 * SEC;
+    tracker.observe_sample(now, [cpu(17_000, now)]);
+    assert_watts(tracker.readings().cpu, 4.0);
+    assert!(!tracker.cpu_rail_is_quiet());
+
+    // One idle die of two is still a sum.
+    let mut dies = EnergyTracker::default();
+    for tick in 0..2u64 {
+        let now = T0 + tick * 2 * SEC;
+        let die1 = obs("DIE_1_CPU Energy", "mJ", 5, Some(now));
+        dies.observe_sample(now, [die0(tick as i64 * 8_000, now), die1]);
+    }
+    assert_watts(dies.readings().cpu, 4.0);
+    assert!(!dies.cpu_rail_is_quiet());
+}
+
 /// The ~2 s cadence, including split publications whose tail lands 0.05 ms
 /// later, must neither lose the reading nor call the rail quiet.
 #[test]

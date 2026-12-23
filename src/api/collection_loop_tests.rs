@@ -268,7 +268,8 @@ async fn metrics_body_is_rendered_once_per_tick_not_per_scrape() {
 fn unread_power_does_not_advance_the_energy_counters() {
     let mut state = AppState::new();
     state.energy = EnergyAccountant::new(Duration::from_millis(1));
-    for watts in [Some(60.0), None, Some(60.0)] {
+    // Two polls without a reading, further apart than the gap threshold.
+    for watts in [Some(60.0), None, None, Some(60.0)] {
         let cpu = CpuInfo {
             power_consumption: watts,
             ..CpuInfo::test_default()

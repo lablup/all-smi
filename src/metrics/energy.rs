@@ -47,7 +47,9 @@
 //!   counted. Nothing was dropped here, the device answered that it does not
 //!   know its power, and on Apple Silicon that can last for hours (issue
 //!   #549), which the rule above would charge at the last reading in one
-//!   step. Collectors report this through
+//!   step. The time runs from the first poll without a reading, so one such
+//!   poll is bridged like a missed one whatever the poll interval. Collectors
+//!   report this through
 //!   [`PowerIntegrator::record_absence`] for CPU and chassis power; a GPU
 //!   without a reading is still bridged like a missed poll.
 //! - Either power reading is `NaN`, infinite, or negative: that
@@ -197,8 +199,10 @@ impl EnergyKey {
 #[derive(Clone, Copy, Debug)]
 struct DeviceState {
     last_sample: Option<Sample>,
-    /// The device has been polled without a reading for longer than the gap
-    /// threshold since `last_sample` (see [`PowerIntegrator::record_absence`]).
+    /// First poll without a reading since `last_sample`.
+    absent_since: Option<Instant>,
+    /// Polls have gone without a reading for longer than the gap threshold
+    /// (see [`PowerIntegrator::record_absence`]).
     unread: bool,
     session_joules: f64,
     lifetime_joules: f64,
@@ -217,6 +221,7 @@ impl Default for DeviceState {
     fn default() -> Self {
         Self {
             last_sample: None,
+            absent_since: None,
             unread: false,
             session_joules: 0.0,
             lifetime_joules: 0.0,
@@ -292,6 +297,7 @@ impl PowerIntegrator {
         // `dt`) but contributes zero Joules for this window.
         let sanitized_now = sanitize_power(watts);
 
+        state.absent_since = None;
         let after_absence = std::mem::take(&mut state.unread);
         let Some(prev) = state.last_sample.filter(|_| !after_absence) else {
             // First observation, or the first one after a long absence:
@@ -342,17 +348,19 @@ impl PowerIntegrator {
 
     /// Note that a device was polled at `t` and had no power reading.
     ///
-    /// Once that has lasted longer than the gap threshold, the time is left
-    /// out of the totals: the next sample starts a new span instead of
-    /// charging the last reading for the whole gap (module docs, "Gap
-    /// handling"). A shorter absence changes nothing, and neither does one
-    /// for a device that has never reported.
+    /// Once polls have gone without a reading for longer than the gap
+    /// threshold, the time is left out of the totals: the next sample starts
+    /// a new span instead of charging the last reading for the whole gap
+    /// (module docs, "Gap handling"). A shorter absence changes nothing, and
+    /// neither does one for a device that has never reported.
+    ///
+    /// The absence is measured between polls that had no reading, not from
+    /// the last sample. With a poll interval above the threshold, the latter
+    /// would discard two whole intervals for a single failed read.
     pub fn record_absence(&mut self, key: &EnergyKey, t: Instant) {
-        if let Some(state) = self.devices.get_mut(key)
-            && let Some(last) = state.last_sample
-            && t.saturating_duration_since(last.t) > self.gap_interpolate
-        {
-            state.unread = true;
+        if let Some(state) = self.devices.get_mut(key) {
+            let since = *state.absent_since.get_or_insert(t);
+            state.unread |= t.saturating_duration_since(since) > self.gap_interpolate;
         }
     }
 
@@ -680,6 +688,50 @@ mod tests {
         // The sample after the absence starts the next span.
         integ.record_sample(key.clone(), at(3_615), 60.0);
         assert!((integ.lifetime_joules(&key) - 720.0).abs() < 1e-9);
+    }
+
+    /// One failed read is bridged at any poll interval. Measured from the last
+    /// sample, a 60 s poll would lose both intervals around it, 12 kJ here.
+    #[test]
+    fn a_single_absence_is_bridged_at_a_slow_poll() {
+        let mut integ = PowerIntegrator::new(Duration::from_secs(10));
+        let key = EnergyKey::chassis("node");
+        let origin = Instant::now();
+        let at = |secs| origin + Duration::from_secs(secs);
+
+        integ.record_sample(key.clone(), at(0), 100.0);
+        integ.record_absence(&key, at(60));
+        integ.record_sample(key.clone(), at(120), 100.0);
+        assert!((integ.lifetime_joules(&key) - 12_000.0).abs() < 1e-9);
+
+        // Each absence is measured on its own, and two polls in a row
+        // without a reading are longer than the threshold.
+        integ.record_absence(&key, at(180));
+        integ.record_absence(&key, at(240));
+        integ.record_sample(key.clone(), at(300), 100.0);
+        assert!((integ.lifetime_joules(&key) - 12_000.0).abs() < 1e-9);
+    }
+
+    /// Two rows can share a key: hosts reporting the same name. The one
+    /// without a reading must not stop the other's energy, in either order.
+    #[test]
+    fn an_absent_row_does_not_stop_another_row_under_the_same_key() {
+        for absent_first in [true, false] {
+            let mut integ = PowerIntegrator::new(Duration::from_secs(10));
+            let key = EnergyKey::cpu("same-name");
+            let origin = Instant::now();
+            for poll in 0..5 {
+                let t = origin + Duration::from_secs(60 * poll);
+                if absent_first {
+                    integ.record_absence(&key, t);
+                }
+                integ.record_sample(key.clone(), t, 10.0);
+                if !absent_first {
+                    integ.record_absence(&key, t);
+                }
+            }
+            assert!((integ.lifetime_joules(&key) - 2_400.0).abs() < 1e-9);
+        }
     }
 
     #[test]

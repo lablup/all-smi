@@ -400,7 +400,8 @@ mod tests {
         state.energy = EnergyAccountant::new(Duration::from_millis(1));
         state.is_local_mode = true;
         let aggregator = DataAggregator::new();
-        for watts in [Some(60.0), None, Some(60.0)] {
+        // Two polls without a reading, further apart than the gap threshold.
+        for watts in [Some(60.0), None, None, Some(60.0)] {
             state.gpu_info = vec![apple(None)];
             if watts.is_none() {
                 state.gpu_info[0].power_consumption = crate::device::types::GPU_METRIC_UNAVAILABLE;

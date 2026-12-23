@@ -70,7 +70,9 @@
 //! publication after a gap carries the whole gap: on an M1 Ultra one landed
 //! with 891922 mJ over about 64 s after a 60 s freeze. That is an average
 //! over the gap, not a current reading, so it only restarts the baseline and
-//! the next publication closes the first usable span.
+//! the next publication closes the first usable span. A CPU rail that is
+//! stamped but does not move has no reading either
+//! ([`EnergyTracker::readings`]).
 //!
 //! `GPU Energy` is exempt. The AGX driver stamps it itself, whether or not
 //! anyone privileged is listening, so a rail that has it always reads: 0 W
@@ -535,12 +537,26 @@ impl EnergyTracker {
 
     /// Power per rail as of the most recent sample. A rail without a current
     /// reading is `None` (see [`EnergyReadings`]).
+    ///
+    /// A CPU rail of exactly 0 W is no reading either. The CPU taking the
+    /// sample draws power, so a counter that is stamped again without having
+    /// moved is not being filled.
     pub fn readings(&self) -> EnergyReadings {
+        let rails = self.rails();
+        EnergyReadings {
+            cpu: rails.cpu.filter(|watts| *watts > 0.0),
+            ..rails
+        }
+    }
+
+    /// The latest sample's channels summed into rails, as they are.
+    fn rails(&self) -> EnergyReadings {
         sum_rails(self.latest().map(|(name, state)| (name, state.watts)))
     }
 
     /// Whether the CPU rail needs another source: the latest sample has no
-    /// CPU channel, or one feeding the rail is not publishing.
+    /// CPU channel, one feeding the rail is not publishing, or the rail does
+    /// not move although it is stamped (see [`EnergyTracker::readings`]).
     ///
     /// Stays false at startup while a fresh counter waits for its first span,
     /// and turns true a few seconds before a held reading expires.
@@ -551,7 +567,9 @@ impl EnergyTracker {
             .filter(|(name, _)| classify_energy_channel(name) == Some(EnergyRail::Cpu))
             .filter(|(name, _)| !has_package || *name == PACKAGE_CPU_ENERGY)
             .peekable();
-        feeding.peek().is_none() || feeding.any(|(_, state)| state.is_quiet())
+        feeding.peek().is_none()
+            || feeding.any(|(_, state)| state.is_quiet())
+            || self.rails().cpu == Some(0.0)
     }
 
     /// The channels of the most recent sample.

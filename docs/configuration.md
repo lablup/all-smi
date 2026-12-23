@@ -90,7 +90,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 | `currency` | string | `"USD"` | `ALL_SMI_ENERGY_CURRENCY` | Currency symbol shown in the TUI. |
 | `show_cost` | bool | `true` | `ALL_SMI_ENERGY_SHOW_COST` | Toggle cost column in the TUI. |
 | `wal_path` | string | platform cache dir + `all-smi/energy-wal.bin` ([cache paths](#cache-paths)) | `ALL_SMI_ENERGY_WAL_PATH` | Path to the energy write-ahead log for persistent kWh accumulation. Operator overrides support `~` expansion; when unset, the platform cache directory is used. |
-| `gap_interpolate_seconds` | integer | `10` | `ALL_SMI_ENERGY_GAP_INTERPOLATE_SECONDS` | Max gap (1–3600 s) to interpolate across when the WAL has a hole. |
+| `gap_interpolate_seconds` | integer | `10` | `ALL_SMI_ENERGY_GAP_INTERPOLATE_SECONDS` | Max gap (1–3600 s) between two power samples to interpolate across; a longer one is charged at the last reading. CPU and chassis time that was polled without a power reading for longer than this is not counted. |
 | `wal_enabled` | bool | `true` | `ALL_SMI_ENERGY_WAL_ENABLED` | Enable the WAL. Disable in read-only container environments. |
 
 **`[display]`** — reserved TUI settings

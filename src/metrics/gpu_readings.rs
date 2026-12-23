@@ -65,24 +65,31 @@ pub fn package_power_watts(gpus: &[GpuInfo]) -> Option<f64> {
     if !has_apple_silicon(gpus) {
         return Some(total_power_watts(gpus));
     }
-    gpus.iter()
-        .find_map(|gpu| gpu.detail.get("combined_power_mw")?.parse::<f64>().ok())
-        .map(|mw| mw / 1000.0)
+    gpus.iter().find_map(combined_power_watts)
+}
+
+/// The CPU + GPU + ANE total an Apple Silicon row carries, in watts.
+///
+/// The text can come from another host or from a recording, so anything that
+/// is not a power is no reading.
+fn combined_power_watts(gpu: &GpuInfo) -> Option<f64> {
+    let mw: f64 = gpu.detail.get("combined_power_mw")?.parse().ok()?;
+    (mw.is_finite() && mw >= 0.0).then_some(mw / 1000.0)
 }
 
 /// The one power figure of a view: this host's package locally, the cluster's
 /// total otherwise. `None` when the local package has no reading.
 ///
-/// A cluster falls back to the sum of the GPU readings, because the rows
-/// scraped from a remote Apple Silicon endpoint carry no package total. Those
-/// of a replayed local recording do.
+/// A cluster adds up its rows, each at its package total when it carries one
+/// and at its GPU power otherwise. Rows scraped from a remote Apple Silicon
+/// endpoint carry none; those collected over SSH and those of a replayed
+/// local recording do.
 pub fn view_power_watts(gpus: &[GpuInfo], is_local_mode: bool) -> Option<f64> {
-    let package = package_power_watts(gpus);
     if is_local_mode {
-        package
-    } else {
-        package.or_else(|| Some(total_power_watts(gpus)))
+        return package_power_watts(gpus);
     }
+    let watts = |gpu| combined_power_watts(gpu).or_else(|| gpu.power_consumption_reading());
+    Some(gpus.iter().filter_map(watts).sum())
 }
 
 /// Use the GPUs' total power as the chassis power when the chassis reader
@@ -281,6 +288,31 @@ pub(crate) mod tests {
                 view_power_watts(&[gpu(10.0, 40, 300.0)], local),
                 Some(300.0)
             );
+        }
+    }
+
+    /// One host's package is not the cluster's: rows collected over SSH carry
+    /// their own totals, next to rows that only have GPU power.
+    #[test]
+    fn view_power_adds_up_every_row_of_a_cluster() {
+        let cluster = [
+            apple(Some("12500")),
+            apple(Some("7500")),
+            apple(None),
+            gpu(10.0, 40, 300.0),
+            unavailable(),
+        ];
+        assert_eq!(view_power_watts(&cluster, false), Some(323.0));
+        assert_eq!(view_power_watts(&[], false), Some(0.0));
+    }
+
+    /// `detail` text from another host or a recording is not trusted.
+    #[test]
+    fn a_malformed_package_total_is_no_reading() {
+        for text in ["NaN", "inf", "-5", "1e999", "12 W", ""] {
+            let row = [apple(Some(text))];
+            assert_eq!(package_power_watts(&row), None, "{text:?}");
+            assert_eq!(view_power_watts(&row, false), Some(3.0), "{text:?}");
         }
     }
 
