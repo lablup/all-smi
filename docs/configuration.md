@@ -145,7 +145,7 @@ These variables have no config-file key; they also apply when all-smi is used as
 
 The platform cache directory is `$XDG_CACHE_HOME` (or `~/.cache`) on Linux, `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows. Record output, the energy WAL, and users-CSV exports use this location consistently when no explicit path is configured.
 
-If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it. Give each all-smi instance its own `wal_path`.
+If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it. Give each all-smi instance its own `wal_path`: two running instances sharing one is unsupported and can corrupt records on Unix. On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence.
 
 ### SSH settings
 

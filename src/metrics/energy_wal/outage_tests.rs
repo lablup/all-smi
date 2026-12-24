@@ -26,8 +26,8 @@ use tokio::sync::RwLock;
 
 use super::faults::{self, Fault};
 use super::{
-    Cycle, RECORD_LEN, WAL_MAX_BYTES, WalReplayIndex, WalSession, WalWriter, flush_cycle,
-    replace_wal, replay_at_startup, replay_from_path, spawn_wal_flush_task,
+    Cycle, LATE_DELTAS, MAX_REPLAY_RECORDS, RECORD_LEN, WAL_MAX_BYTES, WalReplayIndex, WalSession,
+    WalWriter, flush_cycle, replace_wal, replay_at_startup, replay_from_path, spawn_wal_flush_task,
 };
 use crate::app_state::AppState;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator};
@@ -117,7 +117,9 @@ fn make_compaction_due(path: &Path) {
         .write(true)
         .open(path)
         .unwrap();
-    file.set_len(WAL_MAX_BYTES + RECORD_LEN as u64).unwrap();
+    // Whole records, so that opening the file does not have to pad it.
+    let records = WAL_MAX_BYTES / RECORD_LEN as u64 + 1;
+    file.set_len(records * RECORD_LEN as u64).unwrap();
 }
 
 fn len(path: &Path) -> u64 {
@@ -339,7 +341,7 @@ async fn a_failed_rename_keeps_the_old_file_and_every_delta() {
 /// snapshot is drained with the snapshot. If the compaction fails before the
 /// rename, that delta is in neither file and must still be written. After the
 /// rename it is in the compacted file and must not be written again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "current_thread")]
 async fn late_deltas_are_written_exactly_once() {
     for (failed_renames, failed_reopens) in [(1, 0), (1, 1), (0, 0), (0, 1)] {
         let case = format!("{failed_renames} failed renames, {failed_reopens} failed reopens");
@@ -352,10 +354,12 @@ async fn late_deltas_are_written_exactly_once() {
 
         // Queue the sample behind the cycle's first drain: this reader keeps
         // the drain waiting, the sample's writer waits next in line, and the
-        // snapshot of the compaction comes after both.
+        // snapshot of the compaction comes after both. With one thread, a
+        // yield runs each new task up to the lock.
         let gate = meter.state.clone().read_owned().await;
         faults::inject(&path, Fault::Rename, failed_renames);
         faults::inject(&path, Fault::Open, failed_reopens);
+        let late_before = LATE_DELTAS.get();
         let cycle = {
             let (meter, path) = (meter.clone(), path.clone());
             tokio::spawn(async move {
@@ -363,15 +367,16 @@ async fn late_deltas_are_written_exactly_once() {
                 session
             })
         };
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
         let late = {
             let meter = meter.clone();
             tokio::spawn(async move { meter.add_1000_joules(2).await })
         };
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
         drop(gate);
         late.await.unwrap();
         let mut session = cycle.await.unwrap();
+        assert_eq!(LATE_DELTAS.get() - late_before, 1, "{case}");
         assert_eq!(faults::remaining(&path, Fault::Rename), 0, "{case}");
         assert_eq!(faults::remaining(&path, Fault::Open), 0, "{case}");
         assert_eq!(session.writer.is_some(), failed_reopens == 0, "{case}");
@@ -485,7 +490,7 @@ async fn records_another_process_added_during_an_outage_are_not_compacted_away()
     let dir = tempfile::tempdir().unwrap();
     let path = wal_in(&dir);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
-    let replayed_len = meter.state.read().await.energy_wal_replay.file_len();
+    let replayed_len = meter.state.read().await.energy_wal_replay.known_len();
     assert_eq!(replayed_len, Some(0));
     let mut session = WalSession::new(replayed_len);
 
@@ -503,6 +508,202 @@ async fn records_another_process_added_during_an_outage_are_not_compacted_away()
     drop(session);
     assert_eq!(replayed(&path, &earlier_key()), 700.0);
     assert_eq!(replayed(&path, &key()), 3_000.0);
+}
+
+/// The same after a compaction whose reopen failed: this process then knows
+/// the length of the compacted file.
+#[tokio::test(flavor = "current_thread")]
+async fn records_added_after_a_compaction_without_a_reopen_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    faults::inject(&path, Fault::Open, 1);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_none());
+    assert!(is_compacted(&path));
+
+    append_earlier(&path, 700.0);
+    make_compaction_due(&path);
+    meter.add_1000_joules(2).await;
+    meter.flush(&mut session, &path).await;
+    drop(session);
+    assert_eq!(replayed(&path, &earlier_key()), 700.0);
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+}
+
+/// Records added between the startup replay and the first open are not in
+/// the totals either.
+#[tokio::test(flavor = "current_thread")]
+async fn the_flush_task_checks_the_file_against_what_was_replayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    append_earlier(&path, 100.0);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    append_earlier(&path, 700.0);
+    make_compaction_due(&path);
+    run_flush_task_past_a_cycle(&meter, &path).await;
+    assert_eq!(replayed(&path, &earlier_key()), 800.0);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+/// A library caller that never replayed the file, or kept the default index
+/// after a failure, does not have its totals.
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_that_was_never_replayed_is_not_compacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    append_earlier(&path, 700.0);
+    make_compaction_due(&path);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    run_flush_task_past_a_cycle(&meter, &path).await;
+    assert_eq!(replayed(&path, &earlier_key()), 700.0);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+/// Run the flush task until a periodic cycle, which would compact, is over.
+async fn run_flush_task_past_a_cycle(meter: &Meter, path: &Path) {
+    meter.add_1000_joules(1).await;
+    let task = spawn_wal_flush_task(meter.state.clone(), path.to_path_buf(), TICK);
+    let before = len(path);
+    wait_until("a cycle wrote", || len(path) != before).await;
+    task.shutdown().await;
+}
+
+/// A large file is read to the end. Records left out would be missing from
+/// the totals and deleted by the first compaction.
+#[tokio::test(flavor = "current_thread")]
+async fn records_past_the_size_warning_are_counted_and_survive_a_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len((MAX_REPLAY_RECORDS * RECORD_LEN) as u64)
+        .unwrap();
+    drop(file);
+    append_earlier(&path, 700.0);
+
+    let log = Log::capture();
+    let replay = replay_from_path(&path, &mut PowerIntegrator::default()).unwrap();
+    let shown = path.display().to_string();
+    assert_eq!(log.count(&["WARN", &shown, "startup takes longer"]), 1);
+    let mut session = WalSession::new(replay.known_len());
+    let meter = Meter::new(replay).await;
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    drop(session);
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &earlier_key()), 700.0);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deltas_the_writer_refuses_are_written_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let log = Log::capture();
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    // A second device with a pending delta. One of the two records gets
+    // through before the failure.
+    {
+        let mut state = meter.state.write().await;
+        let integrator = state.energy.integrator_mut();
+        for step in 0..=1 {
+            let at = meter.origin + Duration::from_secs(10) * step;
+            integrator.record_sample(earlier_key(), at, 50.0);
+        }
+    }
+    meter.add_1000_joules(1).await;
+    faults::inject_after(&path, Fault::Write, 1, 2);
+    meter.flush(&mut session, &path).await;
+    assert_eq!(len(&path), RECORD_LEN as u64);
+    meter.flush(&mut session, &path).await;
+    assert_eq!(len(&path), RECORD_LEN as u64);
+    meter.flush(&mut session, &path).await;
+    drop(session);
+
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+    assert_eq!(replayed(&path, &earlier_key()), 500.0);
+    let shown = path.display().to_string();
+    let written = |outcome| log.count(&[&shown, "writing to", outcome]);
+    assert_eq!(written("retrying on every flush"), 1, "logged once");
+    assert_eq!(written("works again"), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repeated_compaction_failures_are_logged_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    faults::inject(&path, Fault::Rename, 2);
+    let log = Log::capture();
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    for step in 1..=3 {
+        meter.add_1000_joules(step).await;
+        meter.flush(&mut session, &path).await;
+    }
+    assert!(is_compacted(&path));
+    let shown = path.display().to_string();
+    let compacted = |outcome| log.count(&[&shown, "compacting", outcome]);
+    assert_eq!(compacted("retrying on every flush"), 1);
+    assert_eq!(compacted("works again"), 1);
+}
+
+/// After a failed sync, records can still be in the old writer's buffer when
+/// the compaction starts. They have to be written before the file's length
+/// is taken, or the file looks changed by someone else.
+#[tokio::test(flavor = "current_thread")]
+async fn a_compaction_writes_out_the_old_buffer_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    faults::inject(&path, Fault::Sync, 1);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert_eq!(faults::remaining(&path, Fault::Sync), 0);
+    assert!(is_compacted(&path));
+    assert!(!session.foreign_records);
+    drop(session);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_panic_in_the_blocking_task_does_not_end_persistence() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    faults::inject(&path, Fault::Panic, 1);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert_eq!(faults::remaining(&path, Fault::Panic), 0);
+    assert!(session.writer.is_some(), "reopened in the same cycle");
+    assert!(!session.foreign_records);
+
+    meter.add_1000_joules(2).await;
+    meter.flush(&mut session, &path).await;
+    drop(session);
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+}
+
+/// The next start compacts instead, so that shutdown stays short.
+#[tokio::test(flavor = "current_thread")]
+async fn the_final_flush_does_not_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    meter.add_1000_joules(1).await;
+    flush_cycle(&mut session, &path, &meter.state, Cycle::Final).await;
+    drop(session);
+    assert!(!is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 1_000.0);
 }
 
 /// The WAL is closed while the rename waits, so another all-smi can append
@@ -538,6 +739,53 @@ fn records_appended_after_a_torn_one_are_replayed() {
         assert_eq!(len(&path), 3 * RECORD_LEN as u64);
         assert_eq!(replayed(&path, &earlier_key()), 400.0, "torn at {torn}");
     }
+}
+
+/// Opening a FIFO normally waits for the other end, which would hang the
+/// startup.
+#[cfg(unix)]
+#[test]
+fn a_fifo_is_refused_without_waiting() {
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::{open_secure_append, open_secure_read};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated string for the whole call.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let read = open_secure_read(&path).unwrap_err().kind();
+        let append = open_secure_append(&path, false).unwrap_err().kind();
+        let replay = replay_from_path(&path, &mut PowerIntegrator::default());
+        let _ = done.send([read, append, replay.unwrap_err().kind()]);
+    });
+    let kinds = result.recv_timeout(PATIENCE).expect("no open waits");
+    assert_eq!(kinds, [std::io::ErrorKind::InvalidInput; 3]);
+}
+
+/// Neither a leftover nor a planted temporary file ends up in the WAL.
+#[tokio::test(flavor = "current_thread")]
+async fn a_compaction_starts_from_an_empty_temporary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    append_earlier(&dir.path().join("energy-wal.bin.tmp"), 9_000.0);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    drop(session);
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &earlier_key()), 0.0);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+
+    let existing = dir.path().join("existing");
+    std::fs::write(&existing, b"").unwrap();
+    assert!(WalWriter::open_file(&existing, true).is_err());
 }
 
 /// Real sharing violations, which only Windows has.

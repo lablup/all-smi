@@ -27,6 +27,12 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 pub(super) enum Fault {
     /// Opening the file for appending.
     Open,
+    /// Appending one record.
+    Write,
+    /// Syncing the appended records, which stay in the writer's buffer.
+    Sync,
+    /// The blocking task of a flush cycle, after it wrote its batch.
+    Panic,
     /// Renaming the compacted file over this path.
     Rename,
 }

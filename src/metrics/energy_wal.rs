@@ -64,8 +64,12 @@
 //! the flush task leaves the deltas pending in the integrator and tries
 //! again on its next cycle. Compaction rewrites the file from this process's
 //! totals alone, so it is off for the rest of the process once the file may
-//! hold records those totals do not cover: the startup replay failed, or the
-//! file changed while the task had no writer.
+//! hold records those totals do not cover: the startup replay failed or was
+//! never done, or the file changed while the task had no writer.
+//!
+//! Two running instances must not share a WAL. Windows prevents it. Unix does
+//! not, and there completing a torn tail can misalign a record that the other
+//! instance is still writing.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -86,22 +90,22 @@ pub const RECORD_LEN: usize = 24;
 /// Default flush cadence (60 s) as specified by the issue body.
 pub const DEFAULT_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Hard ceiling on the number of records `replay_from_path` will
-/// process.
+/// Number of records above which `replay_from_path` warns that startup
+/// takes longer.
 ///
-/// A corrupted or intentionally oversized WAL (hundreds of millions of
-/// records) would otherwise make startup take minutes. 10 000 000 records
-/// are about 240 MB and nearly two years of one-minute flushes for a
-/// 10-device host. Compaction normally keeps the file near
-/// [`WAL_MAX_BYTES`], but it is off for a whole process after a failed
-/// replay, and records past this limit are not counted.
-pub const MAX_REPLAY_RECORDS: usize = 10_000_000;
+/// It is not a limit. Records that were skipped would be missing from the
+/// totals, and the next compaction would delete them. Replay streams the
+/// file into a map of at most [`MAX_DEVICES`] entries, so a large file costs
+/// time but not memory. 1 000 000 records are about 24 MB; compaction keeps
+/// the file below that unless it is off (module docs, "When the file is not
+/// available").
+pub const MAX_REPLAY_RECORDS: usize = 1_000_000;
 
-/// Soft ceiling (16 MiB) at which [`spawn_wal_flush_task`] triggers a
-/// compaction rewrite of the WAL file in place of append-only growth.
-/// 16 MiB is about 700 000 records, well below [`MAX_REPLAY_RECORDS`],
-/// which keeps startup replay cheap on realistic workloads while still forgiving a burst of
-/// high-cardinality activity before the first compaction kicks in.
+/// Soft ceiling (16 MiB, about 700 000 records) at which
+/// [`spawn_wal_flush_task`] triggers a compaction rewrite of the WAL file in
+/// place of append-only growth. It keeps startup replay cheap on realistic
+/// workloads while still forgiving a burst of high-cardinality activity
+/// before the first compaction kicks in.
 pub const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 // Tilde expansion is shared through `crate::common::paths::expand_tilde`
@@ -162,26 +166,18 @@ pub fn replay_from_path(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(WalReplayIndex::loaded(0)),
         Err(e) => return Err(e),
     };
-    let size_u64 = f.get_ref().metadata()?.len();
-    let size = usize::try_from(size_u64).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("energy WAL too large for this target (size {size_u64} bytes)"),
-        )
-    })?;
-    let usable = size - (size % RECORD_LEN);
-    let record_count = usable / RECORD_LEN;
-    if record_count > MAX_REPLAY_RECORDS {
+    let file_len = f.get_ref().metadata()?.len();
+    let record_count = file_len / RECORD_LEN as u64;
+    if record_count > MAX_REPLAY_RECORDS as u64 {
         tracing::warn!(
-            "energy WAL: {record_count} records at {} exceed MAX_REPLAY_RECORDS={MAX_REPLAY_RECORDS}; truncating replay",
+            "energy WAL: {} is large ({record_count} records), so startup takes longer",
             path.display()
         );
     }
-    let to_read = record_count.min(MAX_REPLAY_RECORDS);
 
-    let mut index = WalReplayIndex::loaded(size_u64);
+    let mut index = WalReplayIndex::loaded(file_len);
     let mut buf = [0u8; RECORD_LEN];
-    for _ in 0..to_read {
+    for _ in 0..record_count {
         if let Err(e) = f.read_exact(&mut buf) {
             // Short read right at EOF counts as a torn final record
             // and is dropped per the issue spec.
@@ -280,11 +276,14 @@ impl WalReplayIndex {
         self.source == ReplaySource::Failed
     }
 
-    /// Length of the file when it was replayed.
-    fn file_len(&self) -> Option<u64> {
+    /// Length of the part of the file whose totals this process has. `None`
+    /// after a failed replay, where the length does not matter because the
+    /// file must not be compacted at all.
+    fn known_len(&self) -> Option<u64> {
         match self.source {
             ReplaySource::Loaded { file_len } => Some(file_len),
-            ReplaySource::NotReplayed | ReplaySource::Failed => None,
+            ReplaySource::NotReplayed => Some(0),
+            ReplaySource::Failed => None,
         }
     }
 
@@ -384,10 +383,15 @@ impl WalWriter {
         {
             fs::create_dir_all(parent)?;
         }
+        Self::open_file(&path, false)
+    }
+
+    /// Open `path`, or create it and fail if it exists.
+    fn open_file(path: &Path, create_new: bool) -> io::Result<Self> {
         let mut file = while_busy(FileOp::Open, || {
             #[cfg(test)]
-            faults::check(&path, faults::Fault::Open)?;
-            open_secure_append(&path)
+            faults::check(path, faults::Fault::Open)?;
+            open_secure_append(path, create_new)
         })?;
         let opened_len = file.metadata()?.len();
         // A crash can leave part of a record at the end. Records appended
@@ -493,7 +497,8 @@ impl WalFlushHandle {
 /// via `.tmp` + fsync + rename, reusing the secure-append open pattern
 /// so the new file is still `O_NOFOLLOW` + `0o600`. It does not when the
 /// file may hold records this process has not loaded (module docs, "When
-/// the file is not available").
+/// the file is not available"), so put the result of [`replay_from_path`]
+/// into `AppState::energy_wal_replay` first.
 #[cfg(feature = "cli")]
 pub fn spawn_wal_flush_task(
     shared_state: std::sync::Arc<tokio::sync::RwLock<crate::app_state::AppState>>,
@@ -502,8 +507,8 @@ pub fn spawn_wal_flush_task(
 ) -> WalFlushHandle {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let join = tokio::spawn(async move {
-        let replayed_len = shared_state.read().await.energy_wal_replay.file_len();
-        let mut session = WalSession::new(replayed_len);
+        let known_len = shared_state.read().await.energy_wal_replay.known_len();
+        let mut session = WalSession::new(known_len);
         session.ensure_writer(&wal_path, Cycle::Periodic).await;
         let mut ticker = tokio::time::interval(flush_interval);
         // Skip the immediate firing; the first flush happens after
@@ -513,12 +518,15 @@ pub fn spawn_wal_flush_task(
         ticker.tick().await;
         loop {
             tokio::select! {
-                _ = ticker.tick() => {}
+                // After a slow cycle both can be ready, and another periodic
+                // cycle would delay the shutdown.
+                biased;
                 _ = &mut shutdown_rx => {
                     tracing::debug!("energy WAL: shutdown requested; performing final flush");
                     flush_cycle(&mut session, &wal_path, &shared_state, Cycle::Final).await;
                     return;
                 }
+                _ = ticker.tick() => {}
             }
             flush_cycle(&mut session, &wal_path, &shared_state, Cycle::Periodic).await;
         }
@@ -538,6 +546,37 @@ enum Cycle {
     Final,
 }
 
+/// Logs a kind of failure when it starts and when it is over, not on every
+/// cycle in between.
+#[cfg(feature = "cli")]
+#[derive(Debug, Default)]
+struct FailureLog {
+    failing: bool,
+}
+
+#[cfg(feature = "cli")]
+impl FailureLog {
+    /// `action` reads like "writing to".
+    fn note(&mut self, action: &str, wal_path: &Path, error: Option<&io::Error>, cycle: Cycle) {
+        let path = wal_path.display();
+        let was_failing = std::mem::replace(&mut self.failing, error.is_some());
+        match error {
+            None if was_failing => tracing::info!("energy WAL: {action} {path} works again"),
+            None => {}
+            Some(e) if cycle == Cycle::Final => tracing::warn!(
+                "energy WAL: {action} {path} failed: {e}; this was the final flush, so it is not \
+                 retried"
+            ),
+            Some(e) if was_failing => {
+                tracing::trace!("energy WAL: {action} {path} still fails: {e}");
+            }
+            Some(e) => {
+                tracing::warn!("energy WAL: {action} {path} failed: {e}; retrying on every flush")
+            }
+        }
+    }
+}
+
 /// What the flush task keeps from one cycle to the next.
 #[cfg(feature = "cli")]
 #[derive(Debug)]
@@ -552,6 +591,8 @@ struct WalSession {
     foreign_records: bool,
     outage_logged: bool,
     compaction_skip_logged: bool,
+    writes: FailureLog,
+    compactions: FailureLog,
 }
 
 #[cfg(feature = "cli")]
@@ -563,6 +604,8 @@ impl WalSession {
             foreign_records: false,
             outage_logged: false,
             compaction_skip_logged: false,
+            writes: FailureLog::default(),
+            compactions: FailureLog::default(),
         }
     }
 
@@ -596,8 +639,8 @@ impl WalSession {
         {
             self.foreign_records = true;
             tracing::warn!(
-                "energy WAL: {} changed while this process did not have it open ({found} bytes, \
-                 expected {known}); another all-smi may be using it. New energy is appended, but \
+                "energy WAL: {} has {found} bytes, but this process last knew {known}. The file \
+                 was not replayed, or another all-smi is using it. New energy is appended, but \
                  this process will not compact the file",
                 wal_path.display()
             );
@@ -620,7 +663,7 @@ impl WalSession {
                  energy counted since the last successful flush is not persisted"
             );
         } else if std::mem::replace(&mut self.outage_logged, true) {
-            tracing::debug!("energy WAL: {path} is still not available ({e})");
+            tracing::trace!("energy WAL: {path} is still not available ({e})");
         } else {
             tracing::warn!(
                 "energy WAL: failed to open {path} ({e}); retrying on every flush and at \
@@ -639,7 +682,6 @@ impl WalSession {
         cycle: Cycle,
     ) {
         tracing::error!("energy WAL: blocking flush task panicked: {e}");
-        self.known_len = None;
         self.ensure_writer(wal_path, cycle).await;
     }
 
@@ -661,8 +703,9 @@ impl WalSession {
 }
 
 /// Length of the file at `path`, 0 if there is none, `None` if unknown.
+/// Symlinks are not followed.
 fn path_len(path: &Path) -> Option<u64> {
-    match fs::metadata(expand_tilde(path)) {
+    match fs::symlink_metadata(expand_tilde(path)) {
         Ok(meta) => Some(meta.len()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Some(0),
         Err(_) => None,
@@ -676,6 +719,9 @@ thread_local! {
     /// is about to compact (issue #503).
     pub(crate) static LIFETIME_SNAPSHOTS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+
+    /// Number of deltas those snapshots drained, the "late" ones.
+    pub(crate) static LATE_DELTAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Take what a compaction needs, under one write lock: the lifetime total
@@ -702,6 +748,8 @@ async fn compaction_snapshot(
 
     let mut state = shared_state.write().await;
     let late_deltas = state.energy.integrator_mut().drain_wal_deltas();
+    #[cfg(test)]
+    LATE_DELTAS.with(|count| count.set(count.get() + late_deltas.len()));
     let lifetime: Vec<WalRecord> = state
         .energy
         .integrator()
@@ -713,25 +761,37 @@ async fn compaction_snapshot(
 }
 
 /// Append `deltas` and sync them. Returns the ones the writer did not take,
-/// for [`PowerIntegrator::restore_wal_deltas`].
+/// for [`PowerIntegrator::restore_wal_deltas`], and the first error. After a
+/// failed sync the deltas are still in the writer's buffer, which the next
+/// sync writes out.
 #[cfg(feature = "cli")]
 fn append_deltas(
     writer: &mut WalWriter,
-    wal_path: &Path,
+    #[cfg_attr(not(test), allow(unused_variables))] wal_path: &Path,
     mut deltas: Vec<(EnergyKey, f64)>,
-) -> Vec<(EnergyKey, f64)> {
+) -> (Vec<(EnergyKey, f64)>, Option<io::Error>) {
     let mut taken = 0;
+    let mut error = None;
     for (key, joules) in &deltas {
+        #[cfg(test)]
+        if let Err(e) = faults::check(wal_path, faults::Fault::Write) {
+            error = Some(e);
+            break;
+        }
         if let Err(e) = writer.write_record(key.host_hash(), key.device_hash(), *joules) {
-            tracing::warn!("energy WAL: write to {} failed: {e}", wal_path.display());
+            error = Some(e);
             break;
         }
         taken += 1;
     }
-    if let Err(e) = writer.flush_and_fsync() {
-        tracing::warn!("energy WAL: fsync of {} failed: {e}", wal_path.display());
+    #[cfg(test)]
+    if let Err(e) = faults::check(wal_path, faults::Fault::Sync) {
+        return (deltas.split_off(taken), Some(e));
     }
-    deltas.split_off(taken)
+    if let Err(e) = writer.flush_and_fsync() {
+        error.get_or_insert(e);
+    }
+    (deltas.split_off(taken), error)
 }
 
 /// Perform one drain + write + fsync cycle. The blocking file work is
@@ -746,6 +806,8 @@ fn append_deltas(
 /// is therefore checked first, in the blocking closure, and the totals are
 /// collected under a second short lock only when compaction is due,
 /// instead of cloning every device's key on every cycle (issue #503).
+/// The final cycle leaves compaction to the next start, to keep the
+/// shutdown short.
 #[cfg(feature = "cli")]
 async fn flush_cycle(
     session: &mut WalSession,
@@ -766,20 +828,24 @@ async fn flush_cycle(
     };
     let path = wal_path.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
-        let unwritten = append_deltas(&mut writer, &path, deltas);
+        let (unwritten, error) = append_deltas(&mut writer, &path, deltas);
+        #[cfg(test)]
+        faults::check(&path, faults::Fault::Panic).unwrap();
         // Size-triggered compaction: rewrite the WAL with exactly one
         // record per device so a long-running process does not grow the
         // file indefinitely.
-        let should_compact = path_len(&path).is_some_and(|len| len > WAL_MAX_BYTES);
-        (writer, unwritten, should_compact)
+        let too_large = writer.file_len().is_ok_and(|len| len > WAL_MAX_BYTES);
+        (writer, unwritten, error, too_large)
     })
     .await;
-    let (writer, unwritten, should_compact) = match result {
+    let (writer, unwritten, error, too_large) = match result {
         Ok(done) => done,
         Err(e) => return session.recover_from_panic(wal_path, &e, cycle).await,
     };
     restore_deltas(shared_state, unwritten).await;
-    if !should_compact || session.must_not_compact(wal_path, replay_failed) {
+    let writes = &mut session.writes;
+    writes.note("writing to", wal_path, error.as_ref(), cycle);
+    if !too_large || cycle == Cycle::Final || session.must_not_compact(wal_path, replay_failed) {
         session.writer = Some(writer);
         return;
     }
@@ -788,42 +854,37 @@ async fn flush_cycle(
     let path = wal_path.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
         let mut outcome = compact_wal(writer, &path, &lifetime_snapshot);
-        let unwritten = match &mut outcome {
+        let (unwritten, error) = match &mut outcome {
             // The new file already includes the late deltas.
-            Compaction::Replaced(_) => Vec::new(),
+            Compaction::Replaced(_) => (Vec::new(), None),
             // The old file is still the WAL and does not contain them.
             Compaction::NotReplaced { next, .. } => match &mut next.writer {
                 Ok(writer) => append_deltas(writer, &path, late_deltas),
-                Err(_) => late_deltas,
+                Err(_) => (late_deltas, None),
             },
         };
-        (outcome, unwritten)
+        (outcome, unwritten, error)
     })
     .await;
-    let (outcome, unwritten) = match result {
+    let (outcome, unwritten, error) = match result {
         Ok(done) => done,
         Err(e) => return session.recover_from_panic(wal_path, &e, cycle).await,
     };
     restore_deltas(shared_state, unwritten).await;
+    if error.is_some() {
+        let writes = &mut session.writes;
+        writes.note("writing to", wal_path, error.as_ref(), cycle);
+    }
 
-    let (next, replaced) = match outcome {
-        Compaction::Replaced(next) => (next, true),
-        Compaction::NotReplaced { next, error } => {
-            tracing::warn!(
-                "energy WAL: compaction of {} failed: {error}",
-                wal_path.display()
-            );
-            (next, false)
-        }
+    let (next, error) = match outcome {
+        Compaction::Replaced(next) => (next, None),
+        Compaction::NotReplaced { next, error } => (next, Some(error)),
     };
+    let compactions = &mut session.compactions;
+    compactions.note("compacting", wal_path, error.as_ref(), cycle);
     session.known_len = Some(next.expected_len);
     match next.writer {
         Ok(writer) => session.attach(writer, wal_path),
-        // Everything is in the compacted file and no flush follows, so
-        // nothing depends on this open.
-        Err(e) if replaced && cycle == Cycle::Final => {
-            tracing::debug!("energy WAL: reopen after the final compaction failed: {e}");
-        }
         Err(e) => session.log_outage(wal_path, &e, cycle),
     }
 }
@@ -930,16 +991,14 @@ fn compact_wal(
 
 /// Write the compacted records to `tmp_path`. Returns the file's length.
 fn write_compacted(tmp_path: &Path, records: &[WalRecord]) -> io::Result<u64> {
-    // Remove a stale `.tmp` from a prior failed compaction. If it cannot be
-    // removed, give up: appending to it would count its records again. Use
-    // `symlink_metadata` to avoid resolving through a symlink, which the
-    // open below refuses.
-    if let Ok(meta) = fs::symlink_metadata(tmp_path)
-        && !meta.file_type().is_symlink()
-    {
-        while_busy(FileOp::Open, || fs::remove_file(tmp_path))?;
+    // Remove a stale `.tmp` from a prior failed compaction, or a symlink
+    // someone put there (not its target). `create_new` then guarantees that
+    // the file is ours and empty.
+    match while_busy(FileOp::Open, || fs::remove_file(tmp_path)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    let mut tmp = WalWriter::open(tmp_path)?;
+    let mut tmp = WalWriter::open_file(tmp_path, true)?;
     for record in records {
         tmp.write_record(record.host_hash, record.device_hash, record.joules)?;
     }
@@ -954,7 +1013,7 @@ fn replace_wal(tmp_path: &Path, wal_path: &Path, expected_len: u64) -> io::Resul
     while_busy(FileOp::Rename, || {
         #[cfg(test)]
         faults::check(wal_path, faults::Fault::Rename)?;
-        if let Ok(meta) = fs::metadata(wal_path)
+        if let Ok(meta) = fs::symlink_metadata(wal_path)
             && meta.len() != expected_len
         {
             return Err(io::Error::other(
@@ -965,20 +1024,35 @@ fn replace_wal(tmp_path: &Path, wal_path: &Path, expected_len: u64) -> io::Resul
     })
 }
 
-/// Fail if `path` is a symlink. `symlink_metadata` does NOT traverse the
-/// link, so a pre-planted `~/.cache/all-smi/energy-wal.bin -> /etc/shadow`
-/// is refused before we ever call `open`.
-fn refuse_symlink(path: &Path, action: &str) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+/// Fail unless `path` is a regular file. `symlink_metadata` does NOT
+/// traverse a link, so a pre-planted
+/// `~/.cache/all-smi/energy-wal.bin -> /etc/shadow` is refused before we
+/// ever call `open`. So is a FIFO, whose open could wait forever, and a
+/// device, whose open can have side effects.
+fn require_regular_path(path: &Path) -> io::Result<()> {
+    let file_type = fs::symlink_metadata(path)?.file_type();
+    if file_type.is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "refusing to {action} energy WAL at {} — path is a symlink",
+                "refusing to use energy WAL at {} — path is a symlink",
                 path.display()
             ),
         ));
     }
-    Ok(())
+    require_regular(file_type, path)
+}
+
+/// The same check for what was actually opened, in case the path changed in
+/// between.
+fn require_regular(file_type: fs::FileType, path: &Path) -> io::Result<()> {
+    if file_type.is_file() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("energy WAL at {} is not a regular file", path.display()),
+    ))
 }
 
 /// Secure-append file handle.
@@ -986,12 +1060,13 @@ fn refuse_symlink(path: &Path, action: &str) -> io::Result<()> {
 /// Mirrors the `O_NOFOLLOW` + `0o600` hardening already applied by
 /// [`crate::record::writer`] and [`crate::snapshot`]. We allow the file
 /// to exist (this is the whole point of the WAL — it accumulates across
-/// invocations) but refuse to follow a symlink at the WAL path.
-fn open_secure_append(path: &Path) -> io::Result<File> {
-    match refuse_symlink(path, "open") {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e),
-        // A missing file is created. Other errors are left to the open.
-        _ => {}
+/// invocations) but refuse to follow a symlink at the WAL path. With
+/// `create_new` the file must not exist yet.
+fn open_secure_append(path: &Path, create_new: bool) -> io::Result<File> {
+    match require_regular_path(path) {
+        // It is created below.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        result => result?,
     }
 
     let mut file = {
@@ -1000,9 +1075,13 @@ fn open_secure_append(path: &Path) -> io::Result<File> {
             use std::os::unix::fs::OpenOptionsExt;
             OpenOptions::new()
                 .create(true)
+                .create_new(create_new)
                 .append(true)
                 .read(true)
-                .custom_flags(libc::O_NOFOLLOW)
+                // `O_NONBLOCK` keeps the open of a FIFO that replaced
+                // the file after the check from waiting. It does nothing
+                // to a regular file.
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .mode(0o600)
                 .open(path)?
         }
@@ -1011,6 +1090,7 @@ fn open_secure_append(path: &Path) -> io::Result<File> {
             use std::os::windows::fs::OpenOptionsExt;
             OpenOptions::new()
                 .create(true)
+                .create_new(create_new)
                 .append(true)
                 .read(true)
                 .share_mode(0)
@@ -1020,11 +1100,14 @@ fn open_secure_append(path: &Path) -> io::Result<File> {
         {
             OpenOptions::new()
                 .create(true)
+                .create_new(create_new)
                 .append(true)
                 .read(true)
                 .open(path)?
         }
     };
+
+    require_regular(file.metadata()?.file_type(), path)?;
 
     // Seek to end of file in case the append flag was not enough on
     // some platforms (tests, tmpfs, certain filesystems).
@@ -1034,28 +1117,32 @@ fn open_secure_append(path: &Path) -> io::Result<File> {
 
 /// Secure-read file handle for replay.
 ///
-/// Like [`open_secure_append`], refuses to traverse a symlink at the
-/// given path. Used by [`replay_from_path`] so a pre-planted symlink
+/// Like [`open_secure_append`], refuses anything but a regular file and
+/// does not traverse a symlink at the given path. Used by [`replay_from_path`] so a pre-planted symlink
 /// cannot redirect the reader to an arbitrary file.
 fn open_secure_read(path: &Path) -> io::Result<File> {
-    refuse_symlink(path, "replay")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        OpenOptions::new().read(true).share_mode(0).open(path)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        OpenOptions::new().read(true).open(path)
-    }
+    require_regular_path(path)?;
+    let file = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)?
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new().read(true).share_mode(0).open(path)?
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            OpenOptions::new().read(true).open(path)?
+        }
+    };
+    require_regular(file.metadata()?.file_type(), path)?;
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -1228,33 +1315,6 @@ mod tests {
         let mut integ = PowerIntegrator::default();
         let err = replay_from_path(&link, &mut integ).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-    }
-
-    #[test]
-    fn replay_truncates_to_max_records() {
-        // Synthesize a file whose header claims MAX_REPLAY_RECORDS + 5
-        // records; the replay must stop at MAX_REPLAY_RECORDS rather
-        // than scan the whole file.
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("energy-wal.bin");
-        {
-            let mut writer = WalWriter::open(&path).unwrap();
-            // Writing MAX_REPLAY_RECORDS records would take too long;
-            // instead we assert the replay path respects the ceiling
-            // by writing a small file and checking the same logic with
-            // a stubbed constant via the limit branch. The real
-            // truncation branch is exercised in practice by large
-            // production WALs.
-            writer.write_record(1, 2, 10.0).unwrap();
-            writer.flush_and_fsync().unwrap();
-        }
-        let mut integ = PowerIntegrator::default();
-        let index = replay_from_path(&path, &mut integ).unwrap();
-        assert_eq!(index.lookup(1, 2), Some(10.0));
-        const _: () = assert!(
-            MAX_REPLAY_RECORDS >= 1,
-            "MAX_REPLAY_RECORDS must be a real cap"
-        );
     }
 
     #[test]
