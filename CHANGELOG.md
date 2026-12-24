@@ -2,6 +2,12 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- Updated `russh` to 0.67.1 for the SSH transport. It closes the connection when a server changes its host key during a session, rejects channels the server opens (GHSA-m769-ww2m-fh88), and no longer offers the `diffie-hellman-group15` to `group18` key exchanges by default.
+- Updated `windows` to 0.101.0 for the Windows GPU, CPU, and memory readers.
+- Refreshed all other dependencies, including `tokio` 1.55.0, `rustls` 0.23.49, `openssl` 0.10.83, `aws-lc-rs` 1.20.0, `ml-kem` 0.3.8, and `tar` 0.4.47.
+
 ## v0.31.1 (2026/12/24)
 
 - Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 (stack overflow when parsing untrusted input), and RUSTSEC-2026-0659 (#554).

@@ -29,7 +29,7 @@
 //! 4. `~/.ssh/id_rsa`
 //!
 //! NOTE: SSH agent forwarding is not attempted in this initial cut;
-//! russh 0.64 supports agent auth through `Handle::authenticate_publickey_with`
+//! russh supports agent auth through `Handle::authenticate_publickey_with`
 //! with an `AgentClient` signer, but it requires a running agent.
 //! Detection is deferred until we add agent support in a follow-up. Password auth is intentionally unsupported.
 //!
@@ -176,11 +176,14 @@ struct RusshClient {
 impl client::Handler for RusshClient {
     type Error = russh::Error;
 
+    // Runs for the initial key exchange only. For a rekey we keep russh's
+    // default `check_server_key_rekey`, which closes the connection unless
+    // the server presents the key accepted here.
     async fn check_server_key(
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        // russh 0.64 passes either a plain host key or an OpenSSH host
+        // russh passes either a plain host key or an OpenSSH host
         // certificate. Our verifier and known_hosts storage operate on the
         // certified public key in both cases.
         let server_public_key = server_public_key.public_key();
@@ -225,12 +228,13 @@ impl SshSession {
             ))
         })?;
 
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(params.inactivity),
-            keepalive_interval: Some(Duration::from_secs(30)),
-            keepalive_max: 3,
-            ..Default::default()
-        });
+        // `client::Config` is non-exhaustive, so it cannot be built with a
+        // struct expression.
+        let mut config = client::Config::default();
+        config.inactivity_timeout = Some(params.inactivity);
+        config.keepalive_interval = Some(Duration::from_secs(30));
+        config.keepalive_max = 3;
+        let config = Arc::new(config);
 
         let handler = RusshClient {
             verifier,
