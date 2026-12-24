@@ -55,12 +55,22 @@
 //! raw rows so both the layout and the matching can be confirmed from
 //! a real machine.
 //!
+//! ## Scope: no power for an APU
+//!
+//! PMLog has no graphics-only power reading that holds up on an
+//! integrated part. `ASIC_POWER` there follows the package: on a Ryzen 9
+//! 9950X3D with an idle GPU it settles at the CPU's 200 W limit under a
+//! CPU-only load, and `GFX_POWER` wanders between 7 and 59 W (issue
+//! #550). [`apply_asic_family`] therefore takes the integrated/discrete
+//! answer from the driver, and [`apply_to_gpu_info`] leaves the power of
+//! an integrated adapter unavailable.
+//!
 //! ## Cost
 //!
 //! Nothing here submits GPU work; PMLog reads a telemetry block the
 //! driver already maintains. The library load, context creation, and
 //! capability scan each happen once for the process, so a steady-state
-//! poll is a single call. Note that very aggressive sensor polling (at
+//! poll is one PMLog call and one family query per GPU. Note that very aggressive sensor polling (at
 //! the 100 ms rates desktop monitoring tools use) can hold an AMD GPU
 //! out of its deepest idle power state; all-smi's intervals start at one
 //! second, which is well clear of that.
@@ -78,7 +88,32 @@ use crate::device::readers::detail_keys::{
 };
 use crate::device::readers::windows_gpu_perf::note_metrics_source;
 use crate::device::types::{GpuInfo, MAX_GPU_FAN_RPM};
+use ffi::AsicFamily;
 use sensors::AdlReadout;
+
+/// Detail key carrying the integrated/discrete answer, shared with
+/// `windows_gpu_perf` and the Intel readers.
+const VARIANT_DETAIL_KEY: &str = "Variant";
+const VARIANT_INTEGRATED: &str = "Integrated";
+const VARIANT_DISCRETE: &str = "Discrete";
+
+/// Let the driver's own answer replace the `Variant` DXGI inferred from
+/// the dedicated-memory size.
+///
+/// The inference fails on an APU whose firmware reserves a large UMA
+/// frame buffer, which looks like a discrete card's VRAM (issue #550).
+/// `Unknown` leaves the inferred value in place. The memory figures and
+/// their `Source: *` keys describe the pool rather than the part, so they
+/// are not touched.
+pub fn apply_asic_family(gpu: &mut GpuInfo, family: AsicFamily) {
+    let variant = match family {
+        AsicFamily::Integrated => VARIANT_INTEGRATED,
+        AsicFamily::Discrete => VARIANT_DISCRETE,
+        AsicFamily::Unknown => return,
+    };
+    gpu.detail
+        .insert(VARIANT_DETAIL_KEY.to_string(), variant.to_string());
+}
 
 /// Layer an ADL readout onto a GPU that already carries the WMI, DXGI,
 /// and PDH baseline.
@@ -90,7 +125,20 @@ use sensors::AdlReadout;
 ///
 /// Fields ADL did not produce are left exactly as they were, so a card
 /// that publishes only some sensors keeps the baseline for the rest.
+///
+/// Power is withheld when `detail["Variant"]` says the adapter is
+/// integrated, because the sensor covers the whole package there. A
+/// readout holding nothing but that power counts as empty.
 pub fn apply_to_gpu_info(gpu: &mut GpuInfo, readout: &AdlReadout) {
+    let integrated = gpu
+        .detail
+        .get(VARIANT_DETAIL_KEY)
+        .is_some_and(|variant| variant == VARIANT_INTEGRATED);
+    let power_withheld = integrated && readout.power_w.is_some();
+    let readout = &AdlReadout {
+        power_w: readout.power_w.filter(|_| !integrated),
+        ..readout.clone()
+    };
     if readout.is_empty() {
         return;
     }
@@ -204,16 +252,22 @@ pub fn apply_to_gpu_info(gpu: &mut GpuInfo, readout: &AdlReadout) {
     // Name only what ADL actually produced. A card publishing just one
     // sensor must not carry a Note claiming all four, which would
     // contradict the per-field `Source: *` keys sitting beside it.
-    gpu.detail.insert(
-        "Note".to_string(),
-        format!("via AMD ADL (PMLog): {}", applied.join(", ")),
-    );
+    let mut note = "via AMD ADL (PMLog)".to_string();
+    if !applied.is_empty() {
+        note.push_str(": ");
+        note.push_str(&applied.join(", "));
+    }
+    if power_withheld {
+        note.push_str("; power withheld, its sensor covers the whole APU package");
+    }
+    gpu.detail.insert("Note".to_string(), note);
 }
 
 /// Sample ADL and layer the result onto the reader's GPUs.
 ///
 /// Called after the vendor-neutral layer so ADL's readings win. A no-op
-/// when ADL is unavailable or when no adapter exposes PMLog. On a
+/// when ADL is unavailable; an adapter that exposes no PMLog still gets
+/// its `Variant` from the driver. On a
 /// single-GPU machine the process-wide sample is attributed directly,
 /// exactly as before #353; on a multi-GPU machine each GPU is
 /// augmented only when [`adapters::plan_attribution`] matched it to a
@@ -234,14 +288,24 @@ pub fn augment(gpus: &mut [GpuInfo]) {
     let uuids: Vec<&str> = gpus.iter().map(|gpu| gpu.uuid.as_str()).collect();
     match adapters::plan_attribution(&uuids, inventory.as_deref()) {
         AttributionPlan::SoleGpu => {
-            let Some(output) = loader::sample() else {
-                return;
-            };
-            let readout = sensors::extract(&output);
-            apply_to_gpu_info(&mut gpus[0], &readout);
+            // Sampled first because that selects the adapter index the
+            // family is then read from.
+            let output = loader::sample();
+            apply_asic_family(&mut gpus[0], loader::sole_gpu_family());
+            if let Some(output) = output {
+                apply_to_gpu_info(&mut gpus[0], &sensors::extract(&output));
+            }
         }
         AttributionPlan::PerCard(matches) => {
             for card in matches {
+                // Before the sample, so a card without PMLog is still
+                // classified and the power guard sees the answer.
+                let family = AsicFamily::first_known(
+                    card.adl_indices
+                        .iter()
+                        .map(|&index| loader::adapter_family(index)),
+                );
+                apply_asic_family(&mut gpus[card.gpu_index], family);
                 // Every index of a card reports the same telemetry, so
                 // take the first one that answers; a card where none
                 // answers (a pre-Vega APU next to a modern dGPU) keeps
@@ -354,6 +418,144 @@ mod tests {
         assert_eq!(gpu.detail["Source: Frequency"], "ADL");
         assert_eq!(gpu.detail["Source: Fan"], "ADL");
         assert_eq!(gpu.detail["Metrics Source"], "WMI + DXGI + PDH + ADL");
+    }
+
+    /// The state DXGI leaves on an APU whose BIOS reserves 1 GiB or more:
+    /// inferred discrete from the size of the carve-out.
+    fn large_carve_out_apu() -> GpuInfo {
+        let mut gpu = baseline_gpu();
+        gpu.name = "AMD Radeon(TM) Graphics".to_string();
+        gpu.total_memory = 2_147_483_648;
+        gpu.detail
+            .insert("Variant".to_string(), "Discrete".to_string());
+        gpu.detail
+            .insert("Source: Memory".to_string(), "DXGI".to_string());
+        gpu
+    }
+
+    #[test]
+    fn a_known_asic_family_overrides_the_memory_size_inference() {
+        let mut apu = large_carve_out_apu();
+        apply_asic_family(&mut apu, AsicFamily::Integrated);
+        assert_eq!(apu.detail["Variant"], "Integrated");
+        // The pool is still reported as what it is.
+        assert_eq!(apu.total_memory, 2_147_483_648);
+        assert_eq!(apu.detail["Source: Memory"], "DXGI");
+
+        let mut card = baseline_gpu();
+        card.detail
+            .insert("Variant".to_string(), "Integrated".to_string());
+        apply_asic_family(&mut card, AsicFamily::Discrete);
+        assert_eq!(card.detail["Variant"], "Discrete");
+
+        // DXGI may have had nothing to say at all.
+        let mut bare = baseline_gpu();
+        apply_asic_family(&mut bare, AsicFamily::Integrated);
+        assert_eq!(bare.detail["Variant"], "Integrated");
+    }
+
+    #[test]
+    fn an_unknown_asic_family_keeps_the_inferred_variant() {
+        for inferred in ["Integrated", "Discrete"] {
+            let mut gpu = baseline_gpu();
+            gpu.detail
+                .insert("Variant".to_string(), inferred.to_string());
+            apply_asic_family(&mut gpu, AsicFamily::Unknown);
+            assert_eq!(gpu.detail["Variant"], inferred);
+        }
+        let mut bare = baseline_gpu();
+        apply_asic_family(&mut bare, AsicFamily::Unknown);
+        assert!(!bare.detail.contains_key("Variant"));
+    }
+
+    #[test]
+    fn an_integrated_adapter_never_publishes_package_power() {
+        let mut gpu = large_carve_out_apu();
+        apply_asic_family(&mut gpu, AsicFamily::Integrated);
+        apply_to_gpu_info(&mut gpu, &full_readout());
+
+        assert_eq!(gpu.power_consumption, GPU_METRIC_UNAVAILABLE);
+        assert_eq!(gpu.power_consumption_reading(), None);
+        assert_eq!(gpu.detail["Source: Power"], "unavailable");
+        assert_eq!(
+            gpu.detail["Note"],
+            "via AMD ADL (PMLog): temperature, clocks, fan, utilization; \
+             power withheld, its sensor covers the whole APU package"
+        );
+        // Everything else still comes from ADL.
+        assert_eq!(gpu.temperature, 62);
+        assert_eq!(gpu.frequency, 2400);
+        assert_eq!(gpu.utilization, 97.0);
+        assert_eq!(gpu.fan_speed_rpm, Some(1450));
+        assert_eq!(gpu.detail["Metrics Source"], "WMI + DXGI + PDH + ADL");
+    }
+
+    #[test]
+    fn the_guard_also_covers_an_apu_only_dxgi_recognised() {
+        // A driver without the family entry point, on an APU whose small
+        // carve-out let DXGI classify it.
+        let mut gpu = baseline_gpu();
+        gpu.detail
+            .insert("Variant".to_string(), "Integrated".to_string());
+        apply_asic_family(&mut gpu, AsicFamily::Unknown);
+        apply_to_gpu_info(&mut gpu, &full_readout());
+        assert_eq!(gpu.power_consumption_reading(), None);
+    }
+
+    #[test]
+    fn a_discrete_card_keeps_its_power_reading() {
+        let mut gpu = baseline_gpu();
+        apply_asic_family(&mut gpu, AsicFamily::Discrete);
+        apply_to_gpu_info(&mut gpu, &full_readout());
+        assert_eq!(gpu.power_consumption, 310.0);
+        assert_eq!(gpu.detail["Source: Power"], "ADL");
+        assert_eq!(
+            gpu.detail["Note"],
+            "via AMD ADL (PMLog): temperature, power, clocks, fan, utilization"
+        );
+    }
+
+    #[test]
+    fn a_power_only_readout_on_an_apu_leaves_no_trace() {
+        let mut gpu = large_carve_out_apu();
+        apply_asic_family(&mut gpu, AsicFamily::Integrated);
+        let before = gpu.clone();
+        apply_to_gpu_info(
+            &mut gpu,
+            &AdlReadout {
+                power_w: Some(189.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(gpu.power_consumption, GPU_METRIC_UNAVAILABLE);
+        assert_eq!(gpu.detail, before.detail);
+    }
+
+    #[test]
+    fn the_note_has_no_dangling_list_when_only_detail_readings_applied() {
+        // Memory temperature lands in a detail, not in the Note's list.
+        let readout = AdlReadout {
+            temperature_mem_c: Some(70),
+            power_w: Some(189.0),
+            ..Default::default()
+        };
+        let mut gpu = large_carve_out_apu();
+        apply_asic_family(&mut gpu, AsicFamily::Integrated);
+        apply_to_gpu_info(&mut gpu, &readout);
+        assert_eq!(
+            gpu.detail["Note"],
+            "via AMD ADL (PMLog); power withheld, its sensor covers the whole APU package"
+        );
+
+        let mut card = baseline_gpu();
+        apply_to_gpu_info(
+            &mut card,
+            &AdlReadout {
+                power_w: None,
+                ..readout
+            },
+        );
+        assert_eq!(card.detail["Note"], "via AMD ADL (PMLog)");
     }
 
     #[test]

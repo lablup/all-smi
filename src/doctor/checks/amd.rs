@@ -208,6 +208,29 @@ fn describe_readout(readout: &crate::device::readers::amd_adl::sensors::AdlReado
     )
 }
 
+/// Render what the driver says an adapter index is, raw masks included.
+///
+/// Printed beside each interpreted readout because `power=` there is the
+/// raw sensor choice: on an integrated part it covers the package and
+/// all-smi does not publish it. The masks are in hex so a field report can
+/// confirm the decode in `amd_adl::ffi::AsicFamily`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn describe_asic_family(flags: Option<(i32, i32)>) -> String {
+    use crate::device::readers::amd_adl::ffi::AsicFamily;
+
+    let Some((types, valids)) = flags else {
+        return "asic family=Unknown (ADL2_Adapter_ASICFamilyType_Get missing or failed)"
+            .to_string();
+    };
+    let family = AsicFamily::from_adl(types, valids);
+    let power = if family == AsicFamily::Integrated {
+        "; power= is package power and is not published"
+    } else {
+        ""
+    };
+    format!("asic family={family:?} (types={types:#x} valids={valids:#x}{power})")
+}
+
 /// Sample PMLog against every ADL adapter index, grouped by physical card.
 ///
 /// This is the field-verification path for the multi-GPU attribution
@@ -271,12 +294,13 @@ fn check_adl_per_adapter(_ctx: &CheckCtx) -> CheckResult {
             let mut rows = Vec::new();
             for &index in &group.indices {
                 attempted += 1;
+                let family = describe_asic_family(loader::asic_family_flags(index));
                 let Some(output) = loader::sample_adapter(index) else {
                     // `augment` takes the first index of a card that
                     // answers, so a silent index is survivable but is
                     // exactly what makes that choice order-dependent.
                     // Name it rather than omitting the row.
-                    rows.push(format!("[{index}] no PMLog answer"));
+                    rows.push(format!("[{index}] no PMLog answer; {family}"));
                     continue;
                 };
                 answered += 1;
@@ -292,7 +316,7 @@ fn check_adl_per_adapter(_ctx: &CheckCtx) -> CheckResult {
                     .collect::<Vec<_>>()
                     .join(" ");
                 rows.push(format!(
-                    "[{index}] {} sensor(s); {interpreted}; raw: {dump}",
+                    "[{index}] {} sensor(s); {interpreted}; {family}; raw: {dump}",
                     raw.len()
                 ));
             }
@@ -436,10 +460,15 @@ fn check_adl_sensors(_ctx: &CheckCtx) -> CheckResult {
             );
         };
 
+        // The index `sample` just read from.
+        let family = describe_asic_family(
+            loader::selected_adapter_index().and_then(loader::asic_family_flags),
+        );
+
         let raw = sensors::supported_raw(&output);
         if raw.is_empty() {
             return CheckResult::Warn(
-                "PMLog returned a table with no supported sensors".to_string(),
+                format!("PMLog returned a table with no supported sensors; {family}"),
                 None,
             );
         }
@@ -458,7 +487,7 @@ fn check_adl_sensors(_ctx: &CheckCtx) -> CheckResult {
             return CheckResult::Warn(
                 format!(
                     "{count} sensor(s) reported supported but none passed the range guard. \
-                     raw: {dump}"
+                     {family}; raw: {dump}"
                 ),
                 Some(
                     "this is what a shifted ADLSensorType enum looks like; please report the raw \
@@ -469,7 +498,7 @@ fn check_adl_sensors(_ctx: &CheckCtx) -> CheckResult {
         }
 
         CheckResult::Pass(format!(
-            "{count} supported sensor(s); interpreted: {interpreted}; raw: {dump}"
+            "{count} supported sensor(s); interpreted: {interpreted}; {family}; raw: {dump}"
         ))
     }
     #[cfg(not(target_os = "windows"))]
@@ -598,7 +627,23 @@ fn check_build_gate(_ctx: &CheckCtx) -> CheckResult {
 
 #[cfg(test)]
 mod tests {
-    use super::per_card_verdict;
+    use super::{describe_asic_family, per_card_verdict};
+
+    /// The dump must carry the raw masks, and must say on an APU that the
+    /// `power=` beside it is not what all-smi publishes.
+    #[test]
+    fn asic_family_dump_shows_raw_masks_and_qualifies_apu_power() {
+        let apu = describe_asic_family(Some((0x22, 0x1AF)));
+        assert!(apu.contains("Integrated"), "got: {apu}");
+        assert!(apu.contains("types=0x22 valids=0x1af"), "got: {apu}");
+        assert!(apu.contains("not published"), "got: {apu}");
+
+        let card = describe_asic_family(Some((0x1, 0x1AF)));
+        assert!(card.contains("Discrete"), "got: {card}");
+        assert!(!card.contains("not published"), "got: {card}");
+
+        assert!(describe_asic_family(None).contains("Unknown"));
+    }
 
     fn readout(power_w: f64) -> Option<String> {
         Some(format!("power=Some({power_w})W"))
