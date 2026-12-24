@@ -1,0 +1,678 @@
+// Copyright 2025 Lablup Inc. and Jeongkyu Shin
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Tests for a WAL that cannot be opened, renamed or replayed for a while
+//! (issue #555): no energy is lost or counted twice, and compaction never
+//! deletes records this process has not loaded.
+
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
+use std::time::{Duration, Instant};
+
+use tokio::sync::RwLock;
+
+use super::faults::{self, Fault};
+use super::{
+    Cycle, RECORD_LEN, WAL_MAX_BYTES, WalReplayIndex, WalSession, WalWriter, flush_cycle,
+    replace_wal, replay_at_startup, replay_from_path, spawn_wal_flush_task,
+};
+use crate::app_state::AppState;
+use crate::metrics::energy::{EnergyKey, PowerIntegrator};
+
+const TICK: Duration = Duration::from_millis(20);
+/// Far above anything these tests wait for, so only a hang reaches it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+fn key() -> EnergyKey {
+    EnergyKey::gpu("test-host", "uuid-outage")
+}
+
+/// A record from before this process started, or from another one.
+fn earlier_key() -> EnergyKey {
+    EnergyKey::gpu("test-host", "uuid-earlier")
+}
+
+/// An application state fed 100 W for ten seconds at a time. Every total is
+/// a whole number of joules, so the tests compare them exactly.
+#[derive(Clone)]
+struct Meter {
+    state: Arc<RwLock<AppState>>,
+    origin: Instant,
+}
+
+impl Meter {
+    async fn new(replay: WalReplayIndex) -> Self {
+        let mut app = AppState::new();
+        app.energy_wal_replay = replay;
+        let origin = Instant::now();
+        app.energy
+            .integrator_mut()
+            .record_sample(key(), origin, 100.0);
+        Self {
+            state: Arc::new(RwLock::new(app)),
+            origin,
+        }
+    }
+
+    /// Integrate 1000 J, `step` being 1 for the first call.
+    async fn add_1000_joules(&self, step: u32) {
+        let at = self.origin + Duration::from_secs(10) * step;
+        let mut state = self.state.write().await;
+        let added = state
+            .energy
+            .integrator_mut()
+            .record_sample(key(), at, 100.0);
+        assert_eq!(added, 1_000.0);
+    }
+
+    async fn integrated(&self) -> f64 {
+        let state = self.state.read().await;
+        state.energy.integrator().lifetime_joules(&key())
+    }
+
+    async fn flush(&self, session: &mut WalSession, path: &Path) {
+        flush_cycle(session, path, &self.state, Cycle::Periodic).await;
+    }
+}
+
+fn wal_in(dir: &tempfile::TempDir) -> PathBuf {
+    dir.path().join("energy-wal.bin")
+}
+
+fn replayed(path: &Path, key: &EnergyKey) -> f64 {
+    let index = replay_from_path(path, &mut PowerIntegrator::default()).expect("replay");
+    index
+        .lookup(key.host_hash(), key.device_hash())
+        .unwrap_or(0.0)
+}
+
+fn append_earlier(path: &Path, joules: f64) {
+    let key = earlier_key();
+    let mut writer = WalWriter::open(path).unwrap();
+    writer
+        .write_record(key.host_hash(), key.device_hash(), joules)
+        .unwrap();
+    writer.flush_and_fsync().unwrap();
+}
+
+/// Extend the file past the compaction threshold with zeroed records, which
+/// carry no energy.
+fn make_compaction_due(path: &Path) {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.set_len(WAL_MAX_BYTES + RECORD_LEN as u64).unwrap();
+}
+
+fn len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
+fn is_compacted(path: &Path) -> bool {
+    len(path) < 1024
+}
+
+/// A session whose writer is open, like that of a running flush task.
+fn open_session(path: &Path) -> WalSession {
+    let mut session = WalSession::new(None);
+    session.writer = Some(WalWriter::open(path).unwrap());
+    session
+}
+
+async fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+thread_local! {
+    /// What the current thread logged since [`Log::capture`].
+    static LOGGED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Log lines of the current thread.
+///
+/// The subscriber is global and only the buffer is per thread. A scoped one
+/// (`set_default`) loses events when a test on another thread reaches the
+/// same log call first: `tracing` then caches that nobody listens to it.
+#[derive(Clone, Copy)]
+struct Log;
+
+impl Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        LOGGED.with_borrow_mut(|log| log.extend_from_slice(buf));
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn capture() -> Self {
+        static INSTALL: Once = Once::new();
+        INSTALL.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(|| Log)
+                .finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("no other test installs a global subscriber");
+        });
+        LOGGED.take();
+        Self
+    }
+
+    /// Lines that contain every one of `parts`.
+    fn count(self, parts: &[&str]) -> usize {
+        let log = LOGGED.with_borrow(|log| String::from_utf8(log.clone()).unwrap());
+        log.lines()
+            .filter(|line| parts.iter().all(|part| line.contains(part)))
+            .count()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_flush_task_that_cannot_open_the_file_resumes_when_it_can() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    faults::inject(&path, Fault::Open, 3);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    meter.add_1000_joules(1).await;
+
+    let task = spawn_wal_flush_task(meter.state.clone(), path.clone(), TICK);
+    // The initial open and two later cycles fail with energy pending.
+    wait_until("the opens failed", || {
+        faults::remaining(&path, Fault::Open) == 0
+    })
+    .await;
+    meter.add_1000_joules(2).await;
+    wait_until("the pending energy is written", || len(&path) > 0).await;
+    meter.add_1000_joules(3).await;
+    task.shutdown().await;
+
+    assert_eq!(meter.integrated().await, 3_000.0);
+    assert_eq!(replayed(&path, &key()), 3_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_flush_task_that_loses_its_writer_resumes_when_it_can() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    meter.add_1000_joules(1).await;
+
+    // The initial open succeeds. The first cycle compacts and cannot reopen
+    // the compacted file, and neither can the next two.
+    faults::inject_after(&path, Fault::Open, 1, 3);
+    let task = spawn_wal_flush_task(meter.state.clone(), path.clone(), TICK);
+    wait_until("the opens failed", || {
+        faults::remaining(&path, Fault::Open) == 0
+    })
+    .await;
+    assert!(is_compacted(&path));
+    let before = len(&path);
+    meter.add_1000_joules(2).await;
+    wait_until("the pending energy is written", || len(&path) > before).await;
+    meter.add_1000_joules(3).await;
+    task.shutdown().await;
+
+    assert_eq!(meter.integrated().await, 3_000.0);
+    assert_eq!(replayed(&path, &key()), 3_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_final_flush_reopens_a_file_that_was_not_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    faults::inject(&path, Fault::Open, 1);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    meter.add_1000_joules(1).await;
+
+    // No periodic cycle runs before the shutdown.
+    let task = spawn_wal_flush_task(meter.state.clone(), path.clone(), Duration::from_secs(3600));
+    wait_until("the initial open failed", || {
+        faults::remaining(&path, Fault::Open) == 0
+    })
+    .await;
+    task.shutdown().await;
+
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+/// The same outage without injection, on a path that really cannot be
+/// opened, checking each cycle.
+#[tokio::test(flavor = "current_thread")]
+async fn deltas_stay_pending_while_there_is_no_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("cache");
+    let path = parent.join("energy-wal.bin");
+    std::fs::write(&parent, b"a file where the directory belongs").unwrap();
+    let log = Log::capture();
+    let shown = path.display().to_string();
+
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = WalSession::new(None);
+    for step in 1..=3 {
+        meter.add_1000_joules(step).await;
+        meter.flush(&mut session, &path).await;
+        assert!(session.writer.is_none());
+    }
+    assert_eq!(
+        log.count(&["WARN", &shown, "retrying on every flush"]),
+        1,
+        "an outage is logged once, not on every cycle"
+    );
+
+    std::fs::remove_file(&parent).unwrap();
+    meter.flush(&mut session, &path).await;
+    assert_eq!(log.count(&["INFO", &shown, "available again"]), 1);
+    drop(session);
+    assert_eq!(replayed(&path, &key()), 3_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failure_at_the_final_flush_is_logged_as_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    faults::inject(&path, Fault::Open, 2);
+    let log = Log::capture();
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = WalSession::new(None);
+
+    meter.flush(&mut session, &path).await;
+    flush_cycle(&mut session, &path, &meter.state, Cycle::Final).await;
+
+    let shown = path.display().to_string();
+    let failure = "injected Open failure";
+    assert_eq!(log.count(&[&shown, failure, "retrying on every flush"]), 1);
+    assert_eq!(log.count(&[&shown, failure, "not retried"]), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_rename_keeps_the_old_file_and_every_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    append_earlier(&path, 500.0);
+    make_compaction_due(&path);
+    let replay = replay_at_startup(path.clone()).await;
+    let meter = Meter::new(replay).await;
+    let mut session = open_session(&path);
+
+    faults::inject(&path, Fault::Rename, 1);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_some(), "the old file is open again");
+    assert!(!is_compacted(&path));
+
+    // The next cycle compacts.
+    meter.add_1000_joules(2).await;
+    meter.flush(&mut session, &path).await;
+    drop(session);
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+    assert_eq!(replayed(&path, &earlier_key()), 500.0);
+}
+
+/// A sample that arrives between the cycle's first drain and the compaction
+/// snapshot is drained with the snapshot. If the compaction fails before the
+/// rename, that delta is in neither file and must still be written. After the
+/// rename it is in the compacted file and must not be written again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_deltas_are_written_exactly_once() {
+    for (failed_renames, failed_reopens) in [(1, 0), (1, 1), (0, 0), (0, 1)] {
+        let case = format!("{failed_renames} failed renames, {failed_reopens} failed reopens");
+        let dir = tempfile::tempdir().unwrap();
+        let path = wal_in(&dir);
+        make_compaction_due(&path);
+        let meter = Meter::new(WalReplayIndex::default()).await;
+        let mut session = open_session(&path);
+        meter.add_1000_joules(1).await;
+
+        // Queue the sample behind the cycle's first drain: this reader keeps
+        // the drain waiting, the sample's writer waits next in line, and the
+        // snapshot of the compaction comes after both.
+        let gate = meter.state.clone().read_owned().await;
+        faults::inject(&path, Fault::Rename, failed_renames);
+        faults::inject(&path, Fault::Open, failed_reopens);
+        let cycle = {
+            let (meter, path) = (meter.clone(), path.clone());
+            tokio::spawn(async move {
+                meter.flush(&mut session, &path).await;
+                session
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let late = {
+            let meter = meter.clone();
+            tokio::spawn(async move { meter.add_1000_joules(2).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(gate);
+        late.await.unwrap();
+        let mut session = cycle.await.unwrap();
+        assert_eq!(faults::remaining(&path, Fault::Rename), 0, "{case}");
+        assert_eq!(faults::remaining(&path, Fault::Open), 0, "{case}");
+        assert_eq!(session.writer.is_some(), failed_reopens == 0, "{case}");
+        assert_eq!(is_compacted(&path), failed_renames == 0, "{case}");
+
+        if (failed_renames, failed_reopens) == (1, 1) {
+            // Compacting again would write the totals and hide a lost delta,
+            // so let the next cycle only append.
+            session.foreign_records = true;
+        } else {
+            // Already on disk, without another cycle.
+            session.writer = None;
+            assert_eq!(replayed(&path, &key()), 2_000.0, "{case}");
+            session = open_session(&path);
+            session.foreign_records = true;
+        }
+        meter.flush(&mut session, &path).await;
+        drop(session);
+        assert_eq!(replayed(&path, &key()), 2_000.0, "{case}");
+    }
+}
+
+/// A directory in place of the temporary file fails the compaction before
+/// the old writer is closed.
+#[tokio::test(flavor = "current_thread")]
+async fn a_compaction_that_cannot_write_its_file_keeps_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    std::fs::create_dir(dir.path().join("energy-wal.bin.tmp")).unwrap();
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    // Any attempt to reopen the WAL would use this up.
+    faults::inject(&path, Fault::Open, 1);
+
+    for step in 1..=2 {
+        meter.add_1000_joules(step).await;
+        meter.flush(&mut session, &path).await;
+        assert!(session.writer.is_some());
+    }
+    assert_eq!(faults::remaining(&path, Fault::Open), 1);
+    drop(session);
+    assert!(!is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_reopen_after_the_rename_counts_nothing_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+
+    faults::inject(&path, Fault::Open, 2);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_none());
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+
+    meter.add_1000_joules(2).await;
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_none());
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_some());
+    assert!(!session.foreign_records, "nobody else changed the file");
+    drop(session);
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn compaction_after_a_failed_replay_keeps_the_earlier_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    append_earlier(&path, 5_000.0);
+    make_compaction_due(&path);
+
+    // Move the file away and put a directory in its place, so the replay
+    // fails for real.
+    let aside = dir.path().join("aside.bin");
+    std::fs::rename(&path, &aside).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let log = Log::capture();
+    let replay = replay_at_startup(path.clone()).await;
+    let shown = path.display().to_string();
+    assert_eq!(
+        log.count(&["WARN", &shown, "failed", "not retried until the next start"]),
+        1
+    );
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&aside, &path).unwrap();
+
+    let meter = Meter::new(replay).await;
+    let mut session = WalSession::new(None);
+    for step in 1..=2 {
+        meter.add_1000_joules(step).await;
+        meter.flush(&mut session, &path).await;
+    }
+    drop(session);
+    assert_eq!(replayed(&path, &earlier_key()), 5_000.0);
+    assert_eq!(replayed(&path, &key()), 2_000.0);
+    assert_eq!(log.count(&["due for compaction"]), 1);
+}
+
+/// Another all-smi can use the file while this one has no writer. Its
+/// records are not in this process's totals, so a compaction would delete
+/// them.
+#[tokio::test(flavor = "current_thread")]
+async fn records_another_process_added_during_an_outage_are_not_compacted_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    let replayed_len = meter.state.read().await.energy_wal_replay.file_len();
+    assert_eq!(replayed_len, Some(0));
+    let mut session = WalSession::new(replayed_len);
+
+    faults::inject(&path, Fault::Open, 1);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+    assert!(session.writer.is_none());
+
+    append_earlier(&path, 700.0);
+    make_compaction_due(&path);
+    for step in 2..=3 {
+        meter.add_1000_joules(step).await;
+        meter.flush(&mut session, &path).await;
+    }
+    drop(session);
+    assert_eq!(replayed(&path, &earlier_key()), 700.0);
+    assert_eq!(replayed(&path, &key()), 3_000.0);
+}
+
+/// The WAL is closed while the rename waits, so another all-smi can append
+/// to it then.
+#[test]
+fn a_file_that_changed_during_compaction_is_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let compacted = dir.path().join("compacted");
+    std::fs::write(&compacted, b"").unwrap();
+    append_earlier(&path, 700.0);
+
+    assert!(replace_wal(&compacted, &path, 0).is_err());
+    assert_eq!(replayed(&path, &earlier_key()), 700.0);
+    replace_wal(&compacted, &path, RECORD_LEN as u64).unwrap();
+    assert_eq!(replayed(&path, &earlier_key()), 0.0);
+}
+
+/// Records appended after a torn one used to land off their boundaries, and
+/// the next replay read garbage instead of them.
+#[test]
+fn records_appended_after_a_torn_one_are_replayed() {
+    for torn in 1..RECORD_LEN as u64 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wal_in(&dir);
+        append_earlier(&path, 100.0);
+        append_earlier(&path, 200.0);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(RECORD_LEN as u64 + torn).unwrap();
+        drop(file);
+
+        append_earlier(&path, 300.0);
+        assert_eq!(len(&path), 3 * RECORD_LEN as u64);
+        assert_eq!(replayed(&path, &earlier_key()), 400.0, "torn at {torn}");
+    }
+}
+
+/// Real sharing violations, which only Windows has.
+#[cfg(windows)]
+mod held_file {
+    use std::fs::{File, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::thread::JoinHandle;
+
+    use super::super::retry::{FileOp, RETRY_BUDGET, is_busy_code, while_busy};
+    use super::*;
+
+    const HOLD: Duration = Duration::from_millis(200);
+    const SHARING_VIOLATION: i32 = 32;
+    /// Other processes may read and write, but not rename or delete.
+    const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+
+    fn hold(path: &Path, share_mode: u32) -> File {
+        // Something else may be holding the new file right now, which is
+        // what issue #555 is about.
+        while_busy(FileOp::Open, || {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(share_mode)
+                .open(path)
+        })
+        .unwrap()
+    }
+
+    /// Hold `path` from another thread for [`HOLD`]. The handle is open when
+    /// this returns.
+    fn hold_for_a_moment(path: &Path) -> JoinHandle<()> {
+        let file = hold(path, 0);
+        std::thread::spawn(move || {
+            std::thread::sleep(HOLD);
+            drop(file);
+        })
+    }
+
+    #[test]
+    fn open_and_replay_wait_for_a_briefly_held_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wal_in(&dir);
+        append_earlier(&path, 100.0);
+
+        let holder = hold_for_a_moment(&path);
+        let writer = WalWriter::open(&path).expect("open waits for the holder");
+        drop(writer);
+        holder.join().unwrap();
+
+        let holder = hold_for_a_moment(&path);
+        assert_eq!(replayed(&path, &earlier_key()), 100.0);
+        holder.join().unwrap();
+    }
+
+    #[test]
+    fn a_file_that_stays_held_returns_the_error_in_bounded_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wal_in(&dir);
+        append_earlier(&path, 100.0);
+        let _held = hold(&path, 0);
+
+        let started = Instant::now();
+        let open = WalWriter::open(&path).unwrap_err();
+        let replay = replay_from_path(&path, &mut PowerIntegrator::default()).unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(open.raw_os_error(), Some(SHARING_VIOLATION));
+        assert_eq!(replay.raw_os_error(), Some(SHARING_VIOLATION));
+        assert!(elapsed >= 2 * RETRY_BUDGET, "gave up after {elapsed:?}");
+        assert!(elapsed < 10 * RETRY_BUDGET, "took {elapsed:?}");
+    }
+
+    /// Records which codes a rename reports, because [`is_busy_code`] relies
+    /// on them.
+    #[test]
+    fn a_rename_reports_a_held_file_with_a_code_that_is_retried() {
+        for share_mode in [0, SHARE_READ_WRITE] {
+            for hold_target in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+                std::fs::write(&from, b"new").unwrap();
+                std::fs::write(&to, b"old").unwrap();
+                let _held = hold(if hold_target { &to } else { &from }, share_mode);
+
+                let code = std::fs::rename(&from, &to).unwrap_err().raw_os_error();
+                println!("share_mode {share_mode}, target held: {hold_target}: {code:?}");
+                assert!(code.is_some_and(|code| is_busy_code(FileOp::Rename, code)));
+            }
+        }
+    }
+
+    #[test]
+    fn the_compaction_rename_waits_for_a_briefly_held_file() {
+        for hold_target in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = wal_in(&dir);
+            let compacted = dir.path().join("compacted");
+            append_earlier(&path, 100.0);
+            append_earlier(&compacted, 200.0);
+
+            let holder = hold_for_a_moment(if hold_target { &path } else { &compacted });
+            replace_wal(&compacted, &path, RECORD_LEN as u64).unwrap();
+            holder.join().unwrap();
+            assert_eq!(replayed(&path, &earlier_key()), 200.0);
+        }
+    }
+
+    /// Startup, the flush task and shutdown against a file held past every
+    /// retry, then released.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_flush_task_resumes_after_a_long_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = wal_in(&dir);
+        append_earlier(&path, 5_000.0);
+        let held = hold(&path, 0);
+        let log = Log::capture();
+        let shown = path.display().to_string();
+
+        let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+        assert_eq!(log.count(&[&shown, "os error 32", "not retried until"]), 1);
+        meter.add_1000_joules(1).await;
+        let task = spawn_wal_flush_task(meter.state.clone(), path.clone(), TICK);
+        wait_until("the initial open failed", || {
+            log.count(&[&shown, "os error 32", "retrying on every flush"]) == 1
+        })
+        .await;
+        drop(held);
+        wait_until("the pending energy is written", || {
+            len(&path) > RECORD_LEN as u64
+        })
+        .await;
+        meter.add_1000_joules(2).await;
+        task.shutdown().await;
+
+        assert_eq!(replayed(&path, &key()), 2_000.0);
+        assert_eq!(replayed(&path, &earlier_key()), 5_000.0);
+    }
+}

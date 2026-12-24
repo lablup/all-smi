@@ -437,6 +437,18 @@ impl PowerIntegrator {
         out
     }
 
+    /// Make deltas from [`Self::drain_wal_deltas`] pending again because they
+    /// did not reach the WAL. The session and lifetime totals already include
+    /// them and do not change.
+    pub(crate) fn restore_wal_deltas(&mut self, deltas: Vec<(EnergyKey, f64)>) {
+        for (key, joules) in deltas {
+            // Devices are never removed, so a drained key is still there.
+            if let Some(state) = self.devices.get_mut(&key) {
+                state.wal_pending_joules += joules;
+            }
+        }
+    }
+
     /// Iterate over every `(key, session_joules, lifetime_joules)`
     /// tuple with at least one recorded sample. Used by the TUI and
     /// Prometheus exporter.
@@ -794,6 +806,23 @@ mod tests {
         integ.seed_lifetime(key.clone(), f64::NAN);
         integ.seed_lifetime(key.clone(), -5.0);
         assert_eq!(integ.lifetime_joules(&key), 1_000.0);
+    }
+
+    #[test]
+    fn restored_wal_deltas_are_pending_again_and_change_no_total() {
+        let mut integ = PowerIntegrator::default();
+        let key = EnergyKey::gpu("h", "u");
+        let t = Instant::now();
+        integ.record_sample(key.clone(), t, 100.0);
+        integ.record_sample(key.clone(), t + Duration::from_secs(10), 100.0);
+        let drained = integ.drain_wal_deltas();
+        integ.record_sample(key.clone(), t + Duration::from_secs(20), 100.0);
+
+        integ.restore_wal_deltas(drained);
+        assert_eq!(integ.lifetime_joules(&key), 2_000.0);
+        assert_eq!(integ.session_joules(&key), 2_000.0);
+        assert_eq!(integ.drain_wal_deltas(), vec![(key, 2_000.0)]);
+        assert!(integ.drain_wal_deltas().is_empty());
     }
 
     #[test]

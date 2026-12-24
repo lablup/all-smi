@@ -133,7 +133,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // Replay any persisted energy WAL so Prometheus counters stay
     // monotonic across restarts (issue #191). Failures are logged
     // but do not block startup — the integrator simply begins at
-    // zero on this host.
+    // zero on this host, and the index records the failure so the
+    // flush task does not compact the unread totals away (issue #555).
     //
     // Path resolution flows through `resolve_wal_path` (issue #229) so
     // the same precedence rules — operator override → platform cache
@@ -144,24 +145,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
             initial_state.energy_config.wal_path.as_deref(),
         ) {
             Some(wal_path) => {
-                let path_display = wal_path.display().to_string();
-                match crate::metrics::energy_wal::replay_from_path(
-                    &wal_path,
-                    initial_state.energy.integrator_mut(),
-                ) {
-                    Ok(index) => {
-                        if !index.is_empty() {
-                            tracing::info!(
-                                "energy WAL: replayed {} records from {path_display}",
-                                index.len()
-                            );
-                        }
-                        initial_state.energy_wal_replay = index;
-                    }
-                    Err(e) => {
-                        tracing::warn!("energy WAL: replay from {path_display} failed: {e}");
-                    }
-                }
+                initial_state.energy_wal_replay =
+                    crate::metrics::energy_wal::replay_at_startup(wal_path).await;
             }
             None => {
                 tracing::warn!(
