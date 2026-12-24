@@ -73,7 +73,8 @@ mod dxgi;
 mod pdh;
 
 use crate::device::readers::detail_keys::{
-    VRAM_BUDGET_PROCESS_DETAIL_KEY, VRAM_USAGE_PROCESS_DETAIL_KEY,
+    VARIANT_DETAIL_KEY, VARIANT_DISCRETE, VARIANT_INTEGRATED, VRAM_BUDGET_PROCESS_DETAIL_KEY,
+    VRAM_USAGE_PROCESS_DETAIL_KEY,
 };
 use crate::device::types::{GpuInfo, ProcessInfo};
 use ids::{AdapterIdentity, AdapterLuid};
@@ -456,13 +457,16 @@ pub fn apply_to_gpu_info(gpu: &mut GpuInfo, metrics: &AdapterMetrics) {
         // when the AMD driver knows better. `or_insert_with` keeps a
         // name-derived answer that the reader already trusted; only the
         // "unknown numbered part" case reaches this (issue #364).
-        gpu.detail.entry("Variant".to_string()).or_insert_with(|| {
-            if metrics.memory_is_shared {
-                "Integrated".to_string()
-            } else {
-                "Discrete".to_string()
-            }
-        });
+        gpu.detail
+            .entry(VARIANT_DETAIL_KEY.to_string())
+            .or_insert_with(|| {
+                if metrics.memory_is_shared {
+                    VARIANT_INTEGRATED
+                } else {
+                    VARIANT_DISCRETE
+                }
+                .to_string()
+            });
         touched_dxgi = true;
     }
 

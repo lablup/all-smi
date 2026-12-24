@@ -144,6 +144,38 @@ impl AsicFamily {
             .find(|family| *family != Self::Unknown)
             .unwrap_or_default()
     }
+
+    /// The answer every settled index gives, or [`Self::Unknown`] when
+    /// none settles or two disagree.
+    ///
+    /// For indices not known to belong to one card, where a disagreement
+    /// means at least one of them describes some other adapter.
+    pub fn agreed(families: impl IntoIterator<Item = Self>) -> Self {
+        let mut known = families
+            .into_iter()
+            .filter(|family| *family != Self::Unknown);
+        let Some(first) = known.next() else {
+            return Self::Unknown;
+        };
+        if known.all(|family| family == first) {
+            first
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// Fall back to the last settled answer when this one is
+    /// [`Self::Unknown`], and remember this one otherwise.
+    ///
+    /// A part does not change family, but one failed query would
+    /// publish an APU's package power for that poll, and the energy
+    /// counter would keep it.
+    pub fn or_remembered(self, remembered: &mut Self) -> Self {
+        if self != Self::Unknown {
+            *remembered = self;
+        }
+        *remembered
+    }
 }
 
 /// `ADL_OK`, the success status shared by every ADL entry point.
@@ -855,6 +887,31 @@ mod tests {
             AsicFamily::first_known([AsicFamily::Unknown]),
             AsicFamily::Unknown
         );
+    }
+
+    #[test]
+    fn agreed_family_rejects_a_disagreement_and_ignores_silence() {
+        use AsicFamily::{Discrete, Integrated, Unknown};
+        assert_eq!(
+            AsicFamily::agreed([Unknown, Integrated, Integrated]),
+            Integrated
+        );
+        assert_eq!(AsicFamily::agreed([Discrete, Unknown]), Discrete);
+        assert_eq!(AsicFamily::agreed([Integrated, Discrete]), Unknown);
+        assert_eq!(AsicFamily::agreed([Unknown]), Unknown);
+        assert_eq!(AsicFamily::agreed([]), Unknown);
+    }
+
+    #[test]
+    fn a_failed_family_query_keeps_the_last_settled_answer() {
+        use AsicFamily::{Discrete, Integrated, Unknown};
+        let mut remembered = Unknown;
+        assert_eq!(Unknown.or_remembered(&mut remembered), Unknown);
+        assert_eq!(Integrated.or_remembered(&mut remembered), Integrated);
+        assert_eq!(Unknown.or_remembered(&mut remembered), Integrated);
+        // A new answer always wins: an index can move to another card.
+        assert_eq!(Discrete.or_remembered(&mut remembered), Discrete);
+        assert_eq!(Unknown.or_remembered(&mut remembered), Discrete);
     }
 
     #[test]

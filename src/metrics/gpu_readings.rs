@@ -60,10 +60,16 @@ pub fn has_apple_silicon(gpus: &[GpuInfo]) -> bool {
 ///
 /// On Apple Silicon it is the reader's CPU + GPU + ANE total, and `None` when
 /// that has no reading: GPU power alone would pass for a much lower package
-/// power (issue #549). Elsewhere it is the sum of the GPU readings.
+/// power (issue #549). Elsewhere it is the sum of the GPU readings, and `None`
+/// when there are GPUs but none has one, such as an AMD APU on Windows
+/// (issue #550).
 pub fn package_power_watts(gpus: &[GpuInfo]) -> Option<f64> {
     if !has_apple_silicon(gpus) {
-        return Some(total_power_watts(gpus));
+        let unread = !gpus.is_empty()
+            && gpus
+                .iter()
+                .all(|gpu| gpu.power_consumption_reading().is_none());
+        return (!unread).then(|| total_power_watts(gpus));
     }
     gpus.iter().find_map(combined_power_watts)
 }
@@ -274,6 +280,20 @@ pub(crate) mod tests {
         assert_eq!(package_power_watts(&[apple(Some("12500"))]), Some(12.5));
         assert_eq!(package_power_watts(&[apple(None)]), None);
         assert_eq!(package_power_watts(&[gpu(10.0, 40, 300.0)]), Some(300.0));
+    }
+
+    /// Issue #550: an AMD APU on Windows has no power reading, which is not
+    /// 0 W. One reading GPU is enough for a total.
+    #[test]
+    fn package_power_is_absent_when_no_gpu_has_a_reading() {
+        assert_eq!(package_power_watts(&[unavailable()]), None);
+        assert_eq!(view_power_watts(&[unavailable()], true), None);
+        assert_eq!(
+            package_power_watts(&[unavailable(), gpu(10.0, 40, 300.0)]),
+            Some(300.0)
+        );
+        assert_eq!(package_power_watts(&[gpu(0.0, 40, 0.0)]), Some(0.0));
+        assert_eq!(package_power_watts(&[]), Some(0.0));
     }
 
     /// Only a cluster view may show GPU power for an Apple Silicon row, and a

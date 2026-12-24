@@ -212,9 +212,13 @@ fn describe_readout(readout: &crate::device::readers::amd_adl::sensors::AdlReado
 ///
 /// Printed beside each interpreted readout because `power=` there is the
 /// raw sensor choice: on an integrated part it covers the package and
-/// all-smi does not publish it. The masks are in hex so a field report can
+/// all-smi does not publish it. The text stands on its own, since a
+/// silent index prints no `power=`. The masks are in hex so a field report can
 /// confirm the decode in `amd_adl::ffi::AsicFamily`.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+///
+/// Gated like the `amd_adl` module it reads, which other targets compile
+/// only under `test`.
+#[cfg(any(target_os = "windows", test))]
 fn describe_asic_family(flags: Option<(i32, i32)>) -> String {
     use crate::device::readers::amd_adl::ffi::AsicFamily;
 
@@ -224,7 +228,7 @@ fn describe_asic_family(flags: Option<(i32, i32)>) -> String {
     };
     let family = AsicFamily::from_adl(types, valids);
     let power = if family == AsicFamily::Integrated {
-        "; power= is package power and is not published"
+        "; its power sensors cover the package and are not published as GPU power"
     } else {
         ""
     };

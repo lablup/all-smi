@@ -70,10 +70,10 @@
 //! Nothing here submits GPU work; PMLog reads a telemetry block the
 //! driver already maintains. The library load, context creation, and
 //! capability scan each happen once for the process, so a steady-state
-//! poll is one PMLog call and one family query per GPU. Note that very aggressive sensor polling (at
-//! the 100 ms rates desktop monitoring tools use) can hold an AMD GPU
-//! out of its deepest idle power state; all-smi's intervals start at one
-//! second, which is well clear of that.
+//! poll is one PMLog call and one family query per GPU. Note that very
+//! aggressive sensor polling (at the 100 ms rates desktop monitoring
+//! tools use) can hold an AMD GPU out of its deepest idle power state;
+//! all-smi's intervals start at one second, which is well clear of that.
 
 pub mod adapters;
 pub mod ffi;
@@ -84,18 +84,13 @@ pub mod loader;
 
 use crate::device::readers::detail_keys::{
     CLOCK_MEMORY_CURRENT_DETAIL_KEY, HOTSPOT_TEMPERATURE_DETAIL_KEY,
-    MEMORY_CONTROLLER_ACTIVITY_DETAIL_KEY, MEMORY_TEMPERATURE_DETAIL_KEY,
+    MEMORY_CONTROLLER_ACTIVITY_DETAIL_KEY, MEMORY_TEMPERATURE_DETAIL_KEY, VARIANT_DETAIL_KEY,
+    VARIANT_DISCRETE, VARIANT_INTEGRATED,
 };
 use crate::device::readers::windows_gpu_perf::note_metrics_source;
 use crate::device::types::{GpuInfo, MAX_GPU_FAN_RPM};
 use ffi::AsicFamily;
 use sensors::AdlReadout;
-
-/// Detail key carrying the integrated/discrete answer, shared with
-/// `windows_gpu_perf` and the Intel readers.
-const VARIANT_DETAIL_KEY: &str = "Variant";
-const VARIANT_INTEGRATED: &str = "Integrated";
-const VARIANT_DISCRETE: &str = "Discrete";
 
 /// Let the driver's own answer replace the `Variant` DXGI inferred from
 /// the dedicated-memory size.
