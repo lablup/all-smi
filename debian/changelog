@@ -1,3 +1,10 @@
+all-smi (0.31.1-0) jammy; urgency=medium
+
+  * Updated serde_json to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (#554).
+  * Replaced yanked ecdsa, p521 and serde releases (#554).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Thu, 24 Dec 2026 12:00:00 +0900
+
 all-smi (0.31.0-0) jammy; urgency=medium
 
   * Fixed Apple Silicon CPU power reading 0 W when macOS does not publish the Energy Model counters (#549, #551).

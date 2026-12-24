@@ -2,6 +2,13 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## v0.31.1 (2026/12/24)
+
+- Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 (stack overflow when parsing untrusted input), and RUSTSEC-2026-0659 (#554).
+- Replaced the yanked `ecdsa` 0.17.0, `p521` 0.14.0, and `serde` 1.0.229 (with `serde_core` and `serde_derive`) with `ecdsa` 0.17.1, `p521` 0.14.1, and `serde` 1.0.230 (#554).
+
+[Full changelog](https://github.com/lablup/all-smi/compare/v0.31.0...v0.31.1)
+
 ## v0.31.0 (2026/12/24)
 
 - Fixed the integrated Radeon of a Ryzen APU reporting package power as GPU power on Windows (114 to 261 W at 0% utilization on a Ryzen 9 9950X3D) and being labelled `Variant = Discrete` when the BIOS reserves 1 GiB or more for it. AMD adapters are now classified by the driver (`ADL2_Adapter_ASICFamilyType_Get`) instead of by dedicated-memory size, and discrete Radeon cards keep their power reading. Behavior change: AMD APUs on Windows have no GPU power series, so `all_smi_gpu_power_consumption_watts` is omitted for them, and snapshots carry the existing `-1.0` marker with `Source: Power` set to `unavailable`. Where the APU is the only GPU, the series derived from GPU power go with it: `all_smi_chassis_power_watts`, unless the chassis has a reading of its own, and `all_smi_energy_consumed_joules_total` for the GPU and that chassis. The TUI shows `N/A` instead of 0 W for package power when no local GPU has a power reading. Memory figures are unchanged. `all-smi doctor` shows the driver's classification in `amd.adl.sensors` and `amd.adl.per_adapter` (#550).
