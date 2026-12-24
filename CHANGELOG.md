@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Fixed energy totals no longer being saved for the rest of the process when the WAL file could not be opened once, which happened on Windows while another process briefly held it. all-smi now waits up to a second on Windows, keeps the energy pending, and tries again on every flush and at shutdown (#555).
+- Fixed WAL compaction deleting energy records that were not read at startup or that another process added while the file was not available (#555).
+- Fixed energy records written after a crash in the middle of a write being misread on the next start (#555).
+- Fixed the API server not exiting, and not saving the last energy readings, while an `/events` client was connected. Open requests now get 3 seconds to finish after a shutdown signal (#555).
+- Energy WAL files with more than 1,000,000 records are now read completely instead of being cut off (#555).
 - Updated `russh` to 0.67.1 for the SSH transport. It closes the connection when a server changes its host key during a session, rejects channels the server opens (GHSA-m769-ww2m-fh88), and no longer offers the `diffie-hellman-group15` to `group18` key exchanges by default.
 - Updated `windows` to 0.101.0 for the Windows GPU, CPU, and memory readers.
 - Refreshed all other dependencies, including `tokio` 1.55.0, `rustls` 0.23.49, `openssl` 0.10.83, `aws-lc-rs` 1.20.0, `ml-kem` 0.3.8, and `tar` 0.4.47.
