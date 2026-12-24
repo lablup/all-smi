@@ -106,7 +106,9 @@ pub struct AdlReadout {
     pub temperature_hotspot_c: Option<i32>,
     /// Memory (HBM / GDDR) temperature in Celsius.
     pub temperature_mem_c: Option<i32>,
-    /// Board power in watts.
+    /// Board power in watts. On an APU the sensor covers the whole
+    /// package, CPU cores included, so `apply_to_gpu_info` does not
+    /// publish it for an integrated adapter.
     pub power_w: Option<f64>,
     pub fan_rpm: Option<u32>,
     pub clock_gfx_mhz: Option<u32>,

@@ -338,7 +338,7 @@ fn print_gpu_details() -> Result<()> {
 | `used_memory` | `u64` | Used memory in bytes |
 | `total_memory` | `u64` | Total memory in bytes |
 | `frequency` | `u32` | Current frequency in MHz |
-| `power_consumption` | `f64` | Power consumption in Watts |
+| `power_consumption` | `f64` | Power consumption in Watts, `-1.0` when there is no reading (for example an AMD APU on Windows); `power_consumption_reading()` returns it as an `Option` |
 | `gpu_core_count` | `Option<u32>` | Number of GPU cores |
 | `fan_speed_rpm` | `Option<u32>` | Fan speed in RPM; `None` when the device has no fan tachometer |
 | `detail` | `HashMap<String, String>` | Platform-specific details |

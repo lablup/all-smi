@@ -73,7 +73,8 @@ mod dxgi;
 mod pdh;
 
 use crate::device::readers::detail_keys::{
-    VRAM_BUDGET_PROCESS_DETAIL_KEY, VRAM_USAGE_PROCESS_DETAIL_KEY,
+    VARIANT_DETAIL_KEY, VARIANT_DISCRETE, VARIANT_INTEGRATED, VRAM_BUDGET_PROCESS_DETAIL_KEY,
+    VRAM_USAGE_PROCESS_DETAIL_KEY,
 };
 use crate::device::types::{GpuInfo, ProcessInfo};
 use ids::{AdapterIdentity, AdapterLuid};
@@ -326,15 +327,8 @@ pub fn pdh_query_available() -> bool {
 // consumers already reach it through this path.
 pub use crate::device::readers::detail_keys::note_metrics_source;
 
-/// Layer this adapter's metrics onto a WMI-derived [`GpuInfo`].
-///
-/// Only fields that carry real data are written, so a partially
-/// available adapter (DXGI present, PDH counters absent, which is the
-/// shape of a GitHub-hosted Windows runner) upgrades VRAM and leaves
-/// utilization at the baseline rather than zeroing anything that was
-/// already known.
-/// Smallest dedicated pool that can plausibly be a discrete card's own
-/// VRAM.
+/// Smallest dedicated pool that is reported as the adapter's capacity
+/// instead of the shared aperture.
 ///
 /// The previous rule was "a non-zero dedicated pool means a discrete
 /// card", written from the premise that integrated graphics report no
@@ -344,12 +338,17 @@ pub use crate::device::readers::detail_keys::note_metrics_source;
 /// therefore took the carve-out as the whole capacity, which is what
 /// reported an Arc B390 as a 128 MiB card (issue #364).
 ///
-/// 1 GiB separates the two populations with room on both sides. No
-/// discrete card has ever shipped with less, and the stock carve-outs are
-/// 64/128/256/512 MiB. A machine whose firmware is configured for a large
-/// carve-out (some AMD APUs allow 2 GiB or more) lands above the floor and
-/// is reported at that size, which is the amount the operator actually
-/// set aside.
+/// 1 GiB sits above the stock carve-outs, which are 64/128/256/512 MiB,
+/// and at or below the VRAM of the discrete cards all-smi targets. A
+/// machine whose firmware is configured for a large carve-out (desktop
+/// Ryzen boards commonly reserve 2 GiB, and a Strix Halo can reserve
+/// 96 GiB) lands above the floor and is reported at that size, which is
+/// the amount the operator actually set aside.
+///
+/// The floor therefore picks a memory figure and does not prove what the
+/// part is: a pool above it may belong to an APU. For AMD adapters
+/// `amd_adl::apply_asic_family` settles that from the driver
+/// (issue #550).
 const MIN_DISCRETE_DEDICATED_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Choose an adapter's total memory and say whether it is a shared
@@ -428,6 +427,13 @@ fn merge_process_rows(
         .collect()
 }
 
+/// Layer this adapter's metrics onto a WMI-derived [`GpuInfo`].
+///
+/// Only fields that carry real data are written, so a partially
+/// available adapter (DXGI present, PDH counters absent, which is the
+/// shape of a GitHub-hosted Windows runner) upgrades VRAM and leaves
+/// utilization at the baseline rather than zeroing anything that was
+/// already known.
 pub fn apply_to_gpu_info(gpu: &mut GpuInfo, metrics: &AdapterMetrics) {
     let mut touched_dxgi = false;
     let mut touched_pdh = false;
@@ -444,19 +450,23 @@ pub fn apply_to_gpu_info(gpu: &mut GpuInfo, metrics: &AdapterMetrics) {
             .to_string(),
         );
         // Fill the discrete/integrated variant when the caller could not
-        // decide from the device name. Whether the adapter owns a
-        // dedicated pool or addresses a shared aperture is the definition
-        // of the distinction, so DXGI answers it directly rather than by
-        // inference from a marketing string. `or_insert_with` keeps a
+        // decide from the device name. This is an inference from the
+        // pool the capacity came from: a shared aperture means an
+        // integrated part, but a dedicated pool can also be an APU's
+        // large firmware carve-out, so `amd_adl` overwrites the value
+        // when the AMD driver knows better. `or_insert_with` keeps a
         // name-derived answer that the reader already trusted; only the
         // "unknown numbered part" case reaches this (issue #364).
-        gpu.detail.entry("Variant".to_string()).or_insert_with(|| {
-            if metrics.memory_is_shared {
-                "Integrated".to_string()
-            } else {
-                "Discrete".to_string()
-            }
-        });
+        gpu.detail
+            .entry(VARIANT_DETAIL_KEY.to_string())
+            .or_insert_with(|| {
+                if metrics.memory_is_shared {
+                    VARIANT_INTEGRATED
+                } else {
+                    VARIANT_DISCRETE
+                }
+                .to_string()
+            });
         touched_dxgi = true;
     }
 
@@ -862,10 +872,9 @@ mod tests {
         }
     }
 
-    /// DXGI settles the discrete/integrated question when the device
-    /// name could not. Owning a dedicated pool versus addressing a shared
-    /// aperture is the distinction itself, so this is a direct answer
-    /// rather than an inference from a marketing string (issue #364).
+    /// DXGI fills in the discrete/integrated question when the device
+    /// name could not decide it (issue #364). The answer is inferred from
+    /// the memory pool, so `amd_adl` may replace it (issue #550).
     #[test]
     fn dxgi_fills_the_variant_the_name_could_not_decide() {
         let mut shared = blank_gpu();

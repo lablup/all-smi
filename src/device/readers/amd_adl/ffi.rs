@@ -90,6 +90,94 @@ pub const ADL_MAX_PATH: usize = 256;
 /// `ADL_PMLOG_MAX_SENSORS` from `adl_structures.h`.
 pub const ADL_PMLOG_MAX_SENSORS: usize = 256;
 
+/// `ADL_ASIC_DISCRETE` from `adl_defines.h`.
+pub const ADL_ASIC_DISCRETE: c_int = 1 << 0;
+/// `ADL_ASIC_INTEGRATED` from `adl_defines.h`.
+pub const ADL_ASIC_INTEGRATED: c_int = 1 << 1;
+/// `ADL_ASIC_FUSION` from `adl_defines.h`: an APU, in AMD's older name.
+pub const ADL_ASIC_FUSION: c_int = 1 << 5;
+
+/// What `ADL2_Adapter_ASICFamilyType_Get` says an adapter is.
+///
+/// This is the driver's own statement about the part, so unlike the
+/// dedicated-memory size it does not move with the BIOS UMA carve-out
+/// (issue #550).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AsicFamily {
+    /// The graphics core of an APU.
+    Integrated,
+    /// A card with its own board and memory.
+    Discrete,
+    /// No usable answer: the entry point is missing, the call failed, or
+    /// no valid flag settles the question.
+    #[default]
+    Unknown,
+}
+
+impl AsicFamily {
+    /// Decode the two bit masks the entry point fills in.
+    ///
+    /// `valids` says which bits of `types` mean anything, so it is
+    /// applied first. A Strix Halo APU reports `types = 0x22`
+    /// (integrated and fusion) with `valids = 0x1AF`. The remaining flags
+    /// (workstation, FireMV, XGP) describe the product line and do not
+    /// answer the question asked here.
+    pub fn from_adl(types: c_int, valids: c_int) -> Self {
+        let flags = types & valids;
+        if flags & ADL_ASIC_INTEGRATED != 0 {
+            Self::Integrated
+        } else if flags & ADL_ASIC_DISCRETE != 0 {
+            Self::Discrete
+        } else if flags & ADL_ASIC_FUSION != 0 {
+            Self::Integrated
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// The first settled answer among a card's adapter indices, or
+    /// [`Self::Unknown`]. Lazy, so no driver call is made past the first
+    /// index that answers.
+    pub fn first_known(families: impl IntoIterator<Item = Self>) -> Self {
+        families
+            .into_iter()
+            .find(|family| *family != Self::Unknown)
+            .unwrap_or_default()
+    }
+
+    /// The answer every settled index gives, or [`Self::Unknown`] when
+    /// none settles or two disagree.
+    ///
+    /// For indices not known to belong to one card, where a disagreement
+    /// means at least one of them describes some other adapter.
+    pub fn agreed(families: impl IntoIterator<Item = Self>) -> Self {
+        let mut known = families
+            .into_iter()
+            .filter(|family| *family != Self::Unknown);
+        let Some(first) = known.next() else {
+            return Self::Unknown;
+        };
+        if known.all(|family| family == first) {
+            first
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// Fall back to the last settled answer when this one is
+    /// [`Self::Unknown`], and remember this one otherwise.
+    ///
+    /// A part does not change family, but one failed query would
+    /// publish an APU's package power for that poll, and the energy
+    /// counter would keep it.
+    pub fn or_remembered(self, remembered: &mut Self) -> Self {
+        if self != Self::Unknown {
+            *remembered = self;
+        }
+        *remembered
+    }
+}
+
 /// `ADL_OK`, the success status shared by every ADL entry point.
 #[cfg(target_os = "windows")]
 pub const ADL_OK: c_int = 0;
@@ -728,9 +816,103 @@ pub type Adl2AdapterAdapterInfoGet = unsafe extern "C" fn(
     input_size: c_int,
 ) -> c_int;
 
+/// `ADL2_Adapter_ASICFamilyType_Get`.
+///
+/// Both outputs are `ADL_ASIC_*` bit masks, decoded by
+/// [`AsicFamily::from_adl`]. An out-of-range index returns an error and
+/// leaves them untouched.
+#[cfg(target_os = "windows")]
+pub type Adl2AdapterAsicFamilyTypeGet = unsafe extern "C" fn(
+    context: AdlContextHandle,
+    adapter_index: c_int,
+    asic_types: *mut c_int,
+    valids: *mut c_int,
+) -> c_int;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asic_family_decodes_the_flags_a_real_apu_reports() {
+        // Read from a Strix Halo (Radeon 8060S) driver.
+        assert_eq!(AsicFamily::from_adl(0x22, 0x1AF), AsicFamily::Integrated);
+        assert_eq!(
+            AsicFamily::from_adl(ADL_ASIC_DISCRETE, 0x1AF),
+            AsicFamily::Discrete
+        );
+        // Fusion alone still names an APU.
+        assert_eq!(
+            AsicFamily::from_adl(ADL_ASIC_FUSION, 0x1AF),
+            AsicFamily::Integrated
+        );
+        // Workstation (1 << 2) qualifies a discrete card, not replaces it.
+        assert_eq!(
+            AsicFamily::from_adl(ADL_ASIC_DISCRETE | 1 << 2, 0x1AF),
+            AsicFamily::Discrete
+        );
+    }
+
+    #[test]
+    fn asic_family_ignores_flags_the_driver_marks_invalid() {
+        assert_eq!(AsicFamily::from_adl(0x22, 0), AsicFamily::Unknown);
+        // Integrated and fusion are set but only discrete is valid.
+        assert_eq!(
+            AsicFamily::from_adl(0x23, ADL_ASIC_DISCRETE),
+            AsicFamily::Discrete
+        );
+    }
+
+    #[test]
+    fn asic_family_is_unknown_when_no_flag_settles_it() {
+        assert_eq!(AsicFamily::from_adl(0, 0x1AF), AsicFamily::Unknown);
+        assert_eq!(AsicFamily::from_adl(0, 0), AsicFamily::Unknown);
+        assert_eq!(AsicFamily::from_adl(1 << 2, 0x1AF), AsicFamily::Unknown);
+    }
+
+    #[test]
+    fn first_known_family_skips_silent_indices_and_stops_at_an_answer() {
+        let mut asked = 0;
+        let answers = [
+            AsicFamily::Unknown,
+            AsicFamily::Integrated,
+            AsicFamily::Discrete,
+        ];
+        let family = AsicFamily::first_known(answers.into_iter().inspect(|_| asked += 1));
+        assert_eq!(family, AsicFamily::Integrated);
+        assert_eq!(asked, 2);
+
+        assert_eq!(AsicFamily::first_known([]), AsicFamily::Unknown);
+        assert_eq!(
+            AsicFamily::first_known([AsicFamily::Unknown]),
+            AsicFamily::Unknown
+        );
+    }
+
+    #[test]
+    fn agreed_family_rejects_a_disagreement_and_ignores_silence() {
+        use AsicFamily::{Discrete, Integrated, Unknown};
+        assert_eq!(
+            AsicFamily::agreed([Unknown, Integrated, Integrated]),
+            Integrated
+        );
+        assert_eq!(AsicFamily::agreed([Discrete, Unknown]), Discrete);
+        assert_eq!(AsicFamily::agreed([Integrated, Discrete]), Unknown);
+        assert_eq!(AsicFamily::agreed([Unknown]), Unknown);
+        assert_eq!(AsicFamily::agreed([]), Unknown);
+    }
+
+    #[test]
+    fn a_failed_family_query_keeps_the_last_settled_answer() {
+        use AsicFamily::{Discrete, Integrated, Unknown};
+        let mut remembered = Unknown;
+        assert_eq!(Unknown.or_remembered(&mut remembered), Unknown);
+        assert_eq!(Integrated.or_remembered(&mut remembered), Integrated);
+        assert_eq!(Unknown.or_remembered(&mut remembered), Integrated);
+        // A new answer always wins: an index can move to another card.
+        assert_eq!(Discrete.or_remembered(&mut remembered), Discrete);
+        assert_eq!(Unknown.or_remembered(&mut remembered), Discrete);
+    }
 
     #[test]
     fn the_sensor_table_is_addressable_by_index() {

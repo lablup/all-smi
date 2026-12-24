@@ -30,6 +30,18 @@ use crate::parsing::common::sanitize_label_name;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+/// Whether a GPU is part of a processor package or a card of its own:
+/// [`VARIANT_INTEGRATED`] or [`VARIANT_DISCRETE`].
+///
+/// The value is read back, not only displayed: the AMD ADL layer withholds
+/// power from an adapter marked integrated, including one that only the
+/// Windows DXGI layer marked (issue #550), so the two must spell it alike.
+pub const VARIANT_DETAIL_KEY: &str = "Variant";
+/// [`VARIANT_DETAIL_KEY`] value for the graphics core of an APU or SoC.
+pub const VARIANT_INTEGRATED: &str = "Integrated";
+/// [`VARIANT_DETAIL_KEY`] value for a card with its own board.
+pub const VARIANT_DISCRETE: &str = "Discrete";
+
 /// Power of the physical board a device sits on, in watts, as a bare number
 /// (`"42.80"`).
 ///

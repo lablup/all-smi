@@ -40,16 +40,19 @@
 //! steady-state poll is therefore one `ADL2_New_QueryPMLogData_Get` on
 //! a single-GPU host, and one per matched card on a multi-GPU host,
 //! each reading the telemetry block the driver already maintains for
-//! its own overlay; nothing submits work to the GPU.
+//! its own overlay; nothing submits work to the GPU. Each is paired with
+//! one `ADL2_Adapter_ASICFamilyType_Get`, which measured about 120 us, so
+//! it is asked every time and the last answer only stands in for a failure.
 
 use super::adapters::{self, AdlAdapter};
 use super::ffi::{
-    ADL_OK, AdapterInfo, AdapterInfoArray, Adl2AdapterAdapterInfoGet,
+    ADL_OK, AdapterInfo, AdapterInfoArray, Adl2AdapterAdapterInfoGet, Adl2AdapterAsicFamilyTypeGet,
     Adl2AdapterNumberOfAdaptersGet, Adl2MainControlCreate, Adl2NewQueryPmLogDataGet,
-    Adl2OverdriveCaps, AdlContextHandle, AdlPmLogDataBuffer, AdlPmLogDataOutput,
+    Adl2OverdriveCaps, AdlContextHandle, AdlPmLogDataBuffer, AdlPmLogDataOutput, AsicFamily,
 };
 use libloading::os::windows::LOAD_LIBRARY_SEARCH_SYSTEM32;
 use once_cell::sync::OnceCell;
+use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -126,6 +129,14 @@ struct AdlRuntime {
     /// attribute on multi-GPU hosts, and must not lose the single-GPU
     /// sensor path over that.
     adapter_info_get: Option<Adl2AdapterAdapterInfoGet>,
+    /// `ADL2_Adapter_ASICFamilyType_Get`, or `None` when the installed
+    /// driver does not export it. Optional for the same reason: without
+    /// it an adapter keeps the memory-size classification, and must not
+    /// lose its sensors.
+    asic_family_type_get: Option<Adl2AdapterAsicFamilyTypeGet>,
+    /// Last settled family per adapter index, used when a query fails.
+    /// See [`AsicFamily::or_remembered`].
+    remembered_families: HashMap<c_int, AsicFamily>,
     /// Adapter index chosen by the first capability scan.
     ///
     /// A single card exposes several ADL adapter indices, one per
@@ -183,7 +194,14 @@ impl AdlRuntime {
         // SAFETY: symbol lookups against a successfully loaded library.
         // The signatures are transcribed from AMD's public headers; see
         // the `ffi` module.
-        let (create, number_of_adapters, overdrive_caps, query_pmlog, adapter_info_get) = unsafe {
+        let (
+            create,
+            number_of_adapters,
+            overdrive_caps,
+            query_pmlog,
+            adapter_info_get,
+            asic_family_type_get,
+        ) = unsafe {
             let create = *library
                 .get::<Adl2MainControlCreate>(b"ADL2_Main_Control_Create\0")
                 .ok()?;
@@ -202,12 +220,18 @@ impl AdlRuntime {
                 .get::<Adl2AdapterAdapterInfoGet>(b"ADL2_Adapter_AdapterInfo_Get\0")
                 .ok()
                 .map(|symbol| *symbol);
+            // Optional: only refines the integrated/discrete answer.
+            let asic_family_type_get = library
+                .get::<Adl2AdapterAsicFamilyTypeGet>(b"ADL2_Adapter_ASICFamilyType_Get\0")
+                .ok()
+                .map(|symbol| *symbol);
             (
                 create,
                 number_of_adapters,
                 overdrive_caps,
                 query_pmlog,
                 adapter_info_get,
+                asic_family_type_get,
             )
         };
 
@@ -227,6 +251,8 @@ impl AdlRuntime {
             overdrive_caps,
             query_pmlog,
             adapter_info_get,
+            asic_family_type_get,
+            remembered_families: HashMap::new(),
             chosen_index: None,
             last_scan: None,
             adapter_inventory: None,
@@ -340,6 +366,45 @@ impl AdlRuntime {
         }
     }
 
+    /// The raw `(types, valids)` masks for one adapter index, or `None`
+    /// when the entry point is missing or the call failed.
+    fn asic_family_flags(&self, index: c_int) -> Option<(c_int, c_int)> {
+        let asic_family_type_get = self.asic_family_type_get?;
+        let (mut types, mut valids) = (0, 0);
+        // SAFETY: valid context and two out pointers. The driver rejects
+        // an out-of-range index with an error status.
+        let status = unsafe { asic_family_type_get(self.context, index, &mut types, &mut valids) };
+        (status == ADL_OK).then_some((types, valids))
+    }
+
+    fn adapter_family(&mut self, index: c_int) -> AsicFamily {
+        self.asic_family_flags(index)
+            .map_or(AsicFamily::Unknown, |(types, valids)| {
+                AsicFamily::from_adl(types, valids)
+            })
+            .or_remembered(self.remembered_families.entry(index).or_default())
+    }
+
+    /// The family of a host's only AMD GPU.
+    ///
+    /// The index the sensors are read from answers for it when there is
+    /// one, so the family and the readings describe the same adapter. An
+    /// adapter without PMLog has no such index, and nothing ties the
+    /// remaining indices to it, so they have to agree.
+    fn sole_gpu_family(&mut self) -> AsicFamily {
+        if let Some(index) = self.chosen_index {
+            return self.adapter_family(index);
+        }
+        let mut count: c_int = 0;
+        // SAFETY: valid context and out pointer.
+        if unsafe { (self.number_of_adapters)(self.context, &mut count) } != ADL_OK {
+            return AsicFamily::Unknown;
+        }
+        AsicFamily::agreed(
+            (0..adapters::clamp_scan_count(count)).map(|index| self.adapter_family(index)),
+        )
+    }
+
     /// One raw `AdapterInfo` fetch, uncached.
     fn probe_adapter_info(&self) -> AdapterProbe {
         let Some(adapter_info_get) = self.adapter_info_get else {
@@ -449,6 +514,42 @@ pub fn sample_adapter(index: i32) -> Option<AdlPmLogDataOutput> {
         Err(poisoned) => poisoned.into_inner(),
     };
     guard.as_ref()?.read_pmlog(index)
+}
+
+/// What the driver says a specific adapter index is. A failed query
+/// repeats the index's last known answer; `Unknown` means there has been
+/// none, including no library and no entry point.
+pub fn adapter_family(index: i32) -> AsicFamily {
+    let mut guard = match runtime().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard
+        .as_mut()
+        .map_or(AsicFamily::Unknown, |runtime| runtime.adapter_family(index))
+}
+
+/// What the driver says a host's only AMD GPU is.
+///
+/// Call it after [`sample`], which selects the adapter index this prefers.
+pub fn sole_gpu_family() -> AsicFamily {
+    let mut guard = match runtime().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard
+        .as_mut()
+        .map_or(AsicFamily::Unknown, AdlRuntime::sole_gpu_family)
+}
+
+/// The raw `(types, valids)` masks behind [`adapter_family`], for the
+/// doctor dumps.
+pub fn asic_family_flags(index: i32) -> Option<(i32, i32)> {
+    let guard = match runtime().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.as_ref()?.asic_family_flags(index)
 }
 
 /// The validated adapter inventory, or `None` when it is unavailable
