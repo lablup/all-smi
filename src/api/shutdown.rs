@@ -37,9 +37,19 @@
 //! moving this latch behind it. It did not. [`mark_serving`] carries the
 //! reasoning.
 
+use std::future::Future;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::api::latch::Latch;
+
+/// How long open requests may continue after the shutdown signal.
+///
+/// Together with the final WAL flush this has to fit in the 10 s the Windows
+/// Service Control Manager is told to expect
+/// (`service_cmd::scm::TRANSITION_WAIT_HINT_SECS`). launchd allows 30 s and
+/// systemd 90 s by default.
+pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(3);
 
 /// Process-global latch raised by [`request_shutdown`] (issue #311).
 static SHUTDOWN: OnceLock<Latch> = OnceLock::new();
@@ -159,10 +169,37 @@ pub(crate) fn mark_serving() {
     serving_latch().trigger();
 }
 
+/// Run a server until `shutdown` completes, then give it [`DRAIN_LIMIT`] to
+/// finish the open requests.
+///
+/// `serve` gets the latch that tells the server to stop accepting. Without
+/// the limit, one client on the endless `/events` stream keeps axum's
+/// graceful shutdown waiting forever, and the cleanup after it, the energy
+/// WAL flush included, never runs (issue #555).
+pub(crate) async fn serve_until<F: Future<Output = ()>>(
+    shutdown: impl Future<Output = ()>,
+    serve: impl FnOnce(Latch) -> F,
+) {
+    let stop = Latch::new();
+    let limit = async {
+        shutdown.await;
+        stop.trigger();
+        tokio::time::sleep(DRAIN_LIMIT).await;
+    };
+    tokio::select! {
+        () = serve(stop.clone()) => {}
+        () = limit => tracing::info!(
+            "closing connections still open {} s after the shutdown request",
+            DRAIN_LIMIT.as_secs()
+        ),
+    }
+}
+
 /// Complete when the process receives Ctrl+C on any platform, a
-/// `SIGTERM` on Unix, or an in-process [`request_shutdown`]. Callers use
-/// this to let `axum::serve` return so the parent function can run
-/// post-shutdown cleanup (energy WAL flush, socket cleanup, etc.).
+/// `SIGTERM` on Unix, or an in-process [`request_shutdown`]. Callers pass
+/// this to [`serve_until`], which makes `axum::serve` return so the parent
+/// function can run post-shutdown cleanup (energy WAL flush, socket cleanup,
+/// etc.).
 pub(crate) async fn shutdown_signal() {
     shutdown_signal_with(shutdown_latch()).await
 }

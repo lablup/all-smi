@@ -13,7 +13,10 @@
 // limitations under the License.
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
+use axum::serve::Listener;
 use axum::{Router, routing::get};
+use std::fmt::Debug;
+use std::future::Future;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
@@ -21,7 +24,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::api::shutdown::{mark_serving, shutdown_signal};
+use crate::api::latch::Latch;
+use crate::api::shutdown::{mark_serving, serve_until, shutdown_signal};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -284,6 +288,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // before we exit, so the last batch of pending Joule deltas is not
     // lost (issue #191). Has to run AFTER the listeners return because
     // that is the moment Ctrl+C / SIGTERM has propagated through axum.
+    // They return at most `DRAIN_LIMIT` after it, even with an `/events`
+    // client connected.
     if let Some(handle) = wal_flush_handle {
         handle.shutdown().await;
     }
@@ -306,11 +312,47 @@ async fn run_tcp_listener(app: Router, port: u16) {
             .unwrap_or_else(|_| "unknown".parse().unwrap())
     );
     mark_serving();
+    serve_one("TCP", listener, app, shutdown_signal()).await;
+}
+
+/// Serve one listener until `shutdown`, with a bounded drain.
+async fn serve_one<L>(name: &str, listener: L, app: Router, shutdown: impl Future<Output = ()>)
+where
+    L: Listener,
+    L::Addr: Debug,
+{
+    serve_until(shutdown, |stop| serve(name, listener, app, stop)).await;
+}
+
+/// Serve two listeners until `shutdown`. Both drain, within one limit.
+#[cfg(unix)]
+async fn serve_both(
+    tcp: TcpListener,
+    unix: UnixListener,
+    app: Router,
+    shutdown: impl Future<Output = ()>,
+) {
+    serve_until(shutdown, |stop| async move {
+        tokio::join!(
+            serve("TCP", tcp, app.clone(), stop.clone()),
+            serve("Unix socket", unix, app, stop),
+        );
+    })
+    .await;
+}
+
+/// Serve `listener` until `stop` is raised and the open requests are done.
+async fn serve<L>(name: &str, listener: L, app: Router, stop: Latch)
+where
+    L: Listener,
+    L::Addr: Debug,
+{
+    let stopped = async move { stop.wait().await };
     if let Err(e) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(stopped)
         .await
     {
-        tracing::error!("TCP server error: {e}");
+        tracing::error!("{name} server error: {e}");
     }
 }
 
@@ -361,12 +403,7 @@ async fn run_unix_listener(app: Router, path: PathBuf) {
     // Serve the application with graceful shutdown so the caller can
     // run post-serve cleanup (WAL flush, socket cleanup) once we see a
     // SIGTERM / Ctrl+C.
-    if let Err(e) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-    {
-        tracing::error!("Unix socket server error: {e}");
-    }
+    serve_one("Unix socket", listener, app, shutdown_signal()).await;
 
     cleanup_socket(&path);
 }
@@ -435,26 +472,9 @@ async fn run_dual_listeners(app: Router, port: u16, socket_path: PathBuf) {
     );
     mark_serving();
 
-    // Clone the app for the second server
-    let app_clone = app.clone();
-
-    // Run both servers concurrently; each installs its own graceful
-    // shutdown listener so the select returns on SIGTERM / Ctrl+C and
-    // the caller can run post-serve cleanup.
-    tokio::select! {
-        result = axum::serve(tcp_listener, app)
-            .with_graceful_shutdown(shutdown_signal()) => {
-            if let Err(e) = result {
-                tracing::error!("TCP server error: {e}");
-            }
-        }
-        result = axum::serve(unix_listener, app_clone)
-            .with_graceful_shutdown(shutdown_signal()) => {
-            if let Err(e) = result {
-                tracing::error!("Unix socket server error: {e}");
-            }
-        }
-    }
+    // Returns after SIGTERM / Ctrl+C, so the caller can run post-serve
+    // cleanup.
+    serve_both(tcp_listener, unix_listener, app, shutdown_signal()).await;
 
     cleanup_socket(&socket_path);
 }
@@ -576,6 +596,10 @@ fn build_cors_layer() -> CorsLayer {
             HeaderName::from_static("last-event-id"),
         ])
 }
+
+#[cfg(test)]
+#[path = "server_drain_tests.rs"]
+mod drain_tests;
 
 #[cfg(test)]
 mod cors_tests {

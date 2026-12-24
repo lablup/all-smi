@@ -189,6 +189,12 @@ data: {"dropped": 3}
 does not retain historical frames. On reconnect the client resumes with
 the next live frame regardless of the ID it sent.
 
+**Server shutdown**
+
+After a shutdown signal the server stops accepting connections, gives
+open requests 3 seconds to finish, and then closes what is left,
+including `/events` streams.
+
 **Reverse-proxy guidance**
 
 The response advertises `X-Accel-Buffering: no` and `Cache-Control:
