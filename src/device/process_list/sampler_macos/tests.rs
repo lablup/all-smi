@@ -231,13 +231,15 @@ fn sampling_this_process_twice_produces_a_reading() {
     let first = sample_of(sampler.sample([pid]).remove(&pid).expect("sampled"));
     assert_eq!(first.cpu_percent, None);
     assert!(first.memory_rss > 0 && first.memory_vms > 0);
-    // Thread id 0 resolves for some processes and not others (see
-    // `pidinfo_macos`), so the state is `R` or `S` here, never `?`.
-    assert!(
-        matches!(first.state, "R" | "S"),
-        "state of a live inspectable process, read {}",
-        first.state
-    );
+    // The BSD info was read, so the state follows the thread-0 rule rather
+    // than being `?` for good.
+    assert!(first.start_time > 0);
+    let baseline = sampler.baselines[&pid];
+    assert_eq!(baseline.bsd_status, Some(libc::SRUN));
+    // The state itself is not asserted: thread id 0 usually does not resolve
+    // here (`R`), but while another test is starting a thread it can resolve
+    // to that thread in `TH_STATE_UNINTERRUPTIBLE`, which reads `?` by design
+    // (see `state_follows_sysinfos_rule`).
 
     let started = std::time::Instant::now();
     let mut spin = 0u64;
