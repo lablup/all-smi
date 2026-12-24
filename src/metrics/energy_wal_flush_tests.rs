@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::RwLock;
 
-use super::{LIFETIME_SNAPSHOTS, WAL_MAX_BYTES, WalWriter, flush_cycle, replay_from_path};
+use super::{
+    Cycle, LIFETIME_SNAPSHOTS, WAL_MAX_BYTES, WalSession, WalWriter, flush_cycle, replay_from_path,
+};
 use crate::app_state::AppState;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator};
 
@@ -46,6 +48,16 @@ fn replayed_total(path: &std::path::Path) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// One flush cycle with a freshly opened writer, which is closed again:
+/// on Windows it holds the file with `share_mode(0)`, so replaying while it
+/// is open fails with a sharing violation.
+async fn open_and_flush(path: &std::path::Path, state: &Shared) {
+    let mut session = WalSession::new(None);
+    session.writer = Some(WalWriter::open(path).unwrap());
+    flush_cycle(&mut session, path, state, Cycle::Periodic).await;
+    assert!(session.writer.is_some());
+}
+
 fn snapshots() -> usize {
     LIFETIME_SNAPSHOTS.with(|count| count.get())
 }
@@ -60,12 +72,13 @@ async fn a_small_wal_never_collects_lifetime_totals() {
     add_ten_seconds(&state, origin, 1, 100.0).await;
 
     let before = snapshots();
-    let writer = WalWriter::open(&wal_path).unwrap();
-    let writer = flush_cycle(writer, &wal_path, &state).await;
+    let mut session = WalSession::new(None);
+    session.writer = Some(WalWriter::open(&wal_path).unwrap());
+    flush_cycle(&mut session, &wal_path, &state, Cycle::Periodic).await;
     add_ten_seconds(&state, origin, 2, 100.0).await;
-    // Close the writer before replaying: on Windows it holds the file with
-    // `share_mode(0)`, so a second open fails with a sharing violation.
-    drop(flush_cycle(writer, &wal_path, &state).await);
+    flush_cycle(&mut session, &wal_path, &state, Cycle::Periodic).await;
+    // Close the writer before replaying (see `open_and_flush`).
+    drop(session);
 
     assert_eq!(
         snapshots() - before,
@@ -92,8 +105,7 @@ async fn a_wal_above_the_threshold_snapshots_once_and_compacts_exactly() {
     add_ten_seconds(&state, origin, 1, 100.0).await;
 
     let before = snapshots();
-    let writer = WalWriter::open(&wal_path).unwrap();
-    drop(flush_cycle(writer, &wal_path, &state).await);
+    open_and_flush(&wal_path, &state).await;
     assert_eq!(snapshots() - before, 1, "compaction takes one snapshot");
 
     let size = std::fs::metadata(&wal_path).unwrap().len();
@@ -106,8 +118,7 @@ async fn a_wal_above_the_threshold_snapshots_once_and_compacts_exactly() {
     // The next cycle is back under the threshold: no further snapshot, and
     // the new delta lands once on top of the compacted record.
     add_ten_seconds(&state, origin, 2, 100.0).await;
-    let writer = WalWriter::open(&wal_path).unwrap();
-    drop(flush_cycle(writer, &wal_path, &state).await);
+    open_and_flush(&wal_path, &state).await;
     assert_eq!(snapshots() - before, 1);
     assert!((replayed_total(&wal_path) - 2_000.0).abs() < 1e-6);
 }
@@ -141,8 +152,7 @@ async fn compaction_keeps_the_totals_nobody_has_claimed_yet() {
             .unwrap();
         file.set_len(WAL_MAX_BYTES + 24).unwrap();
         drop(file);
-        let writer = WalWriter::open(&wal_path).unwrap();
-        drop(flush_cycle(writer, &wal_path, &state).await);
+        open_and_flush(&wal_path, &state).await;
         assert!(std::fs::metadata(&wal_path).unwrap().len() < 1024);
     };
 
