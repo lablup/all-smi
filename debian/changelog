@@ -1,3 +1,13 @@
+all-smi (0.31.2-0) jammy; urgency=medium
+
+  * Kept saving energy totals after the WAL file could not be opened (#555, #557).
+  * Stopped WAL compaction from deleting records that were not loaded (#555, #557).
+  * Fixed energy records misread after a crash in the middle of a write (#555, #557).
+  * Bounded the API server shutdown while an /events client is connected (#555, #557).
+  * Updated russh to 0.67.1 and windows to 0.101.0, and refreshed all other dependencies (#556).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Thu, 24 Dec 2026 14:00:00 +0900
+
 all-smi (0.31.1-0) jammy; urgency=medium
 
   * Updated serde_json to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (#554).
