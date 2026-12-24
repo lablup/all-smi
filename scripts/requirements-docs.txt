@@ -1,2 +1,2 @@
-Markdown==3.11.2
+Markdown==3.11.4
 pytest==9.2.0
