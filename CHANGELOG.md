@@ -2,7 +2,7 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
-## Unreleased
+## v0.31.0 (2026/12/24)
 
 - Fixed the integrated Radeon of a Ryzen APU reporting package power as GPU power on Windows (114 to 261 W at 0% utilization on a Ryzen 9 9950X3D) and being labelled `Variant = Discrete` when the BIOS reserves 1 GiB or more for it. AMD adapters are now classified by the driver (`ADL2_Adapter_ASICFamilyType_Get`) instead of by dedicated-memory size, and discrete Radeon cards keep their power reading. Behavior change: AMD APUs on Windows have no GPU power series, so `all_smi_gpu_power_consumption_watts` is omitted for them, and snapshots carry the existing `-1.0` marker with `Source: Power` set to `unavailable`. Where the APU is the only GPU, the series derived from GPU power go with it: `all_smi_chassis_power_watts`, unless the chassis has a reading of its own, and `all_smi_energy_consumed_joules_total` for the GPU and that chassis. The TUI shows `N/A` instead of 0 W for package power when no local GPU has a power reading. Memory figures are unchanged. `all-smi doctor` shows the driver's classification in `amd.adl.sensors` and `amd.adl.per_adapter` (#550).
 - Fixed Apple Silicon CPU power reading 0 W on Macs where macOS does not publish the `Energy Model` counters. Those counters advance only while a process with a private Apple entitlement samples them, so without one they stay frozen, and on M6 there is no CPU counter at all. all-smi now detects this and estimates CPU power from the `PMP` energy histograms where the chip has them (measured on M4, M5 Max, and M6; M5 Ultra has them too). No sudo and no external process is involved. Hosts whose counters are live keep the reading they had, and never open the second source (#549).
@@ -12,8 +12,10 @@
 - Fixed energy WAL compaction discarding the replayed total of a device that has had no power reading since the restart, so its `all_smi_energy_consumed_joules_total` started again from zero (#549).
 - Fixed `Total Power` of a cluster with Macs collected over SSH showing the package power of the first Mac alone instead of the sum over all hosts (#549).
 - Breaking (library API): on macOS, `cpu_power_mw`, `gpu_power_mw`, `ane_power_mw`, and `combined_power_mw` of the collection that `device::macos_native::manager::NativeMetricsManager` returns are `Option<f64>` instead of `f64` (#549).
+- Replaced the unmaintained `chrono` (RUSTSEC-2026-0543) with `jiff` 1.1. Timestamp strings in snapshots, recordings, exports, and webhook payloads keep their formats. Breaking (library API): public timestamp fields that were `chrono::DateTime` are `jiff::Timestamp` or `jiff::ZonedDateTime`, among them `MockData::timestamp` (#545).
+- Refreshed dependencies, including `curve25519-dalek` 5.1.0 for RUSTSEC-2026-0620 and `pin-project-lite` 0.2.19 in place of the yanked 0.2.18 (#545, #546).
 
-[Full changelog](https://github.com/lablup/all-smi/compare/v0.30.0...main)
+[Full changelog](https://github.com/lablup/all-smi/compare/v0.30.0...v0.31.0)
 
 ## v0.30.0 (2026/12/02)
 

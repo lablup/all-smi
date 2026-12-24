@@ -114,7 +114,7 @@ Configuration is optional. To keep an exporter running across reboots, follow th
 
 ## Recent Updates
 
-- **v0.30.0 (2026/12/02):** Reported Furiosa utilization as the PE average with per-PE values, read furiosa-smi 2026.x memory, decoded Tenstorrent limits and firmware, and matched every mock platform to the real exporter.
+- **v0.31.0 (2026/12/24):** Fixed Apple Silicon CPU power reading 0 W without sudo, stopped reporting Ryzen APU package power as GPU power on Windows, and omitted power values that cannot be read instead of showing 0 W.
 
 ## Documentation
 

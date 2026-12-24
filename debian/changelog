@@ -1,3 +1,16 @@
+all-smi (0.31.0-0) jammy; urgency=medium
+
+  * Fixed Apple Silicon CPU power reading 0 W when macOS does not publish the Energy Model counters (#549, #551).
+  * Omitted power series without a reading instead of exporting 0 W (#549, #551).
+  * Fixed an IOReport subscription leak and energy totals lost in WAL compaction (#549, #551).
+  * Fixed cluster total power counting only the first Mac collected over SSH (#549, #551).
+  * Stopped reporting Ryzen APU package power as GPU power on Windows (#550, #553).
+  * Changed macOS native power fields in the library API to Option<f64> (#549, #551).
+  * Replaced chrono with jiff and refreshed dependencies (#545, #546).
+  * Fixed macOS test failures in the NVML pin and process sampler tests (#547, #548, #552).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Thu, 24 Dec 2026 00:00:00 +0900
+
 all-smi (0.30.0-0) jammy; urgency=medium
 
   * Reported Furiosa card utilization as the PE average on both collection paths (#536, #537).
