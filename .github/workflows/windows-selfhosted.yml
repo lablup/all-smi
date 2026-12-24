@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      repeat_wal_tests:
+        description: 'Also run the energy WAL tests 50 times and stop at the first failure (issue #555)'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [ main ]
 
@@ -170,6 +175,28 @@ jobs:
 
       - name: cargo test --lib
         run: cargo test --lib
+
+      # The WAL is opened with `share_mode(0)`, so whatever else on this host
+      # touches a new file can fail an open. That happened in 2 of 6 runs, so
+      # one green run says little. Cargo rebuilds nothing after the first
+      # pass, and a filter that matches no test fails the step.
+      - name: energy WAL tests, 50 runs
+        if: github.event_name == 'workflow_dispatch' && inputs.repeat_wal_tests
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $listed = @(cargo test --lib energy_wal:: -- --list | Select-String -Pattern ': test$')
+          if ($LASTEXITCODE -ne 0) { throw "could not list the energy WAL tests" }
+          if ($listed.Count -eq 0) { throw "no energy WAL test matched" }
+          Write-Output "$($listed.Count) tests per run"
+          foreach ($run in 1..50) {
+            $output = cargo test --lib energy_wal:: 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output $output
+              throw "failed on run $run of 50"
+            }
+            Write-Output "run $run of 50 passed"
+          }
 
       # Diagnostics, not a gate. It runs the binary this job just built
       # against the actual hardware, which is the only way #377 and #378
