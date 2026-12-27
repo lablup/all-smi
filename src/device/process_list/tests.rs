@@ -472,10 +472,23 @@ fn scope_decides_whether_other_processes_are_reported() {
 }
 
 /// A reader that recognises GPU processes by name in the shared table finds
-/// them in the `gpu` scope too, where no whole-system pass fills the table.
+/// them in the `gpu` scope too, where no whole-system pass fills the table,
+/// and their CPU usage covers the time between two collections.
+#[cfg(unix)]
 #[test]
 fn gpu_scope_reads_process_names_for_a_reader_that_needs_them() {
-    struct ByName;
+    use std::time::Duration;
+
+    struct KillOnDrop(std::process::Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Reports `0` when the shared table holds it.
+    struct ByName(u32);
     impl crate::device::traits::GpuReader for ByName {
         fn get_gpu_info(&self) -> Vec<crate::device::types::GpuInfo> {
             Vec::new()
@@ -483,7 +496,7 @@ fn gpu_scope_reads_process_names_for_a_reader_that_needs_them() {
         fn get_process_info(&self) -> Vec<ProcessInfo> {
             crate::utils::system::with_global_system(|system| {
                 system
-                    .process(Pid::from_u32(std::process::id()))
+                    .process(Pid::from_u32(self.0))
                     .map(|p| process(p.pid().as_u32(), "by-name", 0, true))
                     .into_iter()
                     .collect()
@@ -497,11 +510,33 @@ fn gpu_scope_reads_process_names_for_a_reader_that_needs_them() {
         }
     }
 
-    let rows = collect_process_rows_scoped(&[Box::new(ByName)], ProcessScope::Gpu);
-    assert_eq!(
-        keys(&rows),
-        vec![(std::process::id(), "by-name".to_string(), true)]
+    // A process started here, so that a whole-system pass of a test running
+    // in parallel has not put it in the table already. It keeps a CPU busy.
+    let child = KillOnDrop(
+        crate::utils::command::new_command("sh")
+            .args(["-c", "while :; do :; done"])
+            .spawn()
+            .expect("spawn sh"),
     );
+    let pid = child.0.id();
+    let readers: Vec<Box<dyn crate::device::traits::GpuReader>> = vec![Box::new(ByName(pid))];
+
+    let rows = collect_process_rows_scoped(&readers, ProcessScope::Gpu);
+    assert_eq!(keys(&rows), vec![(pid, "by-name".to_string(), true)]);
+    assert!(rows[0].command.contains("while"), "{}", rows[0].command);
+
+    // Parallel tests refresh the same table and shorten the measured time, and
+    // the host may be loaded, so take the best of a few collections.
+    let mut best: f64 = 0.0;
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(250));
+        let rows = collect_process_rows_scoped(&readers, ProcessScope::Gpu);
+        best = best.max(rows[0].cpu_percent);
+        if best > 15.0 {
+            break;
+        }
+    }
+    assert!(best > 15.0, "a busy process shows {best}% CPU");
 }
 
 #[test]

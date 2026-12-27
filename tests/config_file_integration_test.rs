@@ -506,10 +506,97 @@ fn unknown_process_settings_are_rejected() {
             std::env::set_var(var, "bogus");
         }
         let error = config_file::load(Some(&path)).map(|_| ()).unwrap_err();
-        assert!(matches!(error, ConfigError::Semantic(_)), "{error}");
-        assert!(error.to_string().contains(var), "{error}");
+        assert!(matches!(error, ConfigError::Env(_)), "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("environment variable {var} must be")),
+            "{error}"
+        );
         clear_all_env();
 
         assert!(all_smi::cli::Cli::try_parse_from(["all-smi", "api", flag, "bogus"]).is_err());
+    }
+}
+
+/// `ApiArgs::merge_settings` fills what the command line left out and keeps
+/// what it set, over both the environment and the file (issue #566).
+#[test]
+fn api_options_on_the_command_line_win_over_env_and_file() {
+    use all_smi::cli::{ApiArgs, Cli, Commands};
+    use all_smi::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[api]\nport = 9100\ninterval_secs = 7\nprocesses = true\nprocess_command = \"omit\"\n",
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "all");
+    }
+    let settings = config_file::load(Some(&path)).unwrap().settings;
+    clear_all_env();
+
+    let mut args = ApiArgs::empty();
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9100), Some(7)));
+    assert_eq!(
+        args.process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Omit,
+        }
+    );
+
+    let cli = Cli::try_parse_from([
+        "all-smi",
+        "api",
+        "--port",
+        "9200",
+        "--processes=false",
+        "--process-scope",
+        "gpu",
+        "--process-command",
+        "full",
+    ])
+    .unwrap();
+    let Some(Commands::Api(mut args)) = cli.command else {
+        panic!("expected the api subcommand");
+    };
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9200), Some(7)));
+    assert_eq!(args.process_policy(), ProcessPolicy::default());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_socket_setting_fills_only_an_absent_option() {
+    use all_smi::cli::ApiArgs;
+    use all_smi::common::config_file::{Settings, SocketSetting};
+
+    for (setting, expected) in [
+        (SocketSetting::Unset, None),
+        (SocketSetting::Bool(false), None),
+        (SocketSetting::Bool(true), Some("")),
+        (
+            SocketSetting::Path("/run/x.sock".into()),
+            Some("/run/x.sock"),
+        ),
+    ] {
+        let mut settings = Settings::default();
+        settings.api.socket = setting;
+        let mut args = ApiArgs::empty();
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), expected);
+
+        args.socket = Some("/cli.sock".to_string());
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), Some("/cli.sock"));
     }
 }

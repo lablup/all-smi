@@ -27,10 +27,10 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 
 use crate::common::config_env::SENSITIVE_ENV_VARS;
-use crate::common::http_hosts::redact_target_userinfo;
+use crate::common::http_hosts::redact_host_list;
 #[cfg(unix)]
 use crate::doctor::exec::try_exec;
-use crate::doctor::redact::{RedactOptions, scrub_text};
+use crate::doctor::redact::{RedactOptions, scrub, scrub_credentials, scrub_text};
 use crate::doctor::report::{render_human_string, render_json_string};
 use crate::doctor::{DoctorOptions, Report};
 
@@ -122,11 +122,28 @@ struct TempFile(Option<PathBuf>);
 impl TempFile {
     fn rename_to(mut self, path: &Path) -> std::io::Result<()> {
         if let Some(temp) = &self.0 {
-            std::fs::rename(temp, path)?;
+            retry_while_in_use(|| std::fs::rename(temp, path))?;
             self.0 = None;
         }
         Ok(())
     }
+}
+
+/// Run `rename`, and on Windows try again for up to half a second while a file
+/// is in use: a virus scanner may briefly open the new archive, or the old one
+/// it replaces.
+fn retry_while_in_use(mut rename: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    const ATTEMPTS: u32 = 10;
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+    // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
+    let in_use = |e: &std::io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
+    for _ in 0..ATTEMPTS {
+        match rename() {
+            Err(e) if in_use(&e) => std::thread::sleep(DELAY),
+            result => return result,
+        }
+    }
+    rename()
 }
 
 impl Drop for TempFile {
@@ -287,8 +304,19 @@ pub(crate) fn is_secret_env_name(name: &str) -> bool {
         || SENSITIVE_ENV_VARS.contains(&upper.as_str())
 }
 
+/// Variables holding a comma-separated list of remote hosts, which may omit
+/// the scheme that [`scrub_credentials`] needs to recognise a URL.
+const HOST_LIST_ENV_VARS: &[&str] = &["ALL_SMI_VIEW_HOSTS", "BACKENDAI_CLUSTER_HOSTS"];
+
 fn env_dump(redact: &RedactOptions) -> String {
-    env_dump_from(std::env::vars(), redact)
+    // `vars()` panics on a value that is not UTF-8.
+    let vars = std::env::vars_os().map(|(k, v)| {
+        (
+            k.to_string_lossy().into_owned(),
+            v.to_string_lossy().into_owned(),
+        )
+    });
+    env_dump_from(vars, redact)
 }
 
 /// [`env_dump`] for the given variables.
@@ -330,12 +358,11 @@ fn env_dump_from(
         .map(|(k, v)| {
             if is_secret_env_name(&k) {
                 (k, REDACT_SECRET_VALUE.to_string())
-            } else if k == "ALL_SMI_VIEW_HOSTS" {
-                // Targets may omit the scheme, which `scrub_credentials`
-                // needs to recognise a URL.
-                let hosts: Vec<String> = v.split(',').map(redact_target_userinfo).collect();
-                (k, hosts.join(","))
+            } else if HOST_LIST_ENV_VARS.contains(&k.as_str()) {
+                let hosts = redact_host_list(&v);
+                (k, hosts)
             } else {
+                let v = scrub_credentials(&v);
                 (k, v)
             }
         })
@@ -361,7 +388,9 @@ fn env_dump_from(
         }
     }
 
-    scrub_text(&text, redact)
+    // Credentials are gone already, value by value. Looking for them again in
+    // the joined text could match from one host list entry into the next.
+    scrub(&text, redact)
 }
 
 fn version_dump(report: &Report) -> String {
@@ -823,11 +852,17 @@ mod tests {
                     "http://user:pass@node-a:9090,http://user:pass@node-b:9090",
                     "http://***@node-a:9090,http://***@node-b:9090",
                 ),
-                // Hosts may be written without a scheme.
+                // Hosts may be written without a scheme, also in one list
+                // with others that have one.
                 (
                     "ALL_SMI_VIEW_HOSTS",
-                    "user:pass@node-a:9090,node-b:9090",
-                    "***@node-a:9090,node-b:9090",
+                    "http://user:pass@node-a:9090,user:pass@node-b:9090,node-c:9090",
+                    "http://***@node-a:9090,***@node-b:9090,node-c:9090",
+                ),
+                (
+                    "BACKENDAI_CLUSTER_HOSTS",
+                    "user:pass@node-a,http://user:pa,ss@node-b",
+                    "***@node-a,<redacted:host>,***@node-b",
                 ),
                 (
                     "BACKENDAI_ENDPOINT",
@@ -840,6 +875,27 @@ mod tests {
                     format!("{name}={expected}\n")
                 );
             }
+        }
+    }
+
+    /// Only Windows reports a file in use through these codes, and only for a
+    /// moment. Everything else fails at once.
+    #[test]
+    fn a_rename_is_retried_only_while_a_windows_file_is_in_use() {
+        for (code, retried) in [(32, cfg!(windows)), (5, cfg!(windows)), (2, false)] {
+            let mut calls = 0;
+            let result = retry_while_in_use(|| {
+                calls += 1;
+                if calls == 1 {
+                    Err(std::io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(
+                (result.is_ok(), calls),
+                if retried { (true, 2) } else { (false, 1) }
+            );
         }
     }
 

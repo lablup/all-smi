@@ -87,21 +87,37 @@ fn kptr_re() -> &'static Regex {
 fn url_userinfo_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        // Userinfo runs to the last `@` of the authority, which ends at the
-        // first `/`, `?` or `#`.
-        Regex::new(r"(?i)([a-z][a-z0-9+.\-]*://)[^\s/?#]*@")
-            .expect("url userinfo regex must compile")
+        // Two shapes. Userinfo that runs to the last `@` of the authority,
+        // which ends at the first `/`, `?` or `#`. And a password with one of
+        // those three unescaped: `user:X...@`, where X has a non-digit before
+        // the delimiter and so cannot be a port. `[` starts an IPv6 host.
+        Regex::new(
+            r"(?i)([a-z][a-z0-9+.\-]*://)(?:[^\s/?#]*@|[^\s/?#:\[]*:[^\s/?#]*[^\s/?#0-9][^\s/?#]*[/?#]\S*@)",
+        )
+        .expect("url userinfo regex must compile")
     })
 }
 
-/// One pattern for all `names`, which must not be empty. Longer names come
-/// first so `alice.smith` is replaced whole when `alice` is listed too.
-fn username_token(mut names: Vec<&str>) -> Regex {
+/// Account names that reports also use as words: vendors, distributions and
+/// this program.
+const VOCABULARY_NAMES: &[&str] = &["nvidia", "amd", "intel", "ubuntu", "linux", "all-smi"];
+
+fn is_vocabulary(name: &str) -> bool {
+    VOCABULARY_NAMES
+        .iter()
+        .any(|word| word.eq_ignore_ascii_case(name))
+}
+
+/// One pattern for all `names`, which must not be empty, after `prefix`.
+/// Longer names come first so `alice.smith` is replaced whole when `alice` is
+/// listed too.
+fn username_token(prefix: &str, mut names: Vec<&str>) -> Regex {
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
     let names: Vec<String> = names.into_iter().map(regex::escape).collect();
     // Case-insensitive matches the same rationale as hostname_token —
     // log lines and `/etc/passwd` commentary vary on case.
-    Regex::new(&format!(r"(?i)\b(?:{})\b", names.join("|"))).expect("username regex must compile")
+    Regex::new(&format!(r"(?i){prefix}\b(?:{})\b", names.join("|")))
+        .expect("username regex must compile")
 }
 
 fn hostname_token(name: &str) -> Regex {
@@ -120,7 +136,9 @@ pub struct RedactOptions {
     pub username: Option<String>,
     /// Further names of the same person, replaced like `username`. Under
     /// `sudo`, `username` is `root` while the invoking user still shows in
-    /// `SUDO_USER` and in the path of `HOME` (issue #566).
+    /// `SUDO_USER` and in the path of `HOME` (issue #566). A name that is
+    /// also a word in reports, such as `nvidia`, is replaced only after `/`
+    /// or `=`.
     pub extra_usernames: Vec<String>,
     /// When `true`, kernel addresses of the form `ffff...` (e.g. dmesg
     /// output on hosts with `kptr_restrict=0`) are scrubbed to
@@ -155,9 +173,16 @@ impl RedactOptions {
     /// (or `LOGNAME`), `SUDO_USER` and `HOME`.
     fn for_user(user: Option<String>, sudo_user: Option<String>, home: Option<String>) -> Self {
         let username = user.filter(|u| !u.is_empty());
+        // Only below a home root: the last part of `/var/lib/app` or
+        // `/workspace` is no user name.
         let home_name = home.as_deref().and_then(|home| {
-            std::path::Path::new(home)
-                .file_name()
+            let home = std::path::Path::new(home);
+            let parent = home.parent()?;
+            ["/home", "/Users", "/var/home"]
+                .iter()
+                .any(|root| parent == std::path::Path::new(root))
+                .then(|| home.file_name())
+                .flatten()
                 .map(|name| name.to_string_lossy().into_owned())
         });
         let mut extra_usernames: Vec<String> = Vec::new();
@@ -233,16 +258,27 @@ pub fn scrub(input: &str, opts: &RedactOptions) -> String {
             .replace_all(&out, REDACT_HOST)
             .into_owned();
     }
-    let users: Vec<&str> = opts
-        .username
+    let (vocabulary, extra): (Vec<&str>, Vec<&str>) = opts
+        .extra_usernames
         .iter()
-        .chain(&opts.extra_usernames)
         .map(String::as_str)
         .filter(|user| !user.is_empty())
+        .partition(|user| is_vocabulary(user));
+    let users: Vec<&str> = opts
+        .username
+        .as_deref()
+        .filter(|user| !user.is_empty())
+        .into_iter()
+        .chain(extra)
         .collect();
     if !users.is_empty() {
-        out = username_token(users)
+        out = username_token("", users)
             .replace_all(&out, REDACT_USER)
+            .into_owned();
+    }
+    if !vocabulary.is_empty() {
+        out = username_token("([/=])", vocabulary)
+            .replace_all(&out, format!("${{1}}{REDACT_USER}"))
             .into_owned();
     }
 
@@ -415,10 +451,25 @@ mod tests {
                 "http://user:pass@node:9090: unreachable",
                 "http://***@node:9090: unreachable",
             ),
-            // A list, a raw `@` in the password, and an upper-case scheme.
+            // A raw `@` in the password, and an upper-case scheme.
             (
-                "A=http://a:9090,HTTPS://u:one@two@b:9443/x",
-                "A=http://a:9090,HTTPS://***@b:9443/x",
+                "A=http://a:9090 HTTPS://u:one@two@b:9443/x",
+                "A=http://a:9090 HTTPS://***@b:9443/x",
+            ),
+            // Without a space between them, two URLs may read as one with a
+            // `/` in its password. That hides a host, never a credential.
+            ("http://a:9090,http://u:pass@b:9443", "http://***@b:9443"),
+            // An unescaped delimiter in the password.
+            (
+                "GET http://user:pa/ss@node:9090/m failed",
+                "GET http://***@node:9090/m failed",
+            ),
+            ("https://user:1p?a#b@node", "https://***@node"),
+            // A port or an IPv6 host before an `@` in the path.
+            ("https://node:9090/a@b", "https://node:9090/a@b"),
+            (
+                "https://[2001:db8::1]:9090/a@b",
+                "https://[2001:db8::1]:9090/a@b",
             ),
             // No userinfo: an `@` in a path, in a query, or in plain text.
             ("https://node/a@b?c=d@e", "https://node/a@b?c=d@e"),
@@ -446,5 +497,42 @@ mod tests {
         assert!(opts.extra_usernames.is_empty());
         let opts = RedactOptions::for_user(None, None, value("/root"));
         assert!(opts.extra_usernames.is_empty());
+    }
+
+    #[test]
+    fn only_a_directory_below_a_home_root_names_a_user() {
+        for (home, expected) in [
+            ("/home/alice", Some("alice")),
+            ("/Users/alice", Some("alice")),
+            ("/var/home/alice", Some("alice")),
+            ("/var/lib/app", None),
+            ("/workspace", None),
+            ("/", None),
+            ("", None),
+        ] {
+            let opts = RedactOptions::for_user(None, None, Some(home.to_string()));
+            assert_eq!(
+                opts.extra_usernames.first().map(String::as_str),
+                expected,
+                "{home}"
+            );
+        }
+    }
+
+    /// `sudo` from an account called `nvidia` must not blank out the vendor.
+    #[test]
+    fn an_account_named_like_a_vendor_is_scrubbed_in_paths_only() {
+        let opts = RedactOptions::for_user(
+            Some("root".to_string()),
+            Some("nvidia".to_string()),
+            Some("/home/nvidia".to_string()),
+        );
+        assert_eq!(
+            scrub(
+                "HOME=/home/nvidia SUDO_USER=nvidia: NVIDIA driver, nvidia-smi",
+                &opts
+            ),
+            "HOME=/home/<user> SUDO_USER=<user>: NVIDIA driver, nvidia-smi"
+        );
     }
 }

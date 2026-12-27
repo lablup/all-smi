@@ -50,7 +50,9 @@ pub fn collect_process_rows_scoped(
 ) -> Vec<ProcessInfo> {
     // Such a reader matches process names in the shared table, which the
     // whole-system pass keeps filled. Nothing else fills it under `Gpu`, so
-    // read the names, and only the names.
+    // read the names. CPU usage has to come from this pass as well: every
+    // sysinfo refresh of a process restarts its CPU measurement, so one taken
+    // by the PID pass below would cover only the moment between the two.
     let names_read =
         scope == ProcessScope::Gpu && readers.iter().any(|r| r.gpu_processes_need_process_names());
     if names_read {
@@ -58,7 +60,7 @@ pub fn collect_process_rows_scoped(
             system.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing().without_tasks(),
+                ProcessRefreshKind::nothing().with_cpu().without_tasks(),
             );
         });
     }
@@ -83,11 +85,12 @@ pub fn collect_process_rows_scoped(
                     drop_exited_processes(system, gpu_pids);
                 }
                 let pids: Vec<Pid> = gpu_pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
-                system.refresh_processes_specifics(
-                    ProcessesToUpdate::Some(&pids),
-                    true,
-                    process_row_refresh_kind(),
-                );
+                let kind = if names_read {
+                    process_row_refresh_kind().without_cpu()
+                } else {
+                    process_row_refresh_kind()
+                };
+                system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
                 system.refresh_memory();
                 rows_for_pids(system, gpu_pids)
             })

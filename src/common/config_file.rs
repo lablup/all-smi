@@ -99,6 +99,10 @@ pub enum ConfigError {
     /// A semantic validation failure (e.g. `theme = "rainbow"`).
     #[error("config file semantic error: {0}")]
     Semantic(String),
+    /// An environment variable whose invalid value must not be ignored. The
+    /// message starts with the variable's name.
+    #[error("environment variable {0}")]
+    Env(String),
     /// With `--strict`, any unknown key at the top-level or inside a
     /// known section is reported here. The key is pre-escaped via
     /// [`escape_printable`] so a quoted TOML key containing ANSI

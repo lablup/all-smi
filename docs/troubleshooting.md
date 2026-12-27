@@ -73,7 +73,12 @@ hardening on Unix:
   is always applied, even when `--include-identifiers` is set.
 - **URL credentials** — `user:password@` in a URL is replaced with `***@` in
   the terminal report, the JSON report, and every bundle file, also with
-  `--include-identifiers`.
+  `--include-identifiers`. In `--remote-check` targets and in the host lists
+  `ALL_SMI_VIEW_HOSTS` and `BACKENDAI_CLUSTER_HOSTS` this also works without a
+  scheme, and an entry that is not a valid host but may be part of a password is
+  replaced with `<redacted:host>`. Percent-encode `/`, `?`, `#`, `@`, and `,` in
+  a password: elsewhere, a purely numeric part followed by one of the first
+  three reads as a port and is kept.
 - **`--include-identifiers`** — by default the bundle scrubs hostnames, IPv4,
   IPv6, MAC addresses, and the current username from all text files (under
   `sudo` also the invoking user's name). Passing

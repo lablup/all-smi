@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Breaking:** `all-smi api --processes` now exports only processes that use an accelerator. On NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs it used to export every process on the host. Set `--process-scope all`, `[api] process_scope = "all"`, or `ALL_SMI_API_PROCESS_SCOPE=all` to restore that. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host needs `all` to export any (#566).
+- Added `--process-command full|argv0|omit` (`process_command`, `ALL_SMI_API_PROCESS_COMMAND`) to limit the command lines in `/metrics`, `/snapshot`, and `/events`. An unknown value for this or for the scope stops all-smi with an error (#566).
+- Fixed `/snapshot?include=process` returning processes from a server started without `--processes` when no recent frame existed (#566).
+- Fixed container, pod, namespace, and hypervisor names with a quote, backslash, or line break making `/metrics` unparseable (#566).
+- `all-smi doctor` now removes the alert webhook URL and credentials in URLs from its reports and bundles, also with `--include-identifiers`, and the invoking user's name under `sudo`. `--bundle` always writes a new file with mode 0600, replaces a symlink instead of failing on it, and refuses a directory, device, or pipe (#566).
+- Remote recordings store `host:port` in their header instead of the full target URL, which could contain credentials (#566).
+- Library: `api::FrameBus::new` and `run_collection_loop` take a `ProcessPolicy`, `ConfigError` has a new `Env` variant, `RedactOptions` has a new `extra_usernames` field, and `GpuReader` has a new method with a default (#566).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
 - `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).

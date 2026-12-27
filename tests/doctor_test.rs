@@ -287,3 +287,28 @@ fn remote_check_credentials_never_reach_the_output() {
         }
     }
 }
+
+/// A variable that is not UTF-8 breaks neither the environment checks nor the
+/// bundle.
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_variable_does_not_break_the_report() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = dir.path().join("bundle.tar.gz");
+    let output = new_command(env!("CARGO_BIN_EXE_all-smi"))
+        .args(["doctor", "--only", "env", "--bundle"])
+        .arg(&bundle)
+        .env(
+            "BACKENDAI_EXAMPLE",
+            std::ffi::OsStr::from_bytes(b"examplevalue\xff"),
+        )
+        .output()
+        .expect("run all-smi doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(!stdout.contains("panicked"), "{stdout}");
+    assert!(!stdout.contains("examplevalue"), "{stdout}");
+    assert!(bundle.is_file());
+}

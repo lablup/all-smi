@@ -141,7 +141,7 @@ fn apply_env_api(settings: &mut Settings) -> Result<(), ConfigError> {
         settings.api.process_scope = v
             .to_string_lossy()
             .parse()
-            .map_err(|e| ConfigError::Semantic(format!("env ALL_SMI_API_PROCESS_SCOPE {e}")))?;
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_SCOPE {e}")))?;
     }
     if let Some(v) = env::var_os("ALL_SMI_API_PROCESS_COMMAND")
         && !v.is_empty()
@@ -149,7 +149,7 @@ fn apply_env_api(settings: &mut Settings) -> Result<(), ConfigError> {
         settings.api.process_command = v
             .to_string_lossy()
             .parse()
-            .map_err(|e| ConfigError::Semantic(format!("env ALL_SMI_API_PROCESS_COMMAND {e}")))?;
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_COMMAND {e}")))?;
     }
     if let Ok(v) = env::var("ALL_SMI_API_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()

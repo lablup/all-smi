@@ -334,6 +334,57 @@ impl GpuReader for OneProcess {
     }
 }
 
+/// Reports this process as its only GPU process and lists system processes.
+struct OwnProcess;
+
+impl GpuReader for OwnProcess {
+    fn get_gpu_info(&self) -> Vec<GpuInfo> {
+        Vec::new()
+    }
+
+    fn get_process_info(&self) -> Vec<ProcessInfo> {
+        let mut rows = OneProcess.get_process_info();
+        rows[0].pid = std::process::id();
+        rows
+    }
+
+    fn includes_system_processes(&self) -> bool {
+        true
+    }
+}
+
+/// The scope the server runs with decides which rows the loop collects
+/// (issue #566).
+#[test]
+fn the_loop_collects_the_configured_process_scope() {
+    for (scope, others_expected) in [(ProcessScope::Gpu, false), (ProcessScope::All, true)] {
+        let readers = CollectionReaders {
+            gpu_readers: vec![Box::new(OwnProcess)],
+            cpu_readers: Vec::new(),
+            memory_readers: Vec::new(),
+            chassis_reader: Box::new(NoChassis),
+            disks: std::sync::Mutex::new(DiskCache::new()),
+            hostname: "node-1".to_string(),
+            process_policy: ProcessPolicy {
+                enabled: true,
+                scope,
+                command: CommandPolicy::Full,
+            },
+        };
+        let rows = readers.collect().processes;
+        assert!(
+            rows.iter()
+                .any(|row| row.pid == std::process::id() && row.uses_gpu),
+            "{scope}"
+        );
+        assert_eq!(
+            rows.iter().any(|row| !row.uses_gpu),
+            others_expected,
+            "{scope}"
+        );
+    }
+}
+
 /// The command policy reaches `/metrics` and the published frame alike, and
 /// leaves the label set the remote parser reads as it is (issue #566).
 #[tokio::test]

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::common::config_file::Settings;
 use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
 
 use crate::common::paths;
@@ -167,6 +168,41 @@ pub struct ApiArgs {
 }
 
 impl ApiArgs {
+    /// No option given, for call sites without a command line: the
+    /// `default_mode` redispatch in `main.rs` and the Windows service host.
+    pub fn empty() -> Self {
+        Self {
+            port: None,
+            interval: None,
+            processes: None,
+            process_scope: None,
+            process_command: None,
+            #[cfg(unix)]
+            socket: None,
+        }
+    }
+
+    /// Fill every option the command line left out from the merged config
+    /// file and environment, so an explicit option wins over both.
+    pub fn merge_settings(&mut self, settings: &Settings) {
+        let api = &settings.api;
+        self.port.get_or_insert(api.port);
+        self.interval.get_or_insert(api.interval_secs);
+        // `Some(false)` is an explicit `--processes=false` and stays.
+        self.processes.get_or_insert(api.processes);
+        self.process_scope.get_or_insert(api.process_scope);
+        self.process_command.get_or_insert(api.process_command);
+        #[cfg(unix)]
+        if self.socket.is_none() {
+            use crate::common::config_file::SocketSetting;
+            self.socket = match &api.socket {
+                SocketSetting::Unset | SocketSetting::Bool(false) => None,
+                SocketSetting::Bool(true) => Some(String::new()),
+                SocketSetting::Path(p) => Some(p.clone()),
+            };
+        }
+    }
+
     /// The process settings these arguments resolve to. Options left unset
     /// take the compiled default, so callers merge the config file and the
     /// environment first.

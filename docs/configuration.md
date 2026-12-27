@@ -72,7 +72,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 
 An unknown `process_scope` or `process_command` value stops all-smi with an error, in the file and in the environment, instead of falling back to a default that may export more.
 
-<a id="process-export-compatibility"></a>**Compatibility note.** Releases up to v0.31.3 had no scope setting: with `processes` on, all-smi exported every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs. The default is now `gpu` on every platform. If a dashboard reads series of processes that do not use an accelerator, set `process_scope = "all"`. The Users tab in remote view needs only accelerator processes.
+<a id="process-export-compatibility"></a>**Compatibility note.** Releases up to v0.31.3 had no scope setting: with `processes` on, all-smi exported every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs. The default is now `gpu` on every platform. If a dashboard reads series of processes that do not use an accelerator, set `process_scope = "all"`. all-smi cannot attribute processes to Tenstorrent devices, so on a Tenstorrent host `gpu` exports no processes and `all` is needed to see any. The Users tab in remote view gains only counts from processes without an accelerator.
 
 **`[alerts]`** — threshold alerting
 

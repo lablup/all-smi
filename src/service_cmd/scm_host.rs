@@ -269,13 +269,9 @@ fn load_settings() -> Result<Settings, String> {
 /// the environment, which is the whole point of keeping runtime settings
 /// out of the service definition.
 fn api_args(settings: &Settings) -> ApiArgs {
-    ApiArgs {
-        port: Some(settings.api.port),
-        interval: Some(settings.api.interval_secs),
-        processes: Some(settings.api.processes),
-        process_scope: Some(settings.api.process_scope),
-        process_command: Some(settings.api.process_command),
-    }
+    let mut args = ApiArgs::empty();
+    args.merge_settings(settings);
+    args
 }
 
 // Test module lives in `scm_host_tests.rs` to keep this file under the

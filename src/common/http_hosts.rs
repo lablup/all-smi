@@ -151,17 +151,79 @@ pub(crate) fn redact_url_userinfo(url: &str) -> String {
     }
 }
 
-/// [`redact_url_userinfo`] for a remote target, which may be written without
-/// a scheme (`user:pass@host:9090`).
-pub(crate) fn redact_target_userinfo(raw: &str) -> String {
-    if raw.contains("://") {
-        return redact_url_userinfo(raw);
+/// Length of the `scheme://` prefix of `target`, 0 when it has none. A scheme
+/// with a missing slash (`http:/`) counts too.
+fn scheme_prefix_len(target: &str) -> usize {
+    let Some((scheme, rest)) = target.split_once(':') else {
+        return 0;
+    };
+    let slashes = rest.len() - rest.trim_start_matches('/').len();
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    if is_scheme && slashes > 0 {
+        scheme.len() + 1 + slashes
+    } else {
+        0
     }
-    let authority_end = raw.find('/').unwrap_or(raw.len());
-    match raw[..authority_end].rfind('@') {
-        Some(at) => format!("***{}", &raw[at..]),
+}
+
+/// Remove the userinfo of a remote target, with or without a scheme
+/// (`user:pass@host:9090`), before it is shown.
+///
+/// Errs on the side of hiding: everything up to the last `@` goes, wherever
+/// that is. A password with an unescaped `/`, `?` or `#` ends the authority
+/// early for a URL parser, so [`redact_url_userinfo`] would keep it.
+pub(crate) fn redact_target_userinfo(raw: &str) -> String {
+    match raw.rfind('@') {
+        Some(at) => {
+            let scheme = &raw[..scheme_prefix_len(raw).min(at)];
+            format!("{scheme}***{}", &raw[at..])
+        }
         None => raw.to_string(),
     }
+}
+
+/// Shown instead of a host list entry that is not a valid target and may be
+/// part of a credential.
+const REDACTED_HOST: &str = "<redacted:host>";
+
+/// [`redact_target_userinfo`] for a comma-separated host list.
+///
+/// A password containing a comma is split across entries. The pieces before
+/// the one with the `@` look like `user:pa` or a bare word, so they are
+/// replaced too when the entry with the `@` has no `:` of its own in front of
+/// it. So is any other entry that does not parse and contains a `:`.
+pub(crate) fn redact_host_list(list: &str) -> String {
+    let entries: Vec<&str> = list.split(',').map(str::trim).collect();
+    let mut shown: Vec<String> = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let start = scheme_prefix_len(entry);
+        let rest = &entry[start..];
+        match rest.rfind('@') {
+            Some(at) => {
+                if !rest[..at].contains(':') {
+                    // The nearest earlier `user:...` without an `@`.
+                    let head = entries[..i]
+                        .iter()
+                        .rposition(|e| e.contains('@') || e[scheme_prefix_len(e)..].contains(':'))
+                        .filter(|&k| !entries[k].contains('@'));
+                    if let Some(head) = head {
+                        for part in &mut shown[head..] {
+                            *part = REDACTED_HOST.to_string();
+                        }
+                    }
+                }
+                shown.push(redact_target_userinfo(entry));
+            }
+            None if rest.contains(':') && parse_http_host_url(entry).is_err() => {
+                shown.push(REDACTED_HOST.to_string());
+            }
+            None => shown.push(entry.to_string()),
+        }
+    }
+    shown.join(",")
 }
 
 #[cfg(test)]
@@ -342,10 +404,42 @@ mod tests {
             ("http://user:pass@node:9090", "http://***@node:9090"),
             ("user:pass@node:9090", "***@node:9090"),
             ("user:one@two@node:9090/metrics", "***@node:9090/metrics"),
+            // Unescaped delimiters in the password, and a malformed scheme.
+            ("http://user:pa/ss@node:9090", "http://***@node:9090"),
+            ("https://user:pa?s#s@node:9090", "https://***@node:9090"),
+            ("user:pa/ss@node:9090", "***@node:9090"),
+            ("http:/user:pass@node:9090", "http:/***@node:9090"),
             ("node:9090", "node:9090"),
-            ("node:9090/path@x", "node:9090/path@x"),
+            ("http://[2001:db8::1]:9090", "http://[2001:db8::1]:9090"),
+            // An `@` in a path hides more than needed rather than less.
+            ("node:9090/path@x", "***@x"),
         ] {
             assert_eq!(redact_target_userinfo(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn redact_host_list_hides_every_part_of_a_credential() {
+        for (list, expected) in [
+            ("node-a:9090, node-b", "node-a:9090,node-b"),
+            (
+                "http://user:pass@node-a:9090,user:pass@node-b:9090,node-c:9090",
+                "http://***@node-a:9090,***@node-b:9090,node-c:9090",
+            ),
+            // One password split at its commas.
+            (
+                "node-a:9090,http://user:pa,ss@node-b:9090",
+                "node-a:9090,<redacted:host>,***@node-b:9090",
+            ),
+            (
+                "http://user:12,34,56@node-b:9090,node-c:9090",
+                "<redacted:host>,<redacted:host>,***@node-b:9090,node-c:9090",
+            ),
+            // An entry the host parser rejects.
+            ("node-a:9090,user:pass", "node-a:9090,<redacted:host>"),
+            ("", ""),
+        ] {
+            assert_eq!(redact_host_list(list), expected, "{list}");
         }
     }
 }
