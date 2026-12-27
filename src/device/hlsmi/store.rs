@@ -32,6 +32,8 @@ pub(super) const MIN_STALE_AFTER: Duration = Duration::from_secs(15);
 #[derive(Debug, Default)]
 struct LatestSnapshot {
     seq: u64,
+    /// `seq` of the last `clear`. Parses from before it are obsolete.
+    cleared_seq: u64,
     /// The section and when it arrived.
     section: Option<(String, Instant)>,
 }
@@ -79,6 +81,7 @@ impl MetricsStore {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn stale_after(&self) -> Duration {
         self.stale_after
     }
@@ -122,21 +125,20 @@ impl MetricsStore {
         let mut parsed = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
         let fresh = {
             let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+            if parsed.seq < latest.cleared_seq {
+                parsed.data = None;
+            }
             (latest.seq != parsed.seq).then(|| (latest.seq, latest.section.clone()))
         };
 
         if let Some((seq, section)) = fresh {
             parsed.seq = seq;
-            match section {
-                Some((section, received)) => {
-                    #[cfg(test)]
-                    self.parse_count.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(data) = parse_hlsmi_output(&section) {
-                        parsed.data = Some((data, received));
-                    }
+            if let Some((section, received)) = section {
+                #[cfg(test)]
+                self.parse_count.fetch_add(1, Ordering::Relaxed);
+                if let Ok(data) = parse_hlsmi_output(&section) {
+                    parsed.data = Some((data, received));
                 }
-                // `clear` emptied the slot: forget the old parse too.
-                None => parsed.data = None,
             }
         }
 
@@ -153,7 +155,14 @@ impl MetricsStore {
     pub fn clear(&self) {
         let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         latest.seq = latest.seq.wrapping_add(1);
+        latest.cleared_seq = latest.seq;
         latest.section = None;
+    }
+
+    /// Sections pushed (and clears) so far.
+    #[cfg(test)]
+    pub(super) fn pushes(&self) -> u64 {
+        self.latest.lock().unwrap().seq
     }
 
     #[cfg(test)]
@@ -257,6 +266,18 @@ mod tests {
         let late = t0 + MIN_STALE_AFTER + Duration::from_secs(1);
         store.push_section_at(section("UUID-B").replacen('0', "x", 1), late);
         assert!(store.get_latest_data_at(late).is_err());
+    }
+
+    #[test]
+    fn data_from_before_a_clear_never_comes_back() {
+        let store = MetricsStore::new();
+        store.push_section(section("UUID-A"));
+        assert!(store.get_latest_data().is_ok());
+        store.clear();
+        store.push_section(section("UUID-B").replacen('0', "x", 1));
+        assert!(store.get_latest_data().is_err());
+        store.push_section(section("UUID-C"));
+        assert_eq!(store.get_latest_data().unwrap().devices[0].uuid, "UUID-C");
     }
 
     #[test]

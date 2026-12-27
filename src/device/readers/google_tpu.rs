@@ -48,6 +48,8 @@ use crate::device::readers::tpu_grpc;
 use crate::device::readers::tpu_info_runner;
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_sysfs;
+#[cfg(target_os = "linux")]
+use crate::device::types::GPU_METRIC_UNAVAILABLE;
 use crate::device::types::{GpuInfo, ProcessInfo};
 #[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
@@ -329,6 +331,20 @@ impl AcceleratorProbe {
     }
 }
 
+/// The utilization of the device row: the duty cycle, or the TensorCore value
+/// when there is none. `known` says that a source has answered; without one a
+/// 0 is not a reading of an idle device.
+#[cfg(target_os = "linux")]
+fn main_utilization(duty_cycle: f64, tensorcore: f64, known: bool) -> f64 {
+    if duty_cycle == 0.0 && tensorcore > 0.0 {
+        tensorcore
+    } else if duty_cycle == 0.0 && !known {
+        GPU_METRIC_UNAVAILABLE
+    } else {
+        duty_cycle
+    }
+}
+
 /// The type in `tpu-info -v` output, whose lines look like
 /// `- accelerator type: v6e`.
 #[cfg(target_os = "linux")]
@@ -488,6 +504,7 @@ impl GoogleTpuReader {
 
         // Construct current device info by combining static metadata with dynamic metrics
         let runner = tpu_info_runner::get_runner();
+        let cli_answers = runner.is_answering();
         let devices: Vec<TpuDeviceInfo> = metadata_list
             .iter()
             .map(|meta| {
@@ -496,12 +513,14 @@ impl GoogleTpuReader {
                 let mut memory_used = 0;
                 let mut total_memory = meta.memory_total;
                 let mut power_draw = 0.0;
+                let mut has_grpc_metrics = false;
 
                 // Try gRPC metrics first for memory and duty cycle
                 if let Some(ref metrics) = grpc_metrics {
                     if let Some(grpc_data) =
                         metrics.iter().find(|m| m.device_id == meta.index as i64)
                     {
+                        has_grpc_metrics = true;
                         // gRPC provides duty_cycle which we use as main utilization
                         utilization = grpc_data.duty_cycle_pct;
                         memory_used = grpc_data.memory_usage;
@@ -532,10 +551,11 @@ impl GoogleTpuReader {
                     tensorcore_utilization = val;
                 }
 
-                // If no duty cycle but we have tensorcore, use it as main utilization
-                if utilization == 0.0 && tensorcore_utilization > 0.0 {
-                    utilization = tensorcore_utilization;
-                }
+                utilization = main_utilization(
+                    utilization,
+                    tensorcore_utilization,
+                    has_grpc_metrics || cli_answers,
+                );
 
                 // Power metrics (only available via CLI for now)
                 if let Some(val) = runner.get_metric(meta.index, "power_usage") {
@@ -767,7 +787,7 @@ impl GoogleTpuReader {
         let answer = PROBE.get(Instant::now(), || {
             let mut cmd = new_command(TPU_INFO.require()?);
             cmd.arg("-v");
-            run_prepared_with_timeout(cmd, "tpu-info", TPU_INFO_TIMEOUT)
+            run_prepared_with_timeout(cmd, "tpu-info -v", TPU_INFO_TIMEOUT)
         });
         *complete &= answer.is_some();
         answer.flatten()
@@ -1121,6 +1141,14 @@ mod tests {
             probe().get(Instant::now(), slow),
             Some(Some("v6e".to_string()))
         );
+    }
+
+    #[test]
+    fn an_idle_device_reads_zero_and_an_unknown_one_nothing() {
+        assert_eq!(main_utilization(0.0, 0.0, true), 0.0);
+        assert_eq!(main_utilization(0.0, 0.0, false), GPU_METRIC_UNAVAILABLE);
+        assert_eq!(main_utilization(40.0, 10.0, true), 40.0);
+        assert_eq!(main_utilization(0.0, 10.0, true), 10.0);
     }
 
     #[test]

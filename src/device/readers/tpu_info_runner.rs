@@ -13,6 +13,8 @@
 // limitations under the License.
 
 use crate::device::common::tool_path::TPU_INFO;
+use crate::device::readers::common_cache::MAX_DEVICES;
+use crate::parsing::sanitize::sanitize_text;
 use crate::utils::command::new_command;
 use crate::utils::command_timeout::run_prepared_with_timeout;
 use regex::Regex;
@@ -43,6 +45,9 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(10);
 /// values of a tool that stays broken disappear.
 const STALE_AFTER: Duration = Duration::from_secs(3 * POLL_INTERVAL_IDLE_SECS);
 
+/// Longest status message, the most a notification may have.
+const MAX_STATUS_BYTES: usize = 200;
+
 /// Metric values by name, per device index.
 type DeviceMetrics = HashMap<u32, HashMap<String, f64>>;
 
@@ -64,6 +69,8 @@ pub struct TpuInfoRunner {
     /// What the last run that reported any value reported, and when. Replaced
     /// as a whole, so a device missing from a later run does not linger.
     latest: Arc<RwLock<Option<(Instant, DeviceMetrics)>>>,
+    /// When a run last succeeded, with or without values.
+    answered_at: Arc<RwLock<Option<Instant>>>,
     /// Status message for notification
     pub status: Arc<Mutex<String>>,
     /// Whether gRPC is currently available (set by tpu_grpc module)
@@ -87,6 +94,7 @@ impl TpuInfoRunner {
     fn idle() -> Self {
         Self {
             latest: Arc::new(RwLock::new(None)),
+            answered_at: Arc::new(RwLock::new(None)),
             status: Arc::new(Mutex::new("Initializing tpu-info...".to_string())),
             grpc_available: Arc::new(AtomicBool::new(false)),
         }
@@ -150,6 +158,10 @@ impl TpuInfoRunner {
     fn record(&self, result: io::Result<Output>, now: Instant) {
         let status = match result {
             Ok(output) if output.status.success() => {
+                *self
+                    .answered_at
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(now);
                 let metrics = Self::parse_output(&String::from_utf8_lossy(&output.stdout));
                 if !metrics.is_empty() {
                     let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
@@ -170,6 +182,9 @@ impl TpuInfoRunner {
             }
             Err(e) => format!("Failed to run tpu-info: {e}"),
         };
+        // The tool's own text goes to the terminal, and a longer message would
+        // be refused by the notification bar.
+        let status = sanitize_text(&status, MAX_STATUS_BYTES).into_owned();
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
 
@@ -238,7 +253,7 @@ impl TpuInfoRunner {
                     // Header: ["Chip", "HBM Usage (GiB)", "Duty cycle"]
                     // Row: "0", "1.23 GiB / 16.00 GiB", "45.67%" (or "N/A")
                     if parts.len() >= 3
-                        && let Ok(idx) = parts[0].parse::<u32>()
+                        && let Some(idx) = parse_device_index(parts[0])
                     {
                         let hbm_str = parts[1];
                         let duty_str = parts[2];
@@ -263,7 +278,7 @@ impl TpuInfoRunner {
                     // Header: ["Core ID", "Duty Cycle (%)"]
                     // Row: "0", "N/A" or "10.5%"
                     if parts.len() >= 2
-                        && let Ok(idx) = parts[0].parse::<u32>()
+                        && let Some(idx) = parse_device_index(parts[0])
                     {
                         let val_str = parts[1];
                         if val_str != "N/A" {
@@ -278,7 +293,7 @@ impl TpuInfoRunner {
                     // Header: ["Device", "HBM Usage (GiB)"]
                     // Row: "0", "N/A" or "1.23 GiB / 16.00 GiB"
                     if parts.len() >= 2
-                        && let Ok(idx) = parts[0].parse::<u32>()
+                        && let Some(idx) = parse_device_index(parts[0])
                     {
                         let val_str = parts[1];
                         if val_str != "N/A" {
@@ -294,7 +309,7 @@ impl TpuInfoRunner {
                     // Header: ["Core ID", "TensorCore Utilization"]
                     // Row: "0", "0.00%"
                     if parts.len() >= 2
-                        && let Ok(idx) = parts[0].parse::<u32>()
+                        && let Some(idx) = parse_device_index(parts[0])
                     {
                         let val_str = parts[1];
                         if val_str != "N/A" {
@@ -356,6 +371,19 @@ impl TpuInfoRunner {
         if s == "Ready" { None } else { Some(s) }
     }
 
+    /// Whether `tpu-info` has answered lately. A device without values is idle
+    /// if so, and unknown otherwise.
+    pub fn is_answering(&self) -> bool {
+        self.is_answering_at(Instant::now())
+    }
+
+    fn is_answering_at(&self, now: Instant) -> bool {
+        self.answered_at
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| is_fresh(at, now))
+    }
+
     /// The last reported value of `key`, unless it is stale.
     pub fn get_metric(&self, device_idx: u32, key: &str) -> Option<f64> {
         self.get_metric_at(device_idx, key, Instant::now())
@@ -366,6 +394,12 @@ impl TpuInfoRunner {
         let (_, metrics) = latest.as_ref().filter(|(at, _)| is_fresh(*at, now))?;
         metrics.get(&device_idx)?.get(key).copied()
     }
+}
+
+fn parse_device_index(s: &str) -> Option<u32> {
+    s.parse()
+        .ok()
+        .filter(|&index: &u32| (index as usize) < MAX_DEVICES)
 }
 
 fn is_fresh(at: Instant, now: Instant) -> bool {
@@ -436,6 +470,25 @@ mod tests {
     }
 
     #[test]
+    fn the_status_is_one_clean_line_that_fits_a_notification() {
+        let runner = TpuInfoRunner::idle();
+        let mut output = exited(1, "").unwrap();
+        output.stderr = format!("bad\u{7}\t{}\nmore", "x".repeat(1000)).into_bytes();
+        runner.record(Ok(output), Instant::now());
+        let status = runner.get_status().unwrap();
+        assert!(status.starts_with("tpu-info error: bad xxx"), "{status}");
+        assert_eq!(status.len(), 200);
+    }
+
+    #[test]
+    fn impossible_device_indices_are_ignored() {
+        let output = duty_table(&[(0, 1.0), (255, 2.0), (256, 3.0), (4_000_000_000, 4.0)]);
+        let mut indices: Vec<u32> = TpuInfoRunner::parse_output(&output).into_keys().collect();
+        indices.sort_unstable();
+        assert_eq!(indices, [0, 255]);
+    }
+
+    #[test]
     fn a_hanging_tpu_info_is_given_up() {
         let runner = TpuInfoRunner::idle();
         let mut cmd = new_command("/bin/sh");
@@ -445,6 +498,19 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         let status = runner.get_status().unwrap();
         assert!(status.contains("timed out"), "{status}");
+    }
+
+    #[test]
+    fn a_run_without_values_is_an_answer_and_a_failed_one_is_not() {
+        let runner = TpuInfoRunner::idle();
+        let t0 = Instant::now();
+        assert!(!runner.is_answering_at(t0));
+        runner.record(exited(1, ""), t0);
+        assert!(!runner.is_answering_at(t0));
+        runner.record(exited(0, "TPU Duty Cycle\n│ 0 │ N/A │\n"), t0);
+        assert!(runner.is_answering_at(t0 + STALE_AFTER));
+        runner.record(Err(io::ErrorKind::TimedOut.into()), t0 + STALE_AFTER);
+        assert!(!runner.is_answering_at(t0 + STALE_AFTER + Duration::from_secs(1)));
     }
 
     #[test]

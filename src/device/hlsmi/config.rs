@@ -20,6 +20,9 @@ use crate::device::common::warn_throttled;
 /// `-l` value used when the configured one is not acceptable.
 const DEFAULT_INTERVAL_SECS: u64 = 3;
 
+/// Shortest [`HlsmiConfig::silent_after`].
+const MIN_SILENT_AFTER: Duration = Duration::from_secs(300);
+
 /// Configuration for the hl-smi monitoring system
 #[derive(Debug, Clone)]
 pub struct HlsmiConfig {
@@ -94,14 +97,27 @@ impl HlsmiConfig {
         Ok(())
     }
 
-    /// How old hl-smi data may get before it is reported as missing: three
-    /// of the intervals hl-smi is started with, but not under 15 s.
-    pub fn stale_after(&self) -> Duration {
-        let interval_secs = match self.validate() {
+    /// The interval hl-smi is started with.
+    fn effective_interval_secs(&self) -> u64 {
+        match self.validate() {
             Ok(()) => self.interval_secs,
             Err(_) => DEFAULT_INTERVAL_SECS,
-        };
-        Duration::from_secs(3 * interval_secs).max(MIN_STALE_AFTER)
+        }
+    }
+
+    /// How old hl-smi data may get before it is reported as missing: three
+    /// intervals, but not under 15 s.
+    pub fn stale_after(&self) -> Duration {
+        Duration::from_secs(3 * self.effective_interval_secs()).max(MIN_STALE_AFTER)
+    }
+
+    /// How long a running hl-smi may report nothing before it is replaced.
+    ///
+    /// Much longer than [`Self::stale_after`], because hl-smi may buffer what
+    /// it writes to a pipe. With one card a 4 KiB buffer holds about 35
+    /// intervals, and a child killed before that would never report at all.
+    pub fn silent_after(&self) -> Duration {
+        Duration::from_secs(40 * self.effective_interval_secs()).max(MIN_SILENT_AFTER)
     }
 
     /// Get the command-line arguments for hl-smi
@@ -158,6 +174,14 @@ mod tests {
         assert_eq!(stale_after(10), Duration::from_secs(30));
         // Rejected by `validate`, so hl-smi runs with `-l 3`.
         assert_eq!(stale_after(3600), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn a_child_that_fills_a_buffer_first_is_not_silent() {
+        let silent_after = |interval| HlsmiConfig::with_interval_secs(interval).silent_after();
+        assert_eq!(silent_after(2), Duration::from_secs(300));
+        assert_eq!(silent_after(10), Duration::from_secs(400));
+        assert_eq!(silent_after(3600), Duration::from_secs(300));
     }
 
     #[test]

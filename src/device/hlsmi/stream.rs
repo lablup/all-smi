@@ -16,6 +16,7 @@
 
 use std::fmt::Write;
 use std::io::{BufRead, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::store::MetricsStore;
 
@@ -45,10 +46,27 @@ pub(super) struct SnapshotAccumulator {
     published: bool,
     /// The snapshot reached [`MAX_SNAPSHOT_LINES`]; ignore the rest of it.
     discarded: bool,
+    /// Lines read since the last pause, and whether one is due already.
+    lines_since_pause: usize,
+    pause_due: bool,
 }
 
 impl SnapshotAccumulator {
+    /// Whether the reader should pause now: after every snapshot, and after
+    /// as many lines without one as a snapshot may have. hl-smi prints once
+    /// per interval; output that never pauses must not keep a core busy, and
+    /// the full pipe then slows down whatever writes it.
+    pub(super) fn take_pause(&mut self) -> bool {
+        let due = self.pause_due || self.lines_since_pause >= MAX_SNAPSHOT_LINES;
+        if due {
+            self.pause_due = false;
+            self.lines_since_pause = 0;
+        }
+        due
+    }
+
     fn add_line(&mut self, line: &str, store: &MetricsStore) {
+        self.lines_since_pause += 1;
         // Error text and blank lines are not rows.
         let Some(index) = line
             .split_once(',')
@@ -91,6 +109,7 @@ impl SnapshotAccumulator {
         if !self.published {
             store.push_section(self.rows.clone());
             self.published = true;
+            self.pause_due = true;
         }
     }
 }
@@ -98,11 +117,13 @@ impl SnapshotAccumulator {
 /// Read one line of hl-smi output.
 ///
 /// Returns `false` when the stream is over: EOF, a read error, or a line that
-/// is not terminated within [`MAX_LINE_BYTES`].
+/// is not terminated within [`MAX_LINE_BYTES`]. Also when the child was given
+/// up while the line was awaited: the store then belongs to the next child.
 pub(super) fn pump_hlsmi_line<R: BufRead>(
     reader: &mut R,
     acc: &mut SnapshotAccumulator,
     store: &MetricsStore,
+    given_up: &AtomicBool,
 ) -> bool {
     let mut line = Vec::new();
     let read = reader
@@ -110,7 +131,7 @@ pub(super) fn pump_hlsmi_line<R: BufRead>(
         .take(MAX_LINE_BYTES)
         .read_until(b'\n', &mut line);
     // An unterminated line is EOF, the tail of a killed child, or too long.
-    if read.is_err() || line.last() != Some(&b'\n') {
+    if read.is_err() || line.last() != Some(&b'\n') || given_up.load(Ordering::Acquire) {
         return false;
     }
     acc.add_line(String::from_utf8_lossy(&line).trim(), store);
@@ -125,6 +146,14 @@ mod tests {
     fn row(index: u32) -> String {
         format!(
             "{index}, UUID-{index}, HL-325L, 1.22.1, 131072 MiB, 672 MiB, 130400 MiB, 226 W, 850 W, 36 C, 0 %\n"
+        )
+    }
+
+    fn parts() -> (SnapshotAccumulator, MetricsStore, AtomicBool) {
+        (
+            SnapshotAccumulator::default(),
+            MetricsStore::new(),
+            AtomicBool::new(false),
         )
     }
 
@@ -146,7 +175,12 @@ mod tests {
         fn text(&mut self, text: &str) -> Option<Vec<u32>> {
             self.store.clear();
             let mut reader = Cursor::new(text);
-            assert!(pump_hlsmi_line(&mut reader, &mut self.acc, &self.store));
+            assert!(pump_hlsmi_line(
+                &mut reader,
+                &mut self.acc,
+                &self.store,
+                &AtomicBool::new(false)
+            ));
             let data = self.store.get_latest_data().ok()?;
             Some(data.devices.iter().map(|device| device.index).collect())
         }
@@ -160,9 +194,8 @@ mod tests {
     fn text_that_is_not_csv_is_neither_kept_nor_published() {
         let text = "Failed to initialize the driver, retrying\n5 errors\n\n".repeat(10_000);
         let mut reader = Cursor::new(text);
-        let mut acc = SnapshotAccumulator::default();
-        let store = MetricsStore::new();
-        while pump_hlsmi_line(&mut reader, &mut acc, &store) {}
+        let (mut acc, store, given_up) = parts();
+        while pump_hlsmi_line(&mut reader, &mut acc, &store, &given_up) {}
         assert_eq!(reader.position(), reader.get_ref().len() as u64);
         assert!(acc.lines < MAX_SNAPSHOT_LINES);
         assert_eq!((acc.lines, acc.rows.len()), (0, 0));
@@ -227,24 +260,67 @@ mod tests {
 
     #[test]
     fn a_line_without_an_end_ends_the_stream() {
-        let mut acc = SnapshotAccumulator::default();
-        let store = MetricsStore::new();
+        let (mut acc, store, given_up) = parts();
         let mut reader = Cursor::new(vec![b'1'; 1024 * 1024]);
-        assert!(!pump_hlsmi_line(&mut reader, &mut acc, &store));
+        assert!(!pump_hlsmi_line(&mut reader, &mut acc, &store, &given_up));
         assert_eq!(reader.position(), MAX_LINE_BYTES);
 
         // As does the row a killed child did not finish, and EOF.
         for rest in ["0, UUID-0, HL-3", ""] {
-            assert!(!pump_hlsmi_line(&mut Cursor::new(rest), &mut acc, &store));
+            assert!(!pump_hlsmi_line(
+                &mut Cursor::new(rest),
+                &mut acc,
+                &store,
+                &given_up
+            ));
         }
         assert_eq!(acc.lines, 0);
     }
 
     #[test]
+    fn a_line_that_arrives_after_the_child_was_given_up_is_not_stored() {
+        /// The child is given up while the reader waits for the next line.
+        struct GivenUpDuringRead<'a>(Cursor<String>, &'a AtomicBool);
+        impl Read for GivenUpDuringRead<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                self.1.store(true, Ordering::Release);
+                self.0.read(out)
+            }
+        }
+
+        let (mut acc, store, given_up) = parts();
+        for index in [0, 0] {
+            let mut reader = Cursor::new(row(index));
+            assert!(pump_hlsmi_line(&mut reader, &mut acc, &store, &given_up));
+        }
+        store.clear();
+        let reader = GivenUpDuringRead(Cursor::new(row(0)), &given_up);
+        let mut reader = std::io::BufReader::new(reader);
+        assert!(!pump_hlsmi_line(&mut reader, &mut acc, &store, &given_up));
+        assert!(store.last_push().is_none());
+    }
+
+    #[test]
+    fn a_pause_is_due_after_a_snapshot_and_after_many_other_lines() {
+        let mut feed = Feed::new();
+        feed.text(&row(0));
+        assert!(!feed.acc.take_pause());
+        feed.text(&row(0));
+        assert!(feed.acc.take_pause());
+        assert!(!feed.acc.take_pause());
+
+        for _ in 0..MAX_SNAPSHOT_LINES - 1 {
+            feed.text("not ready\n");
+        }
+        assert!(!feed.acc.take_pause());
+        feed.text("not ready\n");
+        assert!(feed.acc.take_pause());
+    }
+
+    #[test]
     fn invalid_utf8_does_not_end_the_stream() {
-        let mut acc = SnapshotAccumulator::default();
-        let store = MetricsStore::new();
+        let (mut acc, store, given_up) = parts();
         let mut reader = Cursor::new(b"\xff\xfe\n".to_vec());
-        assert!(pump_hlsmi_line(&mut reader, &mut acc, &store));
+        assert!(pump_hlsmi_line(&mut reader, &mut acc, &store, &given_up));
     }
 }

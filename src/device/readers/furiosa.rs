@@ -422,6 +422,10 @@ impl FuriosaNpuReader {
         // Get status for utilization and memory (dynamic data)
         let Some(status_list) = self.status_cli.get_or_fetch(COALESCE_WINDOW, || {
             let stdout = self.status_gate.run_cli(|| (self.smi_runner)("status"))?;
+            // Without a status the rows would read as idle cards.
+            if stdout.trim().is_empty() {
+                return None;
+            }
             Some(serde_json::from_str::<Vec<FuriosaSmiStatusJson>>(&stdout).unwrap_or_default())
         }) else {
             return Vec::new();
@@ -1096,6 +1100,17 @@ mod tests {
                 assert!(reader.get_process_info().is_empty());
             }
             assert_eq!(count(&calls, "ps"), 3, "{stdout:?}");
+        }
+    }
+
+    #[test]
+    fn a_blank_status_yields_no_rows_and_no_back_off() {
+        let (reader, calls) = fake_reader_with_status(vec![Some(INFO_JSON)], " \n");
+        let t0 = std::time::Instant::now();
+        for tick in 1..=3 {
+            set_now(&reader, t0 + COALESCE_WINDOW * tick);
+            assert!(reader.get_gpu_info().is_empty());
+            assert_eq!(count(&calls, "status"), tick as usize);
         }
     }
 

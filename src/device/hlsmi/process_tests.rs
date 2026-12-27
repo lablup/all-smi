@@ -51,6 +51,7 @@ fn supervisor(
             make()
         }),
         gate: RetryGate::new(),
+        label: LABEL,
     };
     (supervisor, attempts)
 }
@@ -71,11 +72,15 @@ fn eventually(condition: impl Fn() -> bool) -> bool {
     true
 }
 
-/// Wait for the child in the slot to exit, without taking it out.
+/// Wait for the child in the slot to exit. It is not reaped, which the
+/// supervisor would notice.
 fn wait_for_exit(supervisor: &Supervisor) {
-    let exited = || match &mut lock(&supervisor.slot).child {
-        Some(running) => running.child.try_wait().unwrap().is_some(),
-        None => false,
+    let exited = || {
+        let pid = lock(&supervisor.slot).child.as_ref().unwrap().child.id();
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .unwrap()
+            .rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
     };
     assert!(eventually(exited), "the child never exited");
 }
@@ -90,8 +95,9 @@ fn kill_child(supervisor: &Supervisor) {
 
 /// Stop whatever a test left in the slot.
 fn finish(supervisor: &Supervisor) {
-    if let Some(child) = close(&mut lock(&supervisor.slot)) {
-        assert!(kill_tree_and_reap(child).is_none());
+    let running = close(&mut lock(&supervisor.slot));
+    if let Some(running) = running {
+        running.stop(supervisor.label);
     }
 }
 
@@ -224,7 +230,7 @@ fn fresh_data_clears_the_back_off() {
 fn a_silent_child_is_replaced() {
     const MARKER: &str = "31.56201";
     let (supervisor, attempts) = supervisor(|| Ok(command("/bin/sleep", &[MARKER])));
-    let limit = 2 * supervisor.store.stale_after();
+    let limit = supervisor.config.silent_after();
     let t0 = Instant::now();
     supervisor.tick(t0);
     assert!(eventually(|| is_running(MARKER)));
@@ -241,6 +247,72 @@ fn a_silent_child_is_replaced() {
     supervisor.tick(t2);
     finish(&supervisor);
     assert!(!is_running(MARKER));
+}
+
+#[test]
+fn what_an_exited_child_left_in_its_group_is_killed() {
+    const MARKER: &str = "31.56205";
+    let (supervisor, _) =
+        supervisor(|| Ok(command("/bin/sh", &["-c", "/bin/sleep 31.56205 & exit 1"])));
+    let t0 = Instant::now();
+    supervisor.tick(t0);
+    wait_for_exit(&supervisor);
+    assert!(eventually(|| is_running(MARKER)));
+
+    supervisor.tick(t0);
+    assert!(!has_child(&supervisor.slot));
+    assert!(
+        eventually(|| !is_running(MARKER)),
+        "it outlived the restart"
+    );
+}
+
+/// A descendant in a group of its own survives the kill and holds the pipe.
+#[test]
+fn a_reader_held_up_by_an_escaped_descendant_counts_as_unfinished() {
+    const MARKER: &str = "6.56206";
+    let (mut supervisor, attempts) = supervisor(|| {
+        Ok(command(
+            "/bin/sh",
+            &["-c", "/usr/bin/setsid /bin/sleep 6.56206 & exit 1"],
+        ))
+    });
+    supervisor.label = "test: hl-smi leaves descendants";
+    let mut now = Instant::now();
+    supervisor.tick(now);
+    while has_child(&supervisor.slot) {
+        // Only once it is out of the group does it survive.
+        wait_for_exit(&supervisor);
+        thread::sleep(Duration::from_millis(100));
+        supervisor.tick(now);
+        now += RESTART_MAX_BACKOFF;
+        supervisor.tick(now);
+        assert!(attempts.load(Ordering::SeqCst) <= 8, "never refused");
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 8);
+
+    // They end, and hl-smi is started again.
+    assert!(eventually(|| !is_running(MARKER)));
+    thread::sleep(Duration::from_millis(50));
+    supervisor.tick(now + RESTART_MAX_BACKOFF);
+    assert_eq!(attempts.load(Ordering::SeqCst), 9);
+    finish(&supervisor);
+}
+
+/// Rows that come without a pause must not keep a core busy.
+#[test]
+fn endless_rows_are_read_at_a_limited_rate() {
+    let store = Arc::new(MetricsStore::new());
+    let mut manager = manager(
+        "exec /usr/bin/yes '0, U, HL-325L, 1.22.1, 1 MiB, 1 MiB, 0 MiB, 1 W, 2 W, 36 C, 0 %'",
+        &store,
+    );
+    manager.start().unwrap();
+    assert!(eventually(|| store.pushes() > 0));
+    thread::sleep(Duration::from_millis(400));
+    let pushes = store.pushes();
+    manager.shutdown();
+    assert!(pushes < 20, "{pushes} snapshots");
 }
 
 #[test]
@@ -377,6 +449,7 @@ fn the_panic_hook_path_kills_the_child_without_blocking() {
     }
     assert!(is_running(MARKER));
     manager.kill_child_on_panic();
-    assert!(!is_running(MARKER));
-    assert!(!manager.is_running());
+    assert!(eventually(|| !is_running(MARKER)));
+    // The panic may be caught, so the monitor stays free to start another.
+    assert!(manager.is_running());
 }

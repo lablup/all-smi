@@ -226,7 +226,7 @@ impl RetryGate {
     }
 
     /// Run `op` unless blocked at `now`. `None` starts or lengthens the
-    /// back-off; `Some` clears it. An `op` whose work succeeded without
+    /// back-off, counted from the end of `op`; `Some` clears it. An `op` whose work succeeded without
     /// finding anything must therefore return `Some` of an empty value.
     ///
     /// No lock is held while `op` runs, so callers that arrive together all
@@ -246,10 +246,14 @@ impl RetryGate {
             }
             state.outcomes
         };
+        let started = Instant::now();
         let value = op();
         if value.is_some() {
             self.clear();
         } else {
+            // A tool that hangs has used up part of the delay by now. Whole
+            // seconds are enough for that.
+            let now = now + Duration::from_secs(started.elapsed().as_secs());
             let mut state = self.lock();
             if state.outcomes == outcomes_before {
                 state.back_off(now, initial, max);
@@ -636,6 +640,18 @@ mod tests {
             None::<()>
         });
         assert!(!gate.is_blocked(t2));
+    }
+
+    #[test]
+    fn retry_gate_counts_the_delay_from_the_end_of_the_operation() {
+        let gate = RetryGate::new();
+        let t0 = Instant::now();
+        gate.run(t0, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, || {
+            std::thread::sleep(Duration::from_millis(1050));
+            None::<()>
+        });
+        let deadline = t0 + Duration::from_secs(1) + CLI_INITIAL_BACKOFF;
+        assert!(gate.is_blocked(deadline - Duration::from_millis(1)));
     }
 
     #[test]

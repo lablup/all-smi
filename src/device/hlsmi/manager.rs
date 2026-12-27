@@ -159,6 +159,13 @@ mod tests {
     }
 
     #[test]
+    fn the_store_gets_the_staleness_of_the_interval() {
+        let manager = HlsmiManager::new(20).unwrap();
+        let collector = manager.collector.lock().unwrap();
+        assert_eq!(collector.stale_after(), std::time::Duration::from_secs(60));
+    }
+
+    #[test]
     fn panic_hook_is_installed_once() {
         install_panic_hook();
         install_panic_hook();

@@ -109,6 +109,10 @@ all-smi stops showing a device when the vendor tool behind it stops answering, a
 | `furiosa-smi`, `rbln-stat`, `neuron-ls` | on the first failed run | 5 seconds after a failure, doubling to 5 minutes |
 | `tpu-info` | 90 seconds after the last successful run (values only, the device row stays) | every 30 seconds |
 
+An `hl-smi` that runs but reports nothing is replaced after 5 minutes or 40 collection intervals, whichever is longer. A single Gaudi card that is missing while the others are shown has a field all-smi cannot read. The warning `Skipping unreadable hl-smi row` on stderr quotes it.
+
+For a TPU without data, utilization is left out but used memory reads 0.
+
 A tool that was not installed is looked for again after 60 seconds at the earliest, on top of these delays. Repeated warnings are printed once per 5 minutes, ending in `(N similar messages suppressed)`.
 
 ## Wrong or missing CPU temperature on Linux

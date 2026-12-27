@@ -737,7 +737,7 @@ Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line
 | `all_smi_tpu_hlo_exec_p95_microseconds`    | HLO execution timing (P95)           | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 | `all_smi_tpu_hlo_exec_p999_microseconds`   | HLO execution timing (P99.9)         | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 
-Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored through the libtpu gRPC metrics server while a workload runs, and by running the `tpu-info` command-line tool every 30 seconds otherwise. `tpu-info` values older than 90 seconds are dropped. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
+Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored through the libtpu gRPC metrics server while a workload runs, and by running the `tpu-info` command-line tool every 30 seconds otherwise. `tpu-info` values older than 90 seconds are dropped. When neither source answers, the utilization series are left out and used memory reads 0, because it has no way to say that a value is missing. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
 
 ### AWS Neuron NPU Metrics
 

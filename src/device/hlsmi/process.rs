@@ -24,12 +24,12 @@ use crate::device::common::tool_path::HL_SMI;
 use crate::device::common::warn_throttled;
 use crate::device::readers::common_cache::RetryGate;
 use crate::utils::command::new_command;
-use crate::utils::command_timeout::{check_unfinished_runs, kill_tree_and_reap, stop_child};
+use crate::utils::command_timeout::{check_unfinished_runs, stop_run};
 use std::io::{self, BufReader};
 use std::panic::{self, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -50,7 +50,10 @@ const TERMINATE_GRACE: Duration = Duration::from_millis(100);
 /// or reaping a child, which takes a fraction of this.
 const MONITOR_JOIN_LIMIT: Duration = Duration::from_secs(1);
 
-/// Names hl-smi in the count of children that did not die when killed.
+/// Pause of the reader thread, see [`SnapshotAccumulator::take_pause`].
+const READER_PAUSE: Duration = Duration::from_millis(100);
+
+/// Names hl-smi in the count of runs that did not end when killed.
 const LABEL: &str = "hl-smi";
 
 /// Builds the command to run; tests substitute a script.
@@ -70,6 +73,54 @@ struct Running {
     started_at: Instant,
     /// Tells the reader thread that its child has been given up.
     given_up: Arc<AtomicBool>,
+    /// Disconnects when the reader thread ends.
+    reader_done: Receiver<()>,
+}
+
+impl Running {
+    /// Whether the child has exited, found out without reaping it: until it is
+    /// reaped its PID, and with it the group ID, cannot be reused. `None` when
+    /// it was reaped elsewhere.
+    fn has_exited(&self) -> Option<bool> {
+        // SAFETY: an all-zero `siginfo_t` is valid. `waitid` writes to it only
+        // during the call. After it succeeded, `si_pid` is the child's PID, or
+        // still 0 when the child has not exited.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            if libc::waitid(libc::P_PID, self.child.id(), &mut info, flags) == 0 {
+                return Some(info.si_pid() != 0);
+            }
+        }
+        let error = io::Error::last_os_error();
+        (error.raw_os_error() != Some(libc::ECHILD)).then_some(false)
+    }
+
+    /// Signal everything in the child's process group.
+    fn signal_group(&self, signal: libc::c_int) {
+        if let Ok(pgid) = libc::pid_t::try_from(self.child.id()) {
+            // SAFETY: `killpg` takes plain integers. The child leads the group
+            // `pgid` (`process_group(0)` at spawn) and is unreaped as long as
+            // `self` exists, so the ID cannot have been reused.
+            unsafe {
+                libc::killpg(pgid, signal);
+            }
+        }
+    }
+
+    /// Kill and reap the child and whatever is left in its group. A reader
+    /// thread that does not end, because a process that left the group holds
+    /// the pipe, counts as an unfinished run.
+    fn stop(self, label: &str) {
+        self.given_up.store(true, Ordering::Release);
+        stop_run(label, Some(self.child), vec![self.reader_done]);
+    }
+
+    /// [`Self::stop`] for a child that was reaped elsewhere.
+    fn abandon(self, label: &str) {
+        self.given_up.store(true, Ordering::Release);
+        stop_run(label, None, vec![self.reader_done]);
+    }
 }
 
 #[derive(Default)]
@@ -86,14 +137,9 @@ fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
 }
 
 /// Close the slot and hand out the child that was in it.
-fn close(slot: &mut Slot) -> Option<Child> {
+fn close(slot: &mut Slot) -> Option<Running> {
     slot.running = false;
-    slot.child.take().map(give_up)
-}
-
-fn give_up(running: Running) -> Child {
-    running.given_up.store(true, Ordering::Relaxed);
-    running.child
+    slot.child.take()
 }
 
 /// How a child ended.
@@ -123,10 +169,12 @@ enum Look {
     Closed,
     Alive,
     Empty,
-    /// The child exited and is reaped, and the slot is empty.
-    Exited(Ended),
-    /// The child is alive but silent, and has been taken out of the slot.
-    Silent(Child, Ended),
+    /// The child exited, but is not reaped. It has left the slot.
+    Exited(Running, Ended),
+    /// The child was reaped elsewhere. It has left the slot.
+    Reaped(Running, Ended),
+    /// The child is alive but silent. It has left the slot.
+    Silent(Running, Ended),
 }
 
 /// Keeps one hl-smi running. Owned by the monitor thread.
@@ -136,28 +184,36 @@ struct Supervisor {
     config: HlsmiConfig,
     command: CommandFactory,
     gate: RetryGate,
+    /// [`LABEL`], except in tests.
+    label: &'static str,
 }
 
 impl Supervisor {
     /// Look at the child once and start or replace it if that is due. Returns
     /// `false` when the manager is shutting down.
     fn tick(&self, now: Instant) -> bool {
-        let look = self.look(now);
-        let ended = match look {
+        // The warning comes after the child is dealt with: writing it can
+        // block on the terminal.
+        const EXITED: &str = "hl-smi exited and will be restarted";
+        let ended = match self.look(now) {
             Look::Closed => return false,
             Look::Alive => return true,
             Look::Empty => None,
-            Look::Exited(ended) => {
-                warn_throttled("hlsmi.exited", || {
-                    "hl-smi exited and will be restarted".to_string()
-                });
+            Look::Exited(running, ended) => {
+                running.stop(self.label);
+                warn_throttled("hlsmi.exited", || EXITED.to_string());
                 Some(ended)
             }
-            Look::Silent(child, ended) => {
+            Look::Reaped(running, ended) => {
+                running.abandon(self.label);
+                warn_throttled("hlsmi.exited", || EXITED.to_string());
+                Some(ended)
+            }
+            Look::Silent(running, ended) => {
+                running.stop(self.label);
                 warn_throttled("hlsmi.silent", || {
                     "hl-smi stopped reporting devices and will be restarted".to_string()
                 });
-                stop_child(LABEL, child);
                 Some(ended)
             }
         };
@@ -174,8 +230,7 @@ impl Supervisor {
         true
     }
 
-    /// Reap the child if it has exited, and take it out of the slot when it
-    /// has to be replaced.
+    /// Take the child out of the slot when it has to be replaced.
     fn look(&self, now: Instant) -> Look {
         // The store is asked before the slot is locked, so the two locks are
         // never held together.
@@ -184,7 +239,7 @@ impl Supervisor {
         if !slot.running {
             return Look::Closed;
         }
-        let Some(running) = slot.child.as_mut() else {
+        let Some(running) = slot.child.take() else {
             return Look::Empty;
         };
         let ended = Ended {
@@ -195,29 +250,24 @@ impl Supervisor {
             // Data, not a successful start, is what proves the tool works.
             self.gate.clear();
         }
-        // An error means the child was reaped elsewhere. Either way its PID
-        // may be reused from now on, so it leaves the slot and `shutdown`
-        // cannot signal it.
-        if !matches!(running.child.try_wait(), Ok(None)) {
-            let _ = slot.child.take().map(give_up);
-            return Look::Exited(ended);
+        match running.has_exited() {
+            Some(false) => {}
+            Some(true) => return Look::Exited(running, ended),
+            None => return Look::Reaped(running, ended),
         }
-        // A hung child never exits. It gets twice the time after which its
-        // data is stale: a slow start is not a hang.
+        // A hung child never exits.
         let heard_at = last_push.map_or(running.started_at, |at| at.max(running.started_at));
-        if now.saturating_duration_since(heard_at) <= 2 * self.store.stale_after() {
-            return Look::Alive;
+        if now.saturating_duration_since(heard_at) > self.config.silent_after() {
+            return Look::Silent(running, ended);
         }
-        match slot.child.take() {
-            Some(running) => Look::Silent(give_up(running), ended),
-            None => Look::Empty,
-        }
+        slot.child = Some(running);
+        Look::Alive
     }
 
     /// Start hl-smi with a thread reading its output and put it in the slot.
     fn start_child(&self, now: Instant) -> io::Result<()> {
-        // Children that did not die when killed must not pile up.
-        check_unfinished_runs(LABEL)?;
+        // Runs that did not end when killed must not pile up.
+        check_unfinished_runs(self.label)?;
         let mut cmd = (self.command)(&self.config)?;
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -233,10 +283,13 @@ impl Supervisor {
         self.store.clear();
         let mut child = cmd.spawn()?;
         let given_up = Arc::new(AtomicBool::new(false));
-        if let Err(error) = self.start_reader(&mut child, &given_up) {
-            stop_child(LABEL, child);
-            return Err(error);
-        }
+        let reader_done = match self.start_reader(&mut child, &given_up) {
+            Ok(reader_done) => reader_done,
+            Err(error) => {
+                stop_run(self.label, Some(child), Vec::new());
+                return Err(error);
+            }
+        };
 
         let refused = {
             let mut slot = lock(&self.slot);
@@ -244,6 +297,7 @@ impl Supervisor {
                 child,
                 started_at: now,
                 given_up,
+                reader_done,
             };
             if slot.running {
                 slot.child = Some(running);
@@ -254,27 +308,35 @@ impl Supervisor {
         };
         if let Some(running) = refused {
             // Shutdown began while the child was being started.
-            stop_child(LABEL, give_up(running));
+            running.stop(self.label);
         }
         Ok(())
     }
 
-    fn start_reader(&self, child: &mut Child, given_up: &Arc<AtomicBool>) -> io::Result<()> {
+    /// The returned receiver disconnects when the thread ends.
+    fn start_reader(
+        &self,
+        child: &mut Child,
+        given_up: &Arc<AtomicBool>,
+    ) -> io::Result<Receiver<()>> {
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("no stdout"))?;
         let store = Arc::clone(&self.store);
         let given_up = Arc::clone(given_up);
+        let (done, reader_done) = mpsc::channel();
         // Start reader thread with panic catching
         thread::Builder::new()
             .name("hl-smi-reader".to_string())
             .spawn(move || {
+                // Dropped when the thread ends, which is the signal.
+                let _done = done;
                 let _ = panic::catch_unwind(AssertUnwindSafe(|| {
                     Self::reader_thread(stdout, &store, &given_up);
                 }));
             })?;
-        Ok(())
+        Ok(reader_done)
     }
 
     /// Reader thread that processes stdout from hl-smi until it ends or the
@@ -287,7 +349,11 @@ impl Supervisor {
     ) {
         let mut reader = BufReader::new(stdout);
         let mut acc = SnapshotAccumulator::default();
-        while !given_up.load(Ordering::Relaxed) && pump_hlsmi_line(&mut reader, &mut acc, store) {}
+        while pump_hlsmi_line(&mut reader, &mut acc, store, given_up) {
+            if acc.take_pause() {
+                thread::sleep(READER_PAUSE);
+            }
+        }
     }
 }
 
@@ -349,6 +415,7 @@ impl ProcessManager {
             config: self.config.clone(),
             command: Arc::clone(&self.command),
             gate: RetryGate::new(),
+            label: LABEL,
         };
         let interval = Duration::from_secs(self.config.monitor_interval_secs);
         let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
@@ -379,19 +446,12 @@ impl ProcessManager {
         }
 
         // Kill only the process we started
-        if let Some(child) = child {
-            if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: `killpg` takes plain integers. The child leads the
-                // group `pgid` (`process_group(0)` at spawn) and is unreaped,
-                // so the ID cannot have been reused.
-                unsafe {
-                    libc::killpg(pgid, libc::SIGTERM);
-                }
-                // The child is not reaped during the wait: that keeps the
-                // group ID valid for the SIGKILL `stop_child` sends.
-                thread::sleep(TERMINATE_GRACE);
-            }
-            stop_child(LABEL, child);
+        if let Some(running) = child {
+            running.signal_group(libc::SIGTERM);
+            // The child is not reaped during the wait: that keeps the group ID
+            // valid for the SIGKILL that follows.
+            thread::sleep(TERMINATE_GRACE);
+            running.stop(LABEL);
         }
 
         if let Some(handle) = self.monitor_handle.take()
@@ -406,14 +466,14 @@ impl ProcessManager {
     /// Kill the child from the panic hook.
     ///
     /// Uses `try_lock` only: the panicking thread may hold the lock, and
-    /// blocking inside a panic hook would deadlock the process.
+    /// blocking inside a panic hook would deadlock the process. The child is
+    /// left in the slot, where the monitor finds it dead and starts another
+    /// if the panic was caught and the process goes on.
     pub(super) fn kill_child_on_panic(&self) {
-        let child = match self.slot.try_lock() {
-            Ok(mut slot) => close(&mut slot),
-            Err(_) => return,
-        };
-        if let Some(child) = child {
-            let _ = kill_tree_and_reap(child);
+        if let Ok(slot) = self.slot.try_lock()
+            && let Some(running) = &slot.child
+        {
+            running.signal_group(libc::SIGKILL);
         }
     }
 
