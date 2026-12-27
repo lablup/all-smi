@@ -24,19 +24,10 @@
 //! sysctl keys are missing.
 
 use crate::device::common::command_executor::{CommandOptions, execute_command};
+use crate::device::common::constants::macos_tools;
 use crate::device::common::execute_command_default;
 use std::collections::HashMap;
 use std::time::Duration;
-
-/// Absolute paths to the macOS system binaries this module shells out to.
-///
-/// Resolving these through `PATH` would let a writable directory earlier in
-/// `PATH` than `/usr/sbin` substitute a different binary. `sudo` on macOS does
-/// not set `secure_path`, so the invoking user's `PATH` survives into an
-/// elevated process. Both binaries live at fixed, SIP-protected locations, so
-/// naming them outright costs no portability.
-const SYSCTL_BIN: &str = "/usr/sbin/sysctl";
-const SYSTEM_PROFILER_BIN: &str = "/usr/sbin/system_profiler";
 
 /// `system_profiler SPHardwareDataType` legitimately takes roughly half a
 /// second, which does not comfortably fit the shared fast-fail budget (2s on
@@ -103,7 +94,7 @@ impl IntelCpuHardware {
         // `spawn_blocking` worker that Tokio cannot cancel, so a wedged child
         // would strand that worker for the life of the process.
         let stdout = execute_command_default(
-            SYSCTL_BIN,
+            macos_tools::SYSCTL,
             &[
                 "machdep.cpu.brand_string",
                 "hw.packages",
@@ -153,7 +144,7 @@ impl IntelCpuHardware {
         // likelier of the two to wedge: `system_profiler` queries IOKit, which
         // can block on unresponsive hardware.
         let output = execute_command(
-            SYSTEM_PROFILER_BIN,
+            macos_tools::SYSTEM_PROFILER,
             &["SPHardwareDataType"],
             &CommandOptions {
                 timeout: Some(SYSTEM_PROFILER_TIMEOUT),

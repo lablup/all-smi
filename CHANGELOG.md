@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
+- Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
+- Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
+- `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
+- A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
+- EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
 - `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
