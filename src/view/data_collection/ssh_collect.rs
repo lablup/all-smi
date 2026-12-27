@@ -61,15 +61,27 @@ async fn collect_one_host(
     let host_id = target.host_id();
     let failed = |e: &SshClientError| Some((Vec::new(), shared.session_failed(target, e)));
 
-    let cached = shared.with_host(&host_id, |host| {
+    let (cached, lost) = shared.with_host(&host_id, |host| {
+        let mut lost = false;
         if host.session_closed() {
             host.session = None;
             host.latest = None;
+            // A host that delivered data is reconnected at once, also when it
+            // closes the connection after every command: backing off would
+            // hide data that it does deliver. One that never did is failing.
+            lost = !host.delivered;
         }
         let probe_due = host.next_probe_at.is_some_and(|at| at <= Instant::now());
-        host.session.clone().map(|session| (session, probe_due))
+        let cached = host.session.clone().map(|session| (session, probe_due));
+        (cached, lost)
     })?;
+    if lost {
+        return failed(&SshClientError::Protocol(
+            "the server closed the connection".to_string(),
+        ));
+    }
 
+    let survived = cached.is_some();
     let session = match cached {
         Some((session, false)) => session,
         Some((session, true)) => {
@@ -111,7 +123,7 @@ async fn collect_one_host(
         }
     };
 
-    Some(exec_and_parse(shared, target, &session).await)
+    Some(exec_and_parse(shared, target, &session, survived).await)
 }
 
 /// Run `all-smi --version` + optional shim `--version` probes over the
@@ -192,10 +204,13 @@ async fn probe(
     ProbeResult::NotAvailable
 }
 
+/// `survived` tells that the session is from an earlier tick. Until then only
+/// delivered data shows that it works: the server may be about to close it.
 async fn exec_and_parse(
     shared: &SshShared,
     target: &SshTarget,
     session: &SshSession,
+    survived: bool,
 ) -> (Vec<GpuInfo>, ConnectionStatus) {
     let host_id = target.host_id();
     let (transport, probe_inconclusive) = shared
@@ -212,13 +227,18 @@ async fn exec_and_parse(
         SshTransport::NvidiaSmi => NVIDIA_SMI_COMMAND,
         SshTransport::RocmSmi => ROCM_SMI_COMMAND,
         SshTransport::Unsupported => {
-            shared.session_answered(&host_id);
+            if probe_inconclusive {
+                // Nothing is known about the host, not even that it works.
+                status.mark_failure(
+                    "timeout: a version probe did not finish, will probe again".into(),
+                );
+                return (Vec::new(), status);
+            }
+            if survived {
+                shared.session_answered(&host_id);
+            }
             status.mark_success();
-            status.last_error = Some(if probe_inconclusive {
-                "unsupported: a version probe timed out, will probe again".into()
-            } else {
-                "unsupported: no all-smi, nvidia-smi, or rocm-smi".into()
-            });
+            status.last_error = Some("unsupported: no all-smi, nvidia-smi, or rocm-smi".into());
             return (Vec::new(), status);
         }
     };
@@ -233,7 +253,12 @@ async fn exec_and_parse(
             return (Vec::new(), failure);
         }
     };
-    shared.session_answered(&host_id);
+    if output.is_success() {
+        shared.with_host(&host_id, |host| host.delivered = true);
+    }
+    if output.is_success() || survived {
+        shared.session_answered(&host_id);
+    }
 
     if !output.is_success() {
         // A non-zero exit is most often a local issue (missing binary,
@@ -249,8 +274,7 @@ async fn exec_and_parse(
     let hostname = target.hostname();
     let log_truncation = |reported| {
         // Once per session, not on every tick.
-        let logged = shared.with_host(&host_id, |h| std::mem::replace(&mut h.cap_logged, true));
-        if logged == Some(false) {
+        if shared.first_truncation(&host_id) {
             tracing::warn!(
                 host = %hostname,
                 reported,

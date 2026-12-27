@@ -84,6 +84,31 @@ impl Fixture {
         self.strategy.collect_all(INTERVAL).await
     }
 
+    /// For ticks that would hang without the budget.
+    async fn tick_within_10s(&self) -> CollectionData {
+        tokio::time::timeout(Duration::from_secs(10), self.tick())
+            .await
+            .expect("the tick must end at its budget")
+    }
+
+    /// Consecutive failures in the back-off table.
+    fn failures(&self, target: &SshTarget) -> Option<u32> {
+        self.strategy.shared.with_backoff(|b| {
+            b.get(&target.host_id())
+                .map(|entry| entry.consecutive_failures)
+        })
+    }
+
+    async fn wait_for_close(&self, target: &SshTarget) {
+        wait_until("the client notices the close", || {
+            self.strategy
+                .shared
+                .with_host(&target.host_id(), |h| h.session_closed())
+                .unwrap()
+        })
+        .await;
+    }
+
     fn transport(&self, target: &SshTarget) -> SshTransport {
         self.strategy
             .shared
@@ -172,7 +197,8 @@ async fn slow_host_does_not_delay_the_tick() {
     // fast one may need several ticks on a busy machine.
     let deadline = Instant::now() + LONG;
     let data = loop {
-        let data = tokio::time::timeout(LONG, f.tick())
+        // Well below the 15 s after which the command of the slow host fails.
+        let data = tokio::time::timeout(Duration::from_secs(10), f.tick())
             .await
             .expect("the tick must not wait for the slow host");
         if data.connection_statuses[1].is_connected || Instant::now() > deadline {
@@ -194,13 +220,15 @@ async fn slow_host_does_not_delay_the_tick() {
 async fn busy_host_is_not_respawned_and_its_late_sample_is_published() {
     let slow = TestSshServer::start(AuthMode::Accept, held(1)).await;
     let f = fixture(vec![slow.target()], impatient());
+    let snapshots = || slow.requests_of("all-smi snapshot");
+    assert!(f.tick().await.gpu_info.is_empty());
+    wait_until("the first task asks for a snapshot", || snapshots() > 0).await;
     for _ in 0..3 {
-        let data = f.tick().await;
-        assert!(data.gpu_info.is_empty());
+        assert!(f.tick().await.gpu_info.is_empty());
     }
-    wait_until("the first task connects", || slow.accepted() > 0).await;
-    f.tick().await;
-    assert_eq!(slow.accepted(), 1, "a busy host must not get a second task");
+    // A second task would reuse the session, so count commands as well.
+    assert_eq!(snapshots(), 1, "a busy host must not get a second task");
+    assert_eq!(slow.accepted(), 1);
 
     slow.release();
     f.settle().await;
@@ -319,6 +347,8 @@ async fn missing_key_waits_for_the_long_floor() {
     let data = f.tick().await;
     let message = error(&data.connection_statuses[0]);
     assert!(message.starts_with("no-key: "), "{message}");
+    assert!(message.contains(f.identity.path.to_str().unwrap()));
+    assert_eq!(state(&data.connection_statuses[0]), "no-key");
     assert!(message.contains("(next retry in "), "{message}");
 }
 
@@ -356,6 +386,97 @@ async fn sessions_that_break_on_every_command_back_off() {
     assert_eq!(entry, None);
 }
 
+/// The server closes the connection between ticks. Without data from the
+/// host that counts as a failure, whether its probes answered or not.
+#[tokio::test]
+async fn sessions_closed_without_data_back_off() {
+    let hang = |_: &str| ExecReply::Hang;
+    for (name, server) in [
+        (
+            "answers",
+            TestSshServer::start(AuthMode::Accept, bare).await,
+        ),
+        ("hangs", TestSshServer::start(AuthMode::Accept, hang).await),
+        (
+            "command fails",
+            TestSshServer::start(AuthMode::Accept, |cmd| {
+                let status = u32::from(!is_version(cmd));
+                ExecReply::Exit(status, VERSION.to_string())
+            })
+            .await,
+        ),
+    ] {
+        let target = server.target();
+        let timing = SshTiming {
+            probe_timeout: if name == "hangs" {
+                Duration::from_millis(500)
+            } else {
+                LONG
+            },
+            ..patient()
+        };
+        let f = fixture(vec![target.clone()], timing);
+        for round in 1..=BACKOFF_AFTER_FAILURES {
+            f.tick().await;
+            assert_eq!(server.accepted() as u32, round, "{name}");
+            server.close_connections();
+            f.wait_for_close(&target).await;
+            let data = f.tick().await;
+            assert_eq!(state(&data.connection_statuses[0]), "disconnected");
+            assert_eq!(f.failures(&target), Some(round), "{name}");
+        }
+    }
+}
+
+/// A host that serves its data and then closes the connection keeps being
+/// asked: backing off would hide data that it delivers.
+#[tokio::test]
+async fn sessions_closed_after_data_do_not_back_off() {
+    let server = TestSshServer::start(AuthMode::Accept, healthy(1)).await;
+    let target = server.target();
+    let f = fixture(vec![target.clone()], patient());
+    for round in 1..=4 {
+        assert_eq!(f.tick().await.gpu_info.len(), 1);
+        assert_eq!(server.accepted(), round);
+        server.close_connections();
+        f.wait_for_close(&target).await;
+    }
+    assert_eq!(f.failures(&target), None);
+}
+
+/// An unsupported host whose session lives on has a clean history.
+#[tokio::test]
+async fn surviving_unsupported_session_clears_the_history() {
+    let server = TestSshServer::start(AuthMode::Accept, bare).await;
+    let target = server.target();
+    let f = fixture(vec![target.clone()], patient());
+    f.strategy.shared.with_backoff(|b| {
+        b.record_failure(&target.host_id(), Instant::now());
+    });
+    f.tick().await;
+    assert_eq!(f.failures(&target), Some(1), "nothing is proven yet");
+    f.tick().await;
+    assert_eq!(f.failures(&target), None);
+}
+
+#[tokio::test]
+async fn host_whose_probes_time_out_is_not_connected() {
+    let server = TestSshServer::start(AuthMode::Accept, |_| ExecReply::Hang).await;
+    let timing = SshTiming {
+        probe_timeout: Duration::from_millis(500),
+        ..patient()
+    };
+    let f = fixture(vec![server.target()], timing);
+    for _ in 0..2 {
+        let data = f.tick().await;
+        let status = &data.connection_statuses[0];
+        assert!(!status.is_connected);
+        assert_eq!(state(status), "timeout");
+        assert!(error(status).contains("version probe"), "{status:?}");
+    }
+    assert_eq!(server.accepted(), 1, "the session is kept");
+}
+
 /// A lost session must not leave the last good sample on screen.
 #[tokio::test]
 async fn back_off_hides_the_last_healthy_sample() {
@@ -389,8 +510,8 @@ async fn waiting_for_the_semaphore_is_not_a_failure() {
     let f = Fixture { identity, strategy };
     // Take the only permit, so that the host does not get its turn.
     let permit = f.strategy.shared.semaphore.acquire().await.unwrap();
-    f.tick().await;
-    let data = f.tick().await;
+    f.tick_within_10s().await;
+    let data = f.tick_within_10s().await;
     drop(permit);
     let status = &data.connection_statuses[0];
     assert_eq!(state(status), "connecting");
@@ -411,7 +532,7 @@ async fn dropping_the_strategy_releases_waiting_hosts() {
     let f = fixture(vec![server.target()], impatient());
     let shared = Arc::clone(&f.strategy.shared);
     let permits = shared.semaphore.acquire_many(8).await.unwrap();
-    f.tick().await;
+    f.tick_within_10s().await;
     assert_eq!(Arc::strong_count(&shared), 3);
     drop(f);
     wait_until("the waiting task ends", || Arc::strong_count(&shared) == 1).await;
@@ -517,13 +638,7 @@ async fn closed_session_is_dropped() {
     assert!(f.tick().await.connection_statuses[0].is_connected);
     // The server goes away, so the reconnect fails as well.
     drop(server);
-    wait_until("the client notices the close", || {
-        f.strategy
-            .shared
-            .with_host(&target.host_id(), |h| h.session_closed())
-            .unwrap()
-    })
-    .await;
+    f.wait_for_close(&target).await;
     let data = f.tick().await;
     assert!(!data.connection_statuses[0].is_connected);
     assert_eq!(state(&data.connection_statuses[0]), "disconnected");
@@ -536,6 +651,25 @@ async fn ssh_gpu_rows_are_capped() {
     let data = f.tick().await;
     assert_eq!(data.gpu_info.len(), MAX_DEVICES_PER_TYPE);
     assert!(data.connection_statuses[0].is_connected);
+}
+
+#[tokio::test]
+async fn device_cap_is_logged_once_per_session() {
+    let server = TestSshServer::start(AuthMode::Accept, healthy(300)).await;
+    let target = server.target();
+    let id = target.host_id();
+    let f = fixture(vec![target.clone()], patient());
+    f.tick().await;
+    let shared = &f.strategy.shared;
+    assert!(!shared.first_truncation(&id), "the tick has logged it");
+
+    // A new session starts over.
+    server.close_connections();
+    f.wait_for_close(&target).await;
+    server.set_script(healthy(1));
+    f.tick().await;
+    assert!(shared.first_truncation(&id));
+    assert!(!shared.first_truncation(&id));
 }
 
 /// The path the runner drives: `collect`, then `update_state`.

@@ -27,9 +27,6 @@
 //! Reading and writing the file is in `crate::network::known_hosts`,
 //! which evaluates hashed entries and `@revoked` lines. Both verifiers
 //! that use it apply the same rules, in the order given by `judge`.
-//!
-//! Kept in its own file so [`crate::network::ssh_client`] stays under
-//! the 500-line soft limit.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -39,8 +36,81 @@ use async_trait::async_trait;
 use russh::keys::ssh_key;
 
 use crate::network::known_hosts::{KnownHostsMatch, known_hosts_append, known_hosts_lookup};
-use crate::network::ssh_client::{HostKeyRejection, HostKeyVerifier, SshClientError};
+use crate::network::ssh_client::SshClientError;
 use crate::network::ssh_transport::StrictHostKey;
+
+/// Why a host key was rejected. [`Self::as_str`] is the short tag for logs,
+/// `Display` the text shown to the operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HostKeyRejection {
+    /// The key is on an applicable `@revoked` line.
+    Revoked,
+    /// The host is known under another key.
+    Changed,
+    /// The file has entries that might cover the host but cannot be read.
+    UnevaluatedEntries,
+    /// The file does not mention the host.
+    Unknown,
+    /// The `known_hosts` file could not be read.
+    Unreadable,
+    /// The verifier gave no reason.
+    Unspecified,
+}
+
+impl HostKeyRejection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Revoked => "revoked",
+            Self::Changed => "changed",
+            Self::UnevaluatedEntries => "unevaluated-entries",
+            Self::Unknown => "unknown",
+            Self::Unreadable => "unreadable",
+            Self::Unspecified => "unspecified",
+        }
+    }
+}
+
+impl std::fmt::Display for HostKeyRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Revoked => "key is revoked",
+            Self::Changed => "key has changed",
+            Self::UnevaluatedEntries => "known_hosts entry cannot be read",
+            Self::Unknown => "host is not in known_hosts",
+            Self::Unreadable => "known_hosts could not be read",
+            Self::Unspecified => "refused by the host-key policy",
+        })
+    }
+}
+
+/// Trait implemented by the three host-key verification policies.
+#[async_trait]
+pub trait HostKeyVerifier: Send + Sync + 'static {
+    /// Called once with the server's public key at handshake time.
+    ///
+    /// Returns `Ok(true)` to accept, `Ok(false)` to reject. The `host`
+    /// / `port` arguments identify the target so the `accept-new`
+    /// implementation can key its known_hosts entry correctly.
+    async fn verify(
+        &self,
+        host: &str,
+        port: u16,
+        key: &ssh_key::PublicKey,
+    ) -> Result<bool, SshClientError>;
+
+    /// Like [`Self::verify`], but names the reason for a rejection:
+    /// `Ok(None)` accepts the key. [`SshSession::connect`](crate::network::ssh_client::SshSession::connect) calls this one.
+    async fn rejection(
+        &self,
+        host: &str,
+        port: u16,
+        key: &ssh_key::PublicKey,
+    ) -> Result<Option<HostKeyRejection>, SshClientError> {
+        let accepted = self.verify(host, port, key).await?;
+        Ok((!accepted).then_some(HostKeyRejection::Unspecified))
+    }
+}
 
 /// What the `known_hosts` file decides about a presented key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

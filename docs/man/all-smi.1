@@ -574,6 +574,18 @@ here. Environment variables such as \fBRUST_LOG\fR are set for the service
 through the \fBEnvironment\fR value (\fBREG_MULTI_SZ\fR) under
 \fIHKLM\\SYSTEM\\CurrentControlSet\\Services\\all\-smi\fR.
 .PP
+.B service install
+gives \fI%PROGRAMDATA%\\all\-smi\fR and its \fIlogs\fR subdirectory their own
+permissions: Users can read the former and have no access to the latter. An
+existing directory that is a junction, is not owned by the system or
+Administrators, or whose permissions another account can change is refused and
+nothing is registered. The service ignores a configuration file, log directory,
+or \fB[energy] wal_path\fR that another account owns or can write to. If it uses
+the defaults and writes no log file, run the install from an elevated prompt to
+see which path was refused. Re\-run
+.B all\-smi service install
+once after upgrading from an earlier release.
+.PP
 Because stdout is void under the Service Control Manager, the service logs to
 \fI%PROGRAMDATA%\\all\-smi\\logs\\all\-smi.<date>.log\fR, rotated daily and
 pruned to the last 14 files. The default level is \fBinfo\fR.
@@ -848,6 +860,8 @@ If the file cannot be opened, API mode keeps counting in memory, logs a
 warning, and tries again every minute and at shutdown. If it cannot be read
 at startup, the counters start from zero until the next restart, and the
 recorded totals stay in the file.
+On Unix a \fI.lock\fR file next to it marks it as in use. A second instance on
+the same file starts from the recorded totals and does not persist its own.
 See
 .B ENERGY ACCOUNTING
 below for the \fBALL_SMI_ENERGY_WAL_PATH\fR / \fBALL_SMI_ENERGY_NO_WAL\fR

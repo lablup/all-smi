@@ -55,6 +55,48 @@ use crate::view::view_cache::ViewCache;
 /// Rows of the disconnection notice that may hold the cause.
 const MAX_CAUSE_ROWS: usize = 4;
 
+/// The host of the selected tab, when it is an SSH host without devices to
+/// draw: one that is not connected, or connected but without a usable tool.
+/// SSH mode does not go through `render_remote_devices` by default, so this
+/// is checked ahead of the choice of pipeline.
+fn ssh_host_with_notice(snapshot: &RenderSnapshot) -> Option<(&str, &ConnectionStatus)> {
+    let host = snapshot.tabs.get(snapshot.current_tab)?;
+    let status = snapshot.heavy.connection_status.get(host)?;
+    let notice = !status.is_connected || status.last_error.is_some();
+    (status.url.starts_with("ssh://") && notice).then_some((host, status))
+}
+
+/// Break `text` at spaces into at most `max_rows` rows of `width` characters.
+/// A word longer than a row is split.
+fn wrap_words(text: &str, width: usize, max_rows: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = vec![String::new()];
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let word: Vec<char> = word.chars().collect();
+        for (i, part) in word.chunks(width).enumerate() {
+            if used > 0 && (i > 0 || used + 1 + part.len() > width) {
+                rows.push(String::new());
+                used = 0;
+            }
+            if let Some(row) = rows.last_mut() {
+                if used > 0 {
+                    row.push(' ');
+                    used += 1;
+                }
+                row.extend(part);
+                used += part.len();
+            }
+        }
+        if rows.len() > max_rows {
+            break;
+        }
+    }
+    rows.truncate(max_rows);
+    rows.retain(|row| !row.is_empty());
+    rows
+}
+
 /// Stateless frame renderer that operates on a `RenderSnapshot`.
 ///
 /// This struct holds no mutable state of its own. Each method takes an
@@ -283,7 +325,10 @@ impl FrameRenderer {
         Self::render_gpu_section(&mut buffer, snapshot, args, cols, rows, cache);
 
         // Render other device information based on mode
-        let visible_process_rows = if render_remote_devices {
+        let visible_process_rows = if let Some((host, status)) = ssh_host_with_notice(snapshot) {
+            Self::render_disconnection_notification(&mut buffer, host, width, Some(status));
+            0
+        } else if render_remote_devices {
             Self::render_remote_devices(&mut buffer, snapshot, args, width, cache);
             0
         } else {
@@ -585,13 +630,7 @@ impl FrameRenderer {
             };
 
         if !is_connected {
-            let status = snapshot.heavy.connection_status.get(current_hostname);
-            Self::render_disconnection_notification(
-                buffer,
-                current_hostname,
-                width,
-                status.filter(|s| s.url.starts_with("ssh://")),
-            );
+            Self::render_disconnection_notification(buffer, current_hostname, width, None);
             return;
         }
 
@@ -697,48 +736,46 @@ impl FrameRenderer {
         let margin = width.saturating_sub(box_width) / 2;
         let margin_str = " ".repeat(margin);
 
+        let state = ssh_status.map(|s| (s.is_connected, s.connection_state.as_deref()));
+        let (title, accent, no_cause) = match state {
+            Some((true, _)) => ("NO DEVICE DATA", Color::Yellow, ""),
+            Some((_, Some("connecting"))) => {
+                ("CONNECTING", Color::Yellow, "Waiting for the first result")
+            }
+            _ => (
+                "CONNECTION LOST",
+                Color::Red,
+                "Unable to retrieve node information",
+            ),
+        };
+
         // Top border
         write!(buffer, "{margin_str}").unwrap();
-        print_colored_text(buffer, "\u{250c}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{250c}", accent, None, None);
         print_colored_text(
             buffer,
             &"\u{2500}".repeat(box_width.saturating_sub(2)),
-            Color::Red,
+            accent,
             None,
             None,
         );
-        print_colored_text(buffer, "\u{2510}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2510}", accent, None, None);
         writeln!(buffer).unwrap();
 
         // Inner width available for text content (between "| " and " |")
         let inner_width = box_width.saturating_sub(4);
 
         // Content rows: title, blank, hostname, status or cause, blank
-        let connecting =
-            ssh_status.is_some_and(|s| s.connection_state.as_deref() == Some("connecting"));
-        let title = if connecting {
-            "CONNECTING"
-        } else {
-            "CONNECTION LOST"
-        };
         let node = format!("Node: {hostname}");
         // `mark_failure` has made the text safe to print.
-        let cause: Vec<char> = ssh_status
+        let cause = ssh_status
             .and_then(|s| s.last_error.as_deref())
-            .map(|e| e.chars().collect())
+            .map(|e| wrap_words(e, inner_width, MAX_CAUSE_ROWS))
             .unwrap_or_default();
-        let cause: Vec<String> = cause
-            .chunks(inner_width.max(1))
-            .take(MAX_CAUSE_ROWS)
-            .map(|row| row.iter().collect::<String>().trim().to_string())
-            .collect();
-        let mut rows: Vec<(&str, Color)> = vec![
-            (title, Color::Red),
-            ("", Color::White),
-            (&node, Color::Yellow),
-        ];
+        let mut rows: Vec<(&str, Color)> =
+            vec![(title, accent), ("", Color::White), (&node, Color::Yellow)];
         if cause.is_empty() {
-            rows.push(("Unable to retrieve node information", Color::DarkGrey));
+            rows.push((no_cause, Color::DarkGrey));
         }
         rows.extend(cause.iter().map(|row| (row.as_str(), Color::White)));
         rows.push(("", Color::White));
@@ -746,7 +783,7 @@ impl FrameRenderer {
             write!(buffer, "{margin_str}").unwrap();
             if text.is_empty() {
                 // Empty row
-                print_colored_text(buffer, "\u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, "\u{2502}", accent, None, None);
                 print_colored_text(
                     buffer,
                     &" ".repeat(box_width.saturating_sub(2)),
@@ -754,7 +791,7 @@ impl FrameRenderer {
                     None,
                     None,
                 );
-                print_colored_text(buffer, "\u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, "\u{2502}", accent, None, None);
             } else {
                 // Truncate text if it exceeds available inner width
                 let display_text: Cow<'_, str> = if text.chars().count() > inner_width {
@@ -765,26 +802,26 @@ impl FrameRenderer {
                 let text_width = display_text.chars().count();
                 let pad_left = inner_width.saturating_sub(text_width) / 2;
                 let pad_right = inner_width.saturating_sub(pad_left + text_width);
-                print_colored_text(buffer, "\u{2502} ", Color::Red, None, None);
+                print_colored_text(buffer, "\u{2502} ", accent, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_left), Color::White, None, None);
                 print_colored_text(buffer, &display_text, color, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_right), Color::White, None, None);
-                print_colored_text(buffer, " \u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, " \u{2502}", accent, None, None);
             }
             writeln!(buffer).unwrap();
         }
 
         // Bottom border
         write!(buffer, "{margin_str}").unwrap();
-        print_colored_text(buffer, "\u{2514}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2514}", accent, None, None);
         print_colored_text(
             buffer,
             &"\u{2500}".repeat(box_width.saturating_sub(2)),
-            Color::Red,
+            accent,
             None,
             None,
         );
-        print_colored_text(buffer, "\u{2518}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2518}", accent, None, None);
         writeln!(buffer).unwrap();
     }
 
@@ -1464,7 +1501,44 @@ mod tests {
         status.connection_state = Some("connecting".into());
         let output = render(&status);
         assert!(output.contains("CONNECTING"));
+        assert!(output.contains("Waiting for the first result"));
         assert!(!output.contains("CONNECTION LOST"));
+        assert!(!output.contains("Unable to retrieve"));
+    }
+
+    #[test]
+    fn wrap_words_breaks_at_spaces_and_splits_long_words() {
+        assert_eq!(wrap_words("ab cd ef", 5, 4), ["ab cd", "ef"]);
+        assert_eq!(wrap_words("a bcdefgh i", 3, 9), ["a", "bcd", "efg", "h i"]);
+        assert_eq!(wrap_words("a b c d", 1, 2), ["a", "b"]);
+        assert!(wrap_words("", 5, 4).is_empty());
+    }
+
+    #[test]
+    fn tab_of_an_ssh_host_without_devices_says_why() {
+        let host = "a@b:22".to_string();
+        let mut status = ConnectionStatus::new(host.clone(), "ssh://a@b".into());
+        let render = |status: &ConnectionStatus| {
+            let mut state = AppState::new();
+            state.is_local_mode = false;
+            state.loading = false;
+            state.tabs = vec!["All".into(), host.clone()];
+            state.current_tab = 1;
+            state.connection_status.insert(host.clone(), status.clone());
+            let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+            let mut args = make_local_args();
+            args.ssh = Some("a@b".into());
+            FrameRenderer::render_main(&snapshot, &args, 100, 40, None).0
+        };
+        status.mark_success();
+        assert!(!render(&status).contains("NO DEVICE DATA"));
+        status.last_error = Some("unsupported: no all-smi, nvidia-smi, or rocm-smi".into());
+        let output = render(&status);
+        assert!(output.contains("NO DEVICE DATA"), "{output}");
+        assert!(output.contains("unsupported: no all-smi, nvidia-smi, or rocm-smi"));
+        status.mark_failure("timeout: a version probe did not finish".into());
+        let output = render(&status);
+        assert!(output.contains("timeout: a version probe did not finish"));
     }
 
     #[test]

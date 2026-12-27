@@ -133,15 +133,15 @@ Security notes:
 
 ### Slow and failing hosts
 
-Each update waits at most 4 seconds for the hosts and then shows the latest result of each, so one slow host does not delay the others. The chip next to a tab shows the transport of a connected host and otherwise its state. Select the tab to see the error.
+Each update waits at most 4 seconds for the hosts and then shows the latest result of each, so one slow host does not delay the others. The chip next to a tab shows the transport of a connected host and otherwise its state. Select the tab to see the error. The tab of an `unsupported` host says which tools were not found.
 
 - `connecting`: no result yet.
-- `timeout`: the connect or a command hit its limit, or a running host gave no result for 30 seconds (or two update intervals, when that is longer).
+- `timeout`: the connect, a command, or a version probe hit its limit, or a running host gave no result for 30 seconds (or two update intervals, when that is longer).
 - `disconnected`: the connection failed for another reason, or a command failed.
 - `backing-off`: after two failures in a row all-smi waits before it connects again, from 2 seconds up to 60 seconds. The message includes the last error.
-- `auth-failed`, `host-key-rejected`: retrying does not fix these, so the next attempt is at least 5 minutes later. The same holds when no usable private key is found. Restart `view` to retry at once after correcting the cause.
+- `auth-failed`, `host-key-rejected`, `no-key` (no usable private key found): retrying does not fix these, so the next attempt is at least 5 minutes later. Restart `view` to retry at once after correcting the cause.
 
-At most 256 devices per host are shown.
+A target given more than once gets one tab and one connection.
 
 ### Host key verification
 

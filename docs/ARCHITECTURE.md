@@ -895,6 +895,7 @@ See the [service guide](services.md) for installation and operating procedures. 
 - User-scope units omit account/group directives and namespace-dependent hardening that an unprivileged service manager cannot set up. `ProtectHome` is also omitted so a user's own config remains readable.
 - LaunchAgents omit `UserName`, `GroupName`, and `InitGroups`; those belong to system-scope jobs. A custom macOS service account uses its primary group rather than assuming an eponymous group exists.
 - The systemd unit provides `/run/all-smi` for a reachable Unix socket because `PrivateTmp` isolates `/tmp` in system scope.
+- The Windows service trusts only files and directories that are not reparse points, are owned by LocalSystem, Administrators, or TrustedInstaller, and that no other account can change (`src/service_cmd/win_acl.rs`). `service install` creates or repairs the data directory before it registers the service, and the service host applies the check to its config file, log directory, and `energy.wal_path`. The service's own account may additionally write to the logs and the WAL.
 
 ### TUI input and export safeguards
 

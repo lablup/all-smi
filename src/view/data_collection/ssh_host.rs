@@ -99,7 +99,9 @@ pub(super) struct HostState {
     pub(super) latest: Option<HostSample>,
     last_failure: Option<HostFailure>,
     /// The device cap was already logged for this session.
-    pub(super) cap_logged: bool,
+    cap_logged: bool,
+    /// A collection command has succeeded in this session.
+    pub(super) delivered: bool,
 }
 
 impl HostState {
@@ -113,6 +115,7 @@ impl HostState {
             latest: None,
             last_failure: None,
             cap_logged: false,
+            delivered: false,
         }
     }
 
@@ -203,11 +206,14 @@ impl SshShared {
     /// is a new task.
     pub(super) fn claim(self: &Arc<Self>, target: &SshTarget, now: Instant) -> Claim {
         let host_id = target.host_id();
-        let pending = self.with_backoff(|table| table.pending_backoff(&host_id, now));
         self.with_host(&host_id, |host| {
             if host.busy {
                 return Claim::Busy;
             }
+            // Read under the host lock and after the busy check: a task that
+            // has just failed and ended has recorded its failure by now. This
+            // is the only place that holds both locks.
+            let pending = self.with_backoff(|table| table.pending_backoff(&host_id, now));
             if let (None, Some((remaining, failures))) = (&host.session, pending) {
                 return Claim::BackingOff {
                     retry_at: now + remaining,
@@ -321,9 +327,15 @@ impl SshShared {
         status
     }
 
-    /// The session answered. This clears the failure history, and a mere
-    /// connect does not: a host that accepts the login and then drops every
-    /// command would otherwise get a login on every tick.
+    /// Whether this is the first truncated device list of the session.
+    pub(super) fn first_truncation(&self, host_id: &str) -> bool {
+        self.with_host(host_id, |h| !std::mem::replace(&mut h.cap_logged, true))
+            .unwrap_or(false)
+    }
+
+    /// The session works, so clear the failure history. A mere connect is
+    /// not enough: a host that accepts the login and then drops the
+    /// connection would otherwise get a login on every tick.
     pub(super) fn session_answered(&self, host_id: &str) {
         self.with_backoff(|table| table.record_success(host_id));
         self.with_host(host_id, |host| host.last_failure = None);
@@ -349,6 +361,7 @@ impl SshShared {
             if let Some(session) = new_session {
                 host.session = Some(session.clone());
                 host.cap_logged = false;
+                host.delivered = false;
             }
             host.probe_inconclusive = report.inconclusive;
             host.next_probe_at = (host.transport == SshTransport::Unsupported

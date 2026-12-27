@@ -398,3 +398,80 @@ fn malformed_toml_returns_parse_error() {
         "malformed TOML must return ConfigError::Parse, got {result:?}"
     );
 }
+
+#[test]
+fn load_with_skips_untrusted_candidates_and_warns() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing.toml");
+    let rejected = tmp.path().join("rejected.toml");
+    let accepted = tmp.path().join("accepted.toml");
+    std::fs::write(&rejected, "[api]\nport = 19191\n").unwrap();
+    std::fs::write(&accepted, "[api]\nport = 19292\n").unwrap();
+    let trust = |path: &Path| {
+        assert_ne!(path, missing, "only existing candidates are checked");
+        if path == rejected {
+            Err("not yours".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let expected = format!(
+        "{IGNORED_CANDIDATE_PREFIX}{}: not yours",
+        rejected.display()
+    );
+
+    // The search goes on to the next candidate.
+    let candidates = vec![missing.clone(), rejected.clone(), accepted.clone()];
+    let outcome = load_from(None, candidates, &trust).unwrap();
+    assert_eq!(outcome.settings.api.port, 19292);
+    assert_eq!(outcome.settings.source_path, Some(accepted));
+    assert_eq!(outcome.warnings, std::slice::from_ref(&expected));
+
+    // With nothing left, the defaults apply.
+    let outcome = load_from(None, vec![missing.clone(), rejected.clone()], &trust).unwrap();
+    assert_eq!(outcome.settings.api.port, Settings::default().api.port);
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings, [expected]);
+}
+
+#[test]
+fn load_with_never_filters_an_explicit_path() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("explicit.toml");
+    std::fs::write(&path, "[api]\nport = 19191\n").unwrap();
+
+    let outcome = load_with(Some(&path), &|_| Err("rejected".to_string())).unwrap();
+
+    assert_eq!(outcome.settings.api.port, 19191);
+    assert_eq!(outcome.settings.source_path, Some(path));
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+}
+
+#[test]
+fn an_unreadable_file_is_told_apart_from_one_that_vanished() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Not UTF-8, so it exists but cannot be read as a config.
+    let unreadable = tmp.path().join("unreadable.toml");
+    std::fs::write(&unreadable, [0xff, 0xfe]).unwrap();
+    let outcome = load_from(None, vec![unreadable], &|_| Ok(())).unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].starts_with(UNREADABLE_PREFIX));
+
+    let vanishing = tmp.path().join("vanishing.toml");
+    std::fs::write(&vanishing, "").unwrap();
+    let outcome = load_from(None, vec![vanishing], &|path| {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].contains("disappeared"));
+}

@@ -24,6 +24,8 @@ mod scrape_task;
 pub mod ssh_client;
 pub mod ssh_decision;
 pub mod ssh_host_key;
+mod ssh_identity;
+mod ssh_owned_stream;
 pub mod ssh_target;
 #[cfg(test)]
 pub(crate) mod ssh_test_server;

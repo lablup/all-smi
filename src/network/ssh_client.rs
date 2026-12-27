@@ -28,26 +28,30 @@
 //! 3. `~/.ssh/id_ed25519`
 //! 4. `~/.ssh/id_rsa`
 //!
-//! NOTE: SSH agent forwarding is not attempted in this initial cut;
-//! russh supports agent auth through `Handle::authenticate_publickey_with`
-//! with an `AgentClient` signer, but it requires a running agent.
-//! Detection is deferred until we add agent support in a follow-up. Password auth is intentionally unsupported.
+//! NOTE: agent authentication is not implemented yet. russh supports it
+//! through `Handle::authenticate_publickey_with` with an `AgentClient`.
+//! Password auth is intentionally unsupported.
 //!
-//! Host-key policy: the supplied [`HostKeyVerifier`] receives the
-//! server's public key on every connect and returns `Ok(true)` /
-//! `Ok(false)`. Three built-in verifiers are shipped, one per policy
-//! (see [`StrictHostKey`](crate::network::ssh_transport::StrictHostKey)).
+//! Host-key policy: the [`HostKeyVerifier`] receives the server's
+//! public key on every connect. Three built-in ones are shipped, one per
+//! policy (see [`StrictHostKey`](crate::network::ssh_transport::StrictHostKey)).
 
-use std::path::{Path, PathBuf};
+use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use russh::client::{self, AuthResult, Handle};
-use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key, ssh_key};
+use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 
+use crate::network::ssh_identity::load_identity;
+use crate::network::ssh_owned_stream::OwnedStream;
 use crate::network::ssh_target::SshTarget;
+
+pub use crate::network::ssh_host_key::{HostKeyRejection, HostKeyVerifier};
 
 /// Hard ceiling on the size of a single command's stdout we are
 /// willing to buffer. Prevents a misbehaving remote from forcing the
@@ -115,79 +119,6 @@ impl SshClientError {
     }
 }
 
-/// Why a host key was rejected. [`Self::as_str`] is the short tag for logs,
-/// `Display` the text shown to the operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum HostKeyRejection {
-    /// The key is on an applicable `@revoked` line.
-    Revoked,
-    /// The host is known under another key.
-    Changed,
-    /// The file has entries that might cover the host but cannot be read.
-    UnevaluatedEntries,
-    /// The file does not mention the host.
-    Unknown,
-    /// The `known_hosts` file could not be read.
-    Unreadable,
-    /// The verifier gave no reason.
-    Unspecified,
-}
-
-impl HostKeyRejection {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Revoked => "revoked",
-            Self::Changed => "changed",
-            Self::UnevaluatedEntries => "unevaluated-entries",
-            Self::Unknown => "unknown",
-            Self::Unreadable => "unreadable",
-            Self::Unspecified => "unspecified",
-        }
-    }
-}
-
-impl std::fmt::Display for HostKeyRejection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Revoked => "key is revoked",
-            Self::Changed => "key has changed",
-            Self::UnevaluatedEntries => "known_hosts entry cannot be read",
-            Self::Unknown => "host is not in known_hosts",
-            Self::Unreadable => "known_hosts could not be read",
-            Self::Unspecified => "refused by the host-key policy",
-        })
-    }
-}
-
-/// Trait implemented by the three host-key verification policies.
-#[async_trait]
-pub trait HostKeyVerifier: Send + Sync + 'static {
-    /// Called once with the server's public key at handshake time.
-    ///
-    /// Returns `Ok(true)` to accept, `Ok(false)` to reject. The `host`
-    /// / `port` arguments identify the target so the `accept-new`
-    /// implementation can key its known_hosts entry correctly.
-    async fn verify(
-        &self,
-        host: &str,
-        port: u16,
-        key: &ssh_key::PublicKey,
-    ) -> Result<bool, SshClientError>;
-
-    /// Like [`Self::verify`], but names the reason for a rejection:
-    /// `Ok(None)` accepts the key. [`SshSession::connect`] calls this one.
-    async fn rejection(
-        &self,
-        host: &str,
-        port: u16,
-        key: &ssh_key::PublicKey,
-    ) -> Result<Option<HostKeyRejection>, SshClientError> {
-        let accepted = self.verify(host, port, key).await?;
-        Ok((!accepted).then_some(HostKeyRejection::Unspecified))
-    }
-}
-
 /// Convenience holder passed to [`SshSession::connect`].
 ///
 /// Host-key policy is not part of the params: the verification decision is
@@ -222,8 +153,15 @@ impl Default for ConnectParams {
 /// independent SSH channels via russh's built-in channel machinery.
 #[derive(Clone)]
 pub struct SshSession {
-    inner: Arc<Handle<RusshClient>>,
+    inner: Arc<Connection>,
     target: SshTarget,
+}
+
+struct Connection {
+    handle: Handle<RusshClient>,
+    /// Closes the socket when the last clone of the session is dropped; see
+    /// [`OwnedStream`].
+    _owner: oneshot::Sender<Infallible>,
 }
 
 /// russh client handler. Every incoming message is dispatched through
@@ -301,17 +239,8 @@ impl SshSession {
         let host = target.host.clone();
         let port = target.port;
 
-        // Resolve the key to use. We prefer the explicit path; else
-        // probe the conventional defaults in ~/.ssh.
-        let key_path = resolve_key_path(params.explicit_key.as_deref())
-            .ok_or_else(|| SshClientError::NoUsableKey(default_key_probe_paths()))?;
-
-        let key_pair = load_secret_key(&key_path, None).map_err(|e| {
-            SshClientError::Protocol(format!(
-                "failed to load private key {}: {e}",
-                key_path.display()
-            ))
-        })?;
+        // Local file reads, so they are outside the timeout.
+        let key_pair = load_identity(params.explicit_key.as_deref())?;
 
         let rejection = Arc::new(OnceLock::new());
         let handler = RusshClient {
@@ -322,7 +251,15 @@ impl SshSession {
         };
 
         let handshake = async {
-            let mut session = client::connect(Arc::new(config), (host.as_str(), port), handler)
+            let socket = TcpStream::connect((host.as_str(), port)).await?;
+            if config.nodelay
+                && let Err(e) = socket.set_nodelay(true)
+            {
+                tracing::warn!(error = %e, "could not set TCP_NODELAY");
+            }
+            // Dropped with this future on a timeout, which ends russh's task.
+            let (owner, stream) = OwnedStream::new(socket);
+            let mut session = client::connect_stream(Arc::new(config), stream, handler)
                 .await
                 .map_err(|e| match (e, rejection.get()) {
                     (russh::Error::UnknownKey, Some(reason)) => SshClientError::HostKeyRejected {
@@ -354,14 +291,17 @@ impl SshSession {
             {
                 return Err(auth_failure(session, remaining_methods.is_empty(), &target).await);
             }
-            Ok(session)
+            Ok(Connection {
+                handle: session,
+                _owner: owner,
+            })
         };
 
         match tokio::time::timeout(params.connect_timeout, handshake).await {
             Err(_) => Err(SshClientError::ConnectTimeout(params.connect_timeout)),
             Ok(Err(e)) => Err(e),
-            Ok(Ok(session)) => Ok(Self {
-                inner: Arc::new(session),
+            Ok(Ok(connection)) => Ok(Self {
+                inner: Arc::new(connection),
                 target,
             }),
         }
@@ -370,7 +310,7 @@ impl SshSession {
     /// True when the connection is gone, whether the peer closed it or
     /// russh's keep-alive gave up on it.
     pub fn is_closed(&self) -> bool {
-        self.inner.is_closed()
+        self.inner.handle.is_closed()
     }
 
     /// Execute a command on a fresh channel and collect stdout / exit
@@ -389,8 +329,16 @@ impl SshSession {
         // and Send + Sync; channel_open_session takes `&self` and
         // is safe to call concurrently. No external lock needed.
         let mut channel =
-            match tokio::time::timeout_at(deadline, self.inner.channel_open_session()).await {
-                Err(_) => return Err(SshClientError::ExecTimeout(timeout)),
+            match tokio::time::timeout_at(deadline, self.inner.handle.channel_open_session()).await
+            {
+                // A channel that is confirmed later would stay open, because
+                // only russh knows about it. Report a broken session, not a
+                // slow command, so that the caller drops the connection.
+                Err(_) => {
+                    return Err(SshClientError::Protocol(format!(
+                        "the server did not open a channel within {timeout:?}"
+                    )));
+                }
                 Ok(opened) => opened.map_err(|e| self.map_error(e))?,
             };
         let result = match tokio::time::timeout_at(deadline, self.run(&mut channel, command)).await
@@ -510,14 +458,11 @@ async fn auth_failure(
 ) -> SshClientError {
     if no_methods_left {
         match session.await {
-            // The server did answer, and offers no other method.
-            Err(russh::Error::NoAuthMethod) => {}
+            // The server did answer: it offers no other method, or it sent
+            // SSH_MSG_DISCONNECT, the only case in which russh returns `Ok`.
+            Err(russh::Error::NoAuthMethod) | Ok(()) => {}
+            // The connection closed without a word (`Disconnect`), or broke.
             Err(e) => return map_russh_error(e, &target.host, target.port),
-            Ok(()) => {
-                return SshClientError::Protocol(
-                    "connection closed during authentication".to_string(),
-                );
-            }
         }
     }
     SshClientError::AuthFailed {
@@ -547,39 +492,6 @@ fn map_russh_error(err: russh::Error, host: &str, port: u16) -> SshClientError {
         },
         other => SshClientError::Protocol(format!("{other:?}")),
     }
-}
-
-fn resolve_key_path(explicit: Option<&Path>) -> Option<PathBuf> {
-    if let Some(p) = explicit {
-        let expanded = crate::common::paths::expand_tilde(p);
-        if expanded.exists() {
-            return Some(expanded);
-        }
-        // Explicit paths must exist; returning None here causes
-        // [`NoUsableKey`] to surface.
-        return None;
-    }
-    key_probe_paths()
-        .into_iter()
-        .find(|candidate| candidate.exists())
-}
-
-fn key_probe_paths() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        out.push(home.join(".ssh").join("id_ed25519"));
-        out.push(home.join(".ssh").join("id_ecdsa"));
-        out.push(home.join(".ssh").join("id_rsa"));
-    }
-    out
-}
-
-fn default_key_probe_paths() -> String {
-    key_probe_paths()
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 #[cfg(test)]

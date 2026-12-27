@@ -20,8 +20,8 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use russh::keys::ssh_key::LineEnding;
@@ -42,6 +42,8 @@ pub(crate) enum AuthMode {
     Stall,
     /// Close the connection instead of answering.
     Close,
+    /// Answer with `SSH_MSG_DISCONNECT`.
+    Disconnect,
 }
 
 /// How the server answers one command.
@@ -64,7 +66,13 @@ struct Shared {
     accepted: AtomicUsize,
     auth_attempts: AtomicUsize,
     closed_channels: AtomicUsize,
+    /// Every command that was requested.
+    commands: Mutex<Vec<String>>,
+    /// Do not answer requests to open a channel.
+    hold_channels: AtomicBool,
     released: watch::Sender<bool>,
+    /// Bumped to close every open connection.
+    kill: watch::Sender<u64>,
 }
 
 pub(crate) struct TestSshServer {
@@ -129,7 +137,10 @@ impl TestSshServer {
             accepted: AtomicUsize::new(0),
             auth_attempts: AtomicUsize::new(0),
             closed_channels: AtomicUsize::new(0),
+            commands: Mutex::new(Vec::new()),
+            hold_channels: AtomicBool::new(false),
             released: watch::Sender::new(false),
+            kill: watch::Sender::new(0),
         });
         let for_task = Arc::clone(&shared);
         let accept_task = tokio::spawn(async move {
@@ -137,11 +148,17 @@ impl TestSshServer {
             let mut connections = JoinSet::new();
             while let Ok((socket, _)) = listener.accept().await {
                 for_task.accepted.fetch_add(1, Ordering::SeqCst);
-                let handler = Connection(Arc::clone(&for_task));
+                let handle = Arc::new(OnceLock::new());
+                let handler = Connection(Arc::clone(&for_task), Arc::clone(&handle));
                 let config = Arc::clone(&config);
+                let mut kill = for_task.kill.subscribe();
                 connections.spawn(async move {
-                    if let Ok((_, session)) = server::start_stream(config, socket, handler).await {
-                        let _ = session.await;
+                    if let Ok((h, session)) = server::start_stream(config, socket, handler).await {
+                        let _ = handle.set(h);
+                        tokio::select! {
+                            _ = session => {}
+                            _ = kill.changed() => {}
+                        }
                     }
                 });
             }
@@ -176,6 +193,17 @@ impl TestSshServer {
         self.shared.closed_channels.load(Ordering::SeqCst)
     }
 
+    /// How often `command` was requested so far.
+    pub(crate) fn requests_of(&self, command: &str) -> usize {
+        let commands = self.shared.commands.lock().unwrap();
+        commands.iter().filter(|c| c.starts_with(command)).count()
+    }
+
+    /// Leave requests to open a channel unanswered from now on.
+    pub(crate) fn hold_channels(&self) {
+        self.shared.hold_channels.store(true, Ordering::SeqCst);
+    }
+
     /// Replace the command script.
     pub(crate) fn set_script(&self, script: impl Fn(&str) -> ExecReply + Send + Sync + 'static) {
         *self.shared.script.lock().unwrap() = Arc::new(script);
@@ -184,6 +212,11 @@ impl TestSshServer {
     /// Let every `AfterRelease` reply go out, now and later.
     pub(crate) fn release(&self) {
         self.shared.released.send_replace(true);
+    }
+
+    /// Close every open connection.
+    pub(crate) fn close_connections(&self) {
+        self.shared.kill.send_modify(|n| *n += 1);
     }
 }
 
@@ -208,7 +241,7 @@ pub(crate) async fn wait_until(what: &str, mut condition: impl FnMut() -> bool) 
     }
 }
 
-struct Connection(Arc<Shared>);
+struct Connection(Arc<Shared>, Arc<OnceLock<server::Handle>>);
 
 impl server::Handler for Connection {
     type Error = russh::Error;
@@ -224,6 +257,15 @@ impl server::Handler for Connection {
             AuthMode::Reject => Ok(Auth::reject()),
             AuthMode::Stall => std::future::pending().await,
             AuthMode::Close => Err(russh::Error::Disconnect),
+            AuthMode::Disconnect => {
+                // Queued here, and sent before the next client packet is read.
+                let handle = self.1.get().unwrap();
+                let reason = russh::Disconnect::NoMoreAuthMethodsAvailable;
+                let _ = handle
+                    .disconnect(reason, "too many failures".into(), String::new())
+                    .await;
+                Ok(Auth::Accept)
+            }
         }
     }
 
@@ -241,6 +283,14 @@ impl server::Handler for Connection {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.0.hold_channels.load(Ordering::SeqCst) {
+            // Dropping `reply` would reject the channel.
+            tokio::spawn(async move {
+                let _held = reply;
+                std::future::pending::<()>().await;
+            });
+            return Ok(());
+        }
         reply.accept().await;
         Ok(())
     }
@@ -260,8 +310,10 @@ impl server::Handler for Connection {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        let command = String::from_utf8_lossy(data).into_owned();
+        self.0.commands.lock().unwrap().push(command.clone());
         let script = Arc::clone(&self.0.script.lock().unwrap());
-        let (status, stdout, wait) = match script(&String::from_utf8_lossy(data)) {
+        let (status, stdout, wait) = match script(&command) {
             ExecReply::Exit(status, stdout) => (status, stdout, false),
             ExecReply::AfterRelease(status, stdout) => (status, stdout, true),
             ExecReply::Hang => return session.channel_success(channel),
