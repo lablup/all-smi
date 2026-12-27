@@ -48,7 +48,7 @@ use crate::ui::renderers::chassis_renderer::print_chassis_energy_row_for_host;
 use crate::ui::renderers::gpu_renderer::print_gpu_diagnostic_rows;
 use crate::ui::tabs::draw_tabs;
 use crate::ui::tabs::is_users_tab_active;
-use crate::ui::text::{marquee_offset, print_colored_text};
+use crate::ui::text::{display_width, marquee_offset, print_colored_text, truncate_to_width};
 use crate::view::render_snapshot::RenderSnapshot;
 use crate::view::view_cache::ViewCache;
 
@@ -420,9 +420,9 @@ impl FrameRenderer {
         {
             let gpu_info = &snapshot.heavy.gpu_info[gpu_idx];
             let device_name_scroll_offset =
-                marquee_offset(snapshot.frame_counter, gpu_info.name.len());
+                marquee_offset(snapshot.frame_counter, display_width(&gpu_info.name));
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, gpu_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&gpu_info.hostname));
 
             // Filter matching (issue #186). Non-matching rows are dimmed
             // by default and hidden when `filter_hide_nonmatching` is on.
@@ -534,7 +534,7 @@ impl FrameRenderer {
             for (i, &idx) in hd.chassis_indices.iter().enumerate() {
                 let chassis = &snapshot.heavy.chassis_info[idx];
                 let hostname_scroll_offset =
-                    marquee_offset(snapshot.frame_counter, chassis.hostname.len());
+                    marquee_offset(snapshot.frame_counter, display_width(&chassis.hostname));
                 if snapshot.is_local_mode {
                     print_chassis_details(buffer, chassis, width);
                 } else {
@@ -576,7 +576,7 @@ impl FrameRenderer {
 
         for (i, chassis) in chassis_to_display.iter().enumerate() {
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, chassis.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&chassis.hostname));
             if snapshot.is_local_mode {
                 print_chassis_details(buffer, chassis, width);
             } else {
@@ -667,9 +667,9 @@ impl FrameRenderer {
         for (i, &idx) in cpu_idx.iter().enumerate() {
             let cpu_info = &snapshot.heavy.cpu_info[idx];
             let cpu_name_scroll_offset =
-                marquee_offset(snapshot.frame_counter, cpu_info.cpu_model.len());
+                marquee_offset(snapshot.frame_counter, display_width(&cpu_info.cpu_model));
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, cpu_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&cpu_info.hostname));
             print_cpu_info(
                 buffer,
                 i,
@@ -686,7 +686,7 @@ impl FrameRenderer {
         for (i, &idx) in mem_idx.iter().enumerate() {
             let memory_info = &snapshot.heavy.memory_info[idx];
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, memory_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&memory_info.hostname));
             print_memory_info(buffer, i, memory_info, width, hostname_scroll_offset, true);
         }
 
@@ -699,8 +699,10 @@ impl FrameRenderer {
                 .enumerate()
             {
                 let storage_info = &snapshot.heavy.storage_info[idx];
-                let hostname_scroll_offset =
-                    marquee_offset(snapshot.frame_counter, storage_info.hostname.len());
+                let hostname_scroll_offset = marquee_offset(
+                    snapshot.frame_counter,
+                    display_width(&storage_info.hostname),
+                );
                 print_storage_info(buffer, i, storage_info, width, hostname_scroll_offset, true);
             }
         }
@@ -794,12 +796,8 @@ impl FrameRenderer {
                 print_colored_text(buffer, "\u{2502}", accent, None, None);
             } else {
                 // Truncate text if it exceeds available inner width
-                let display_text: Cow<'_, str> = if text.chars().count() > inner_width {
-                    Cow::Owned(text.chars().take(inner_width).collect())
-                } else {
-                    Cow::Borrowed(text)
-                };
-                let text_width = display_text.chars().count();
+                let display_text = truncate_to_width(text, inner_width);
+                let text_width = display_width(&display_text);
                 let pad_left = inner_width.saturating_sub(text_width) / 2;
                 let pad_right = inner_width.saturating_sub(pad_left + text_width);
                 print_colored_text(buffer, "\u{2502} ", accent, None, None);
@@ -866,7 +864,9 @@ impl FrameRenderer {
             // Reserve 1 line for function keys at the bottom
             let function_key_rows = 1;
 
-            let available_rows = rows.saturating_sub(lines_used as u16 + 1 + function_key_rows);
+            let available_rows = rows.saturating_sub(
+                u16::try_from(lines_used + 1 + function_key_rows).unwrap_or(u16::MAX),
+            );
 
             // Calculate actual visible process rows (must match process_renderer logic)
             // RESERVED_HEADER_ROWS = 4 ("Processes:" title, column header, separator, blank)
@@ -1084,6 +1084,29 @@ mod tests {
     fn make_snapshot() -> RenderSnapshot {
         let mut state = AppState::new();
         RenderSnapshot::capture(&mut state, &mut HeavyCache::default())
+    }
+
+    #[test]
+    fn connection_lost_box_stays_rectangular_for_a_wide_host_name() {
+        for hostname in ["node-1", "서울-서버", &"긴이름".repeat(20)] {
+            for width in [20, 41, 100] {
+                let mut buffer = BufferWriter::new();
+                FrameRenderer::render_disconnection_notification(
+                    &mut buffer,
+                    hostname,
+                    width,
+                    None,
+                );
+                let box_width = (width - 4).min(60);
+                for line in buffer.get_buffer().lines().skip(2) {
+                    assert_eq!(
+                        crate::ui::text::ansi_display_width(line),
+                        (width - box_width) / 2 + box_width,
+                        "{hostname} at {width}: {line:?}"
+                    );
+                }
+            }
+        }
     }
 
     fn make_storage(host_id: &str, index: u32) -> StorageInfo {

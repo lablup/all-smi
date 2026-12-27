@@ -29,6 +29,12 @@
 - Terminal control characters, bidirectional overrides, and invisible format characters are now removed from process command lines, mount points, SSH device rows, replayed recordings, and scraped labels before the TUI shows them. Command lines are cut at 4096 bytes and other strings at 1024 (#564).
 - `view --ssh` keeps at most 256 devices per host and reads non-finite and negative numbers from `nvidia-smi` and `rocm-smi` as missing (#564).
 - `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
+- Fixed the TUI exiting when the process list was scrolled sideways with the CPU% or VRAM sort active or with multibyte text in a user name or command line, and when the help popup was opened at some terminal widths (#570).
+- Horizontal scrolling of the process list now stops at the end of the longest command, and rows with double-width characters such as CJK and emoji stay aligned (#570).
+- The process list shows percentages of 1000 or more without decimals and priorities of -100 or lower as `rt`, and the sort arrow no longer shifts the header, so the columns stay aligned (#570).
+- Host and device names, the Users tab, vGPU and MIG rows, and the connection-lost box also stay aligned with double-width characters, and the help popup keeps its right border at every width (#570).
+- The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
+- TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
 - Fixed devices getting no energy accounting for the rest of the run once 10,000 had been seen. Devices idle for an hour are now dropped when 5,000 or more are tracked, API mode keeps their totals in the WAL, and reaching the limit is reported (#568).
 - Fixed a recorded energy total being lost on restart when the device limit was reached before its device appeared (#568).
 - Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).

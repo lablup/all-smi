@@ -17,7 +17,7 @@ use std::io::Write;
 use crossterm::style::Color;
 
 use crate::common::config::ThemeConfig;
-use crate::ui::text::{display_width, print_colored_text, truncate_to_width};
+use crate::ui::text::{fit_to_width, print_colored_text, truncate_to_width};
 
 /// Minimum width at which [`draw_bar`] can render its full label, frame, and
 /// eight-column value overlay.
@@ -39,9 +39,7 @@ fn format_gauge_label(label: &str) -> String {
         };
     }
 
-    let fitted = truncate_to_width(label, 5);
-    let padding = 5usize.saturating_sub(display_width(&fitted));
-    format!("{fitted}{}", " ".repeat(padding))
+    fit_to_width(label, 5)
 }
 
 /// Fit an optional value overlay into its fixed eight-column field.
@@ -97,8 +95,7 @@ pub fn draw_bar<W: Write>(
         }
         let value_text = show_text.unwrap_or_else(|| format!("{:.1}%", fill_ratio * 100.0));
         let compact = format!("{label}: {value_text}");
-        let mut fitted: String = compact.chars().take(width).collect();
-        fitted.push_str(&" ".repeat(width.saturating_sub(fitted.chars().count())));
+        let fitted = fit_to_width(&compact, width);
         print_colored_text(stdout, &fitted, Color::White, None, None);
         return;
     }
@@ -209,13 +206,15 @@ pub fn draw_bar_multi<W: Write>(
 
     // Calculate segment positions
     let mut segment_positions = Vec::new();
-    let mut current_pos = 0;
+    let mut current_pos: usize = 0;
 
     for segment in segments {
         let segment_ratio = segment.value / max_value;
         let segment_width = (available_bar_width as f64 * segment_ratio).round() as usize;
-        segment_positions.push((current_pos, current_pos + segment_width, segment.color));
-        current_pos += segment_width;
+        // Saturating: a maximum of zero gives an infinite ratio.
+        let segment_end = current_pos.saturating_add(segment_width);
+        segment_positions.push((current_pos, segment_end, segment.color));
+        current_pos = segment_end;
     }
 
     // Ensure we don't exceed the total filled width
@@ -440,7 +439,8 @@ mod tests {
                 "label should survive truncation; got: {visible:?}"
             );
             assert!(
-                display_width(visible.split(": [").next().unwrap_or_default()) <= 5,
+                crate::ui::text::display_width(visible.split(": [").next().unwrap_or_default())
+                    <= 5,
                 "label field must stay five columns; got: {visible:?}"
             );
         }

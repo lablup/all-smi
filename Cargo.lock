@@ -104,6 +104,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "unicode-width 0.2.3",
  "url",
  "whoami",
  "windows 0.101.0",
