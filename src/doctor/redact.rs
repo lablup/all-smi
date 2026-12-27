@@ -15,6 +15,10 @@
 //! Regex-based scrubbing of hostnames, IP addresses, MAC addresses, local
 //! usernames, and kernel pointers. Applied by default to every bundle file
 //! and to the top-level report unless `--include-identifiers` is set.
+//!
+//! URL credentials are a separate case: [`scrub_credentials`] removes them
+//! whatever the options say, and [`scrub_text`] is the pair every report and
+//! bundle entry goes through.
 
 use std::sync::OnceLock;
 
@@ -80,10 +84,24 @@ fn kptr_re() -> &'static Regex {
     })
 }
 
-fn username_token(name: &str) -> Regex {
+fn url_userinfo_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        // Userinfo runs to the last `@` of the authority, which ends at the
+        // first `/`, `?` or `#`.
+        Regex::new(r"(?i)([a-z][a-z0-9+.\-]*://)[^\s/?#]*@")
+            .expect("url userinfo regex must compile")
+    })
+}
+
+/// One pattern for all `names`, which must not be empty. Longer names come
+/// first so `alice.smith` is replaced whole when `alice` is listed too.
+fn username_token(mut names: Vec<&str>) -> Regex {
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    let names: Vec<String> = names.into_iter().map(regex::escape).collect();
     // Case-insensitive matches the same rationale as hostname_token —
     // log lines and `/etc/passwd` commentary vary on case.
-    Regex::new(&format!(r"(?i)\b{}\b", regex::escape(name))).expect("username regex must compile")
+    Regex::new(&format!(r"(?i)\b(?:{})\b", names.join("|"))).expect("username regex must compile")
 }
 
 fn hostname_token(name: &str) -> Regex {
@@ -100,6 +118,10 @@ pub struct RedactOptions {
     /// Detected local username; matched verbatim and replaced with
     /// [`REDACT_USER`].
     pub username: Option<String>,
+    /// Further names of the same person, replaced like `username`. Under
+    /// `sudo`, `username` is `root` while the invoking user still shows in
+    /// `SUDO_USER` and in the path of `HOME` (issue #566).
+    pub extra_usernames: Vec<String>,
     /// When `true`, kernel addresses of the form `ffff...` (e.g. dmesg
     /// output on hosts with `kptr_restrict=0`) are scrubbed to
     /// [`REDACT_KPTR`]. The default is `true` so bundles are safe to
@@ -117,23 +139,54 @@ impl Default for RedactOptions {
                 .ok()
                 .or_else(hostname_from_libc)
                 .filter(|h| !h.is_empty()),
-            username: std::env::var("USER")
-                .ok()
-                .or_else(|| std::env::var("LOGNAME").ok())
-                .filter(|u| !u.is_empty()),
-            scrub_kernel_pointers: true,
-            enabled: true,
+            ..Self::for_user(
+                std::env::var("USER")
+                    .ok()
+                    .or_else(|| std::env::var("LOGNAME").ok()),
+                std::env::var("SUDO_USER").ok(),
+                std::env::var("HOME").ok(),
+            )
         }
     }
 }
 
 impl RedactOptions {
+    /// Default options without a hostname, for the given values of `USER`
+    /// (or `LOGNAME`), `SUDO_USER` and `HOME`.
+    fn for_user(user: Option<String>, sudo_user: Option<String>, home: Option<String>) -> Self {
+        let username = user.filter(|u| !u.is_empty());
+        let home_name = home.as_deref().and_then(|home| {
+            std::path::Path::new(home)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let mut extra_usernames: Vec<String> = Vec::new();
+        for name in [sudo_user, home_name].into_iter().flatten() {
+            // `root` names nobody, and reports use the word.
+            if !name.is_empty()
+                && name != "root"
+                && Some(&name) != username.as_ref()
+                && !extra_usernames.contains(&name)
+            {
+                extra_usernames.push(name);
+            }
+        }
+        Self {
+            hostname: None,
+            username,
+            extra_usernames,
+            scrub_kernel_pointers: true,
+            enabled: true,
+        }
+    }
+
     /// Build an options struct that performs no substitutions. Used when
     /// `--include-identifiers` is set.
     pub fn passthrough() -> Self {
         Self {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             scrub_kernel_pointers: false,
             enabled: false,
         }
@@ -145,6 +198,20 @@ fn hostname_from_libc() -> Option<String> {
     // returns a Result; map the error case to `None` so callers can fall
     // back to the `HOSTNAME` env var.
     whoami::hostname().ok().filter(|h| !h.is_empty())
+}
+
+/// Replace the userinfo of every `scheme://userinfo@host` in `text`.
+///
+/// Takes no options on purpose. `--include-identifiers` opts back in to
+/// hostnames, addresses and usernames, never to credentials.
+pub(crate) fn scrub_credentials(text: &str) -> String {
+    url_userinfo_re().replace_all(text, "${1}***@").into_owned()
+}
+
+/// Everything a report or bundle text goes through before it is shown or
+/// written: [`scrub_credentials`], then [`scrub`].
+pub(crate) fn scrub_text(text: &str, opts: &RedactOptions) -> String {
+    scrub(&scrub_credentials(text), opts)
 }
 
 /// Scrub identifiers out of `input` according to `opts`. When
@@ -166,10 +233,15 @@ pub fn scrub(input: &str, opts: &RedactOptions) -> String {
             .replace_all(&out, REDACT_HOST)
             .into_owned();
     }
-    if let Some(ref user) = opts.username
-        && !user.is_empty()
-    {
-        out = username_token(user)
+    let users: Vec<&str> = opts
+        .username
+        .iter()
+        .chain(&opts.extra_usernames)
+        .map(String::as_str)
+        .filter(|user| !user.is_empty())
+        .collect();
+    if !users.is_empty() {
+        out = username_token(users)
             .replace_all(&out, REDACT_USER)
             .into_owned();
     }
@@ -193,6 +265,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("link 192.168.1.42 is up", &opts);
@@ -205,6 +278,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("ether 02:42:ac:11:00:02 brd", &opts);
@@ -216,6 +290,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: Some("alice".to_string()),
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("/home/alice/logs", &opts);
@@ -228,6 +303,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("fault at ffff8abc12345678 (oops)", &opts);
@@ -246,6 +322,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: Some("myserver".to_string()),
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("visit MYSERVER or MyServer now", &opts);
@@ -259,6 +336,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: Some("alice".to_string()),
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("ALICE logged in", &opts);
@@ -271,6 +349,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("fault at ffff8abc12345678 (oops)", &opts);
@@ -282,6 +361,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("module loaded at 0xffffffffc08a0000 (end)", &opts);
@@ -296,6 +376,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..RedactOptions::default()
         };
         let got = scrub("kernel 5.15.0-89-generic", &opts);
@@ -314,6 +395,7 @@ mod tests {
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             ..Default::default()
         };
         for bdf in [
@@ -324,5 +406,45 @@ mod tests {
         ] {
             assert_eq!(scrub(bdf, &opts), bdf, "redaction mangled {bdf:?}");
         }
+    }
+
+    #[test]
+    fn credentials_in_urls_are_scrubbed_without_options() {
+        for (text, expected) in [
+            (
+                "http://user:pass@node:9090: unreachable",
+                "http://***@node:9090: unreachable",
+            ),
+            // A list, a raw `@` in the password, and an upper-case scheme.
+            (
+                "A=http://a:9090,HTTPS://u:one@two@b:9443/x",
+                "A=http://a:9090,HTTPS://***@b:9443/x",
+            ),
+            // No userinfo: an `@` in a path, in a query, or in plain text.
+            ("https://node/a@b?c=d@e", "https://node/a@b?c=d@e"),
+            ("mail a@b.example", "mail a@b.example"),
+        ] {
+            assert_eq!(scrub_credentials(text), expected);
+            assert_eq!(scrub_text(text, &RedactOptions::passthrough()), expected);
+        }
+    }
+
+    #[test]
+    fn the_invoking_user_is_scrubbed_under_sudo() {
+        let value = |s: &str| Some(s.to_string());
+        let opts = RedactOptions::for_user(value("root"), value("alice"), value("/home/alice"));
+        assert_eq!(opts.extra_usernames, vec!["alice".to_string()]);
+        let got = scrub("HOME=/home/alice\nSUDO_USER=alice\n", &opts);
+        assert!(!got.contains("alice"), "{got}");
+
+        // Either source is enough, and a longer home name goes as a whole.
+        let opts = RedactOptions::for_user(value("alice"), None, value("/home/alice.smith/"));
+        assert_eq!(scrub("/home/alice.smith/x", &opts), "/home/<user>/x");
+
+        // Nothing to add when they name the same user, or root.
+        let opts = RedactOptions::for_user(value("alice"), value("alice"), value("/home/alice"));
+        assert!(opts.extra_usernames.is_empty());
+        let opts = RedactOptions::for_user(None, None, value("/root"));
+        assert!(opts.extra_usernames.is_empty());
     }
 }

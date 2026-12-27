@@ -65,8 +65,14 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 |-----|------|---------|---------|-------------|
 | `port` | integer | `9090` | `ALL_SMI_API_PORT` | TCP port for the Prometheus metrics endpoint. `0` disables TCP. |
 | `socket` | bool or string | `false` | `ALL_SMI_API_SOCKET` | Unix socket: `false` = disabled, `true` = platform default path, or an explicit path string. |
-| `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Include per-process GPU metrics in `/metrics` output. |
+| `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Export the process list in `/metrics`, `/snapshot`, and `/events`. |
+| `process_scope` | string | `gpu` | `ALL_SMI_API_PROCESS_SCOPE` | Which processes to export when `processes` is on: `gpu` (processes that use an accelerator) or `all` (every process on the host, on readers that list them). See the [compatibility note](#process-export-compatibility). |
+| `process_command` | string | `full` | `ALL_SMI_API_PROCESS_COMMAND` | How much of each command line to export: `full`, `argv0` (the text up to the first whitespace), or `omit` (an empty string). |
 | `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds. |
+
+An unknown `process_scope` or `process_command` value stops all-smi with an error, in the file and in the environment, instead of falling back to a default that may export more.
+
+<a id="process-export-compatibility"></a>**Compatibility note.** Releases up to v0.31.3 had no scope setting: with `processes` on, all-smi exported every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs. The default is now `gpu` on every platform. If a dashboard reads series of processes that do not use an accelerator, set `process_scope = "all"`. The Users tab in remote view needs only accelerator processes.
 
 **`[alerts]`** — threshold alerting
 

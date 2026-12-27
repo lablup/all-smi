@@ -11,8 +11,11 @@ all-smi api --port 9090
 # Custom update interval (default: 3 seconds)
 all-smi api --port 9090 --interval 5
 
-# Include process information
+# Include processes that use an accelerator
 all-smi api --port 9090 --processes
+
+# Include every process on the host, without command-line arguments
+all-smi api --port 9090 --processes --process-scope all --process-command argv0
 ```
 
 Metrics are available at `http://localhost:9090/metrics`
@@ -219,6 +222,17 @@ The default CORS posture blocks cross-origin browser reads of the live
 telemetry stream. That includes process command lines (when
 `--processes` is enabled), usernames, GPU utilization, and power
 consumption — keep the allowlist narrow.
+
+**Process scope and command lines.** `--processes` exports only
+processes that use an accelerator. `--process-scope all` adds every
+other process on the host on readers that list them (NVIDIA, Jetson,
+Tenstorrent, and AMD or Intel on Windows). `--process-command argv0`
+exports only the text up to the first whitespace of each command line,
+and `--process-command omit` an empty string. Both settings apply to
+`/metrics`, `/snapshot`, and `/events` alike, and without `--processes`
+no surface returns process data, whatever `?include=` asks for. Patterns
+such as `--password=...` are not redacted; use `argv0` or `omit` where
+command lines may carry secrets.
 
 **Process label truncation.** `command`, `process_name`, and `user`
 fields are truncated at 256 / 128 / 128 bytes respectively on all
@@ -900,6 +914,8 @@ Runtime environment metrics are detected at startup and provide information abou
 | `all_smi_process_memory_used_bytes`  | GPU memory used by the process                  | bytes   | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
 | `all_smi_process_cpu_percent`        | CPU utilization of the process                  | percent | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
 | `all_smi_process_start_time_seconds` | Seconds derived from the process `TIME+` value  | seconds | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
+
+By default only processes that use an accelerator are exported. `--process-scope all` (`[api] process_scope`, `ALL_SMI_API_PROCESS_SCOPE`) exports every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs; releases up to v0.31.3 always did so there. Processes without an accelerator have an empty `device_uuid` and 0 memory. `--process-command` (`[api] process_command`, `ALL_SMI_API_PROCESS_COMMAND`) limits the `command` label to `argv0` or empties it with `omit`; the label itself is always present.
 
 `device_id` and `gpu_index` carry the same value. Long `command`, `name`, and `user` values are truncated, but a command line can still contain secrets, so enable `--processes` only where every scraper may see them.
 

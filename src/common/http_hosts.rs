@@ -127,6 +127,43 @@ pub(crate) fn http_host_identifier(host: &str) -> String {
         .unwrap_or_else(|_| host.to_string())
 }
 
+/// Strip any `userinfo` component (credentials of the form
+/// `scheme://user:pass@host/...`) from a URL for logs and reports.
+///
+/// Only the textual prefix is inspected, so this works for any scheme
+/// regardless of whether the URL is otherwise valid. When no userinfo is
+/// present the input is returned verbatim.
+pub(crate) fn redact_url_userinfo(url: &str) -> String {
+    // Find the `://` boundary; anything before that is the scheme.
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let (scheme, after_scheme) = url.split_at(scheme_end + 3);
+    // Userinfo ends at the last `@` before the first path separator (`/`,
+    // `?`, `#`), as URL parsers read it: a password may contain a raw `@`,
+    // and an `@` inside a path or query string is not userinfo.
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    match after_scheme[..authority_end].rfind('@') {
+        Some(at) => format!("{scheme}***{}", &after_scheme[at..]),
+        None => url.to_string(),
+    }
+}
+
+/// [`redact_url_userinfo`] for a remote target, which may be written without
+/// a scheme (`user:pass@host:9090`).
+pub(crate) fn redact_target_userinfo(raw: &str) -> String {
+    if raw.contains("://") {
+        return redact_url_userinfo(raw);
+    }
+    let authority_end = raw.find('/').unwrap_or(raw.len());
+    match raw[..authority_end].rfind('@') {
+        Some(at) => format!("***{}", &raw[at..]),
+        None => raw.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +277,75 @@ mod tests {
             http_host_identifier("http://[2001:db8::1]:9090"),
             "[2001:db8::1]:9090"
         );
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_basic_auth() {
+        assert_eq!(
+            redact_url_userinfo("https://user:pass@hook.example.com/alerts"),
+            "https://***@hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_user_only() {
+        assert_eq!(
+            redact_url_userinfo("https://token@hook.example.com/"),
+            "https://***@hook.example.com/"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_preserves_plain_url() {
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/alerts"),
+            "https://hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_ignores_at_in_path() {
+        // `@` that appears only in the path must not be treated as
+        // userinfo; the URL should be returned verbatim.
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/path/with@symbol"),
+            "https://hook.example.com/path/with@symbol"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_ignores_at_in_query() {
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/alerts?email=a@b"),
+            "https://hook.example.com/alerts?email=a@b"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_handles_missing_scheme() {
+        // Malformed inputs are passed through verbatim rather than
+        // panicking.
+        assert_eq!(redact_url_userinfo("hook.example.com"), "hook.example.com");
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_a_password_with_a_raw_at_sign() {
+        assert_eq!(
+            redact_url_userinfo("https://user:one@two@hook.example.com/alerts"),
+            "https://***@hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_target_userinfo_covers_targets_with_and_without_a_scheme() {
+        for (raw, expected) in [
+            ("http://user:pass@node:9090", "http://***@node:9090"),
+            ("user:pass@node:9090", "***@node:9090"),
+            ("user:one@two@node:9090/metrics", "***@node:9090/metrics"),
+            ("node:9090", "node:9090"),
+            ("node:9090/path@x", "node:9090/path@x"),
+        ] {
+            assert_eq!(redact_target_userinfo(raw), expected, "{raw}");
+        }
     }
 }

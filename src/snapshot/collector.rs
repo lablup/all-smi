@@ -31,6 +31,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 use crate::cli::SnapshotIncludes;
+use crate::device::process_list::ProcessScope;
 use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, CpuReader, GpuInfo, GpuReader, MemoryInfo, MemoryReader,
     ProcessInfo, create_chassis_reader, get_cpu_readers, get_gpu_readers, get_memory_readers,
@@ -63,6 +64,7 @@ pub struct DefaultSnapshotCollector {
     chassis_reader: Box<dyn ChassisReader>,
     storage_reader: Box<dyn StorageReader>,
     hostname: String,
+    process_scope: ProcessScope,
 }
 
 impl DefaultSnapshotCollector {
@@ -74,7 +76,15 @@ impl DefaultSnapshotCollector {
             chassis_reader: create_chassis_reader(),
             storage_reader: Box::new(LocalStorageReader::new()),
             hostname: crate::utils::get_hostname(),
+            process_scope: ProcessScope::All,
         }
+    }
+
+    /// Limit which processes [`SnapshotCollector::collect_processes`]
+    /// returns. The default is every process the readers list.
+    pub fn with_process_scope(mut self, scope: ProcessScope) -> Self {
+        self.process_scope = scope;
+        self
     }
 }
 
@@ -115,7 +125,10 @@ impl SnapshotCollector for DefaultSnapshotCollector {
     }
 
     fn collect_processes(&self) -> Vec<ProcessInfo> {
-        crate::device::process_list::collect_process_rows(&self.gpu_readers)
+        crate::device::process_list::collect_process_rows_scoped(
+            &self.gpu_readers,
+            self.process_scope,
+        )
     }
 
     fn collect_storage(&self) -> Vec<StorageInfo> {

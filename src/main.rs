@@ -297,6 +297,12 @@ async fn run_command(cli: Cli, settings: Settings) {
             if args.processes.is_none() {
                 args.processes = Some(settings.api.processes);
             }
+            if args.process_scope.is_none() {
+                args.process_scope = Some(settings.api.process_scope);
+            }
+            if args.process_command.is_none() {
+                args.process_command = Some(settings.api.process_command);
+            }
             #[cfg(unix)]
             {
                 if args.socket.is_none() {
@@ -644,6 +650,8 @@ async fn run_command(cli: Cli, settings: Settings) {
                         port: None,
                         interval: None,
                         processes: None,
+                        process_scope: None,
+                        process_command: None,
                         #[cfg(unix)]
                         socket: None,
                     };

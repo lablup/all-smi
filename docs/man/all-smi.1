@@ -203,6 +203,12 @@ The interval in seconds at which to update the hardware information (default: 3)
 .B \-\-processes
 Include the process list in the API output
 .TP
+.B \-\-process\-scope \fISCOPE\fR
+Processes to export with \-\-processes: \fBgpu\fR (processes that use an accelerator) or \fBall\fR (every process on the host, on NVIDIA, Jetson, Tenstorrent, and Windows AMD and Intel hosts) (default: gpu). Also \fBALL_SMI_API_PROCESS_SCOPE\fR.
+.TP
+.B \-\-process\-command \fIPOLICY\fR
+Command line to export for each process: \fBfull\fR, \fBargv0\fR (the text up to the first whitespace), or \fBomit\fR (default: full). Also \fBALL_SMI_API_PROCESS_COMMAND\fR.
+.TP
 .B \-s, \-\-socket \fR[\fIPATH\fR]
 Unix domain socket path for local IPC (Unix only). When specified without a path, uses platform default:
 .RS
@@ -274,10 +280,10 @@ Print a JSON report.
 Include extra detail for each check.
 .TP
 .B \-\-bundle \fIFILE\fR
-Write a tar.gz support bundle.
+Write a tar.gz support bundle, readable by its owner only. An existing file or symlink at this path is replaced.
 .TP
 .B \-\-include\-identifiers
-Keep hostnames, IP and MAC addresses, and usernames, which are scrubbed by default.
+Keep hostnames, IP and MAC addresses, and usernames, which are scrubbed by default. Secret values and URL credentials are removed either way.
 .TP
 .B \-\-remote\-check \fIHOST\fR...
 Probe remote endpoints (DNS, TCP, and HTTP /metrics).

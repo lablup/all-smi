@@ -36,6 +36,9 @@ use crate::api::handlers::SharedState;
 use crate::api::handlers::ready::is_ready;
 use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
 use crate::app_state::AppState;
+use crate::device::process_list::{
+    ProcessPolicy, apply_process_policy, collect_process_rows_scoped,
+};
 use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, CpuReader, GpuInfo, GpuReader, MemoryInfo, MemoryReader,
     ProcessInfo, create_chassis_reader, get_cpu_readers, get_gpu_readers, get_memory_readers,
@@ -68,13 +71,13 @@ pub(crate) struct CollectionReaders {
     chassis_reader: Box<dyn ChassisReader>,
     disks: Mutex<DiskCache>,
     hostname: String,
-    processes_enabled: bool,
+    process_policy: ProcessPolicy,
 }
 
 impl CollectionReaders {
     /// Build every reader. Blocking: NVML init, CLI probes, and the first
     /// mount-table listing all happen here.
-    pub(crate) fn new(processes_enabled: bool) -> Self {
+    pub(crate) fn new(process_policy: ProcessPolicy) -> Self {
         // CPU readers first: the macOS reader takes its first utilization
         // sample at construction and its first tick waits only for what is
         // left of the warm-up interval, so building the other readers after
@@ -93,7 +96,7 @@ impl CollectionReaders {
             // cycle only refreshes capacities.
             disks: Mutex::new(DiskCache::new()),
             hostname: get_hostname(),
-            processes_enabled,
+            process_policy,
         }
     }
 
@@ -102,7 +105,9 @@ impl CollectionReaders {
     /// Deliberately the single place the loop assembles processes, so a
     /// different process source can replace this one call.
     fn collect_processes(&self) -> Vec<ProcessInfo> {
-        crate::device::process_list::collect_process_rows(&self.gpu_readers)
+        let mut rows = collect_process_rows_scoped(&self.gpu_readers, self.process_policy.scope);
+        apply_process_policy(&mut rows, &self.process_policy);
+        rows
     }
 
     /// Run the whole read phase of one tick. Blocking.
@@ -125,7 +130,7 @@ impl CollectionReaders {
             .flat_map(|reader| reader.get_memory_info())
             .collect();
 
-        let processes = if self.processes_enabled {
+        let processes = if self.process_policy.enabled {
             self.collect_processes()
         } else {
             Vec::new()
@@ -185,26 +190,23 @@ pub async fn run_collection_loop(
     state: SharedState,
     bus: FrameBus,
     interval_secs: u64,
-    processes_enabled: bool,
+    process_policy: ProcessPolicy,
 ) {
-    let readers = match tokio::task::spawn_blocking(move || {
-        CollectionReaders::new(processes_enabled)
-    })
-    .await
-    {
-        Ok(readers) => Arc::new(readers),
-        Err(e) => {
-            tracing::error!("collection loop: building the device readers failed: {e}");
-            return;
-        }
-    };
+    let readers =
+        match tokio::task::spawn_blocking(move || CollectionReaders::new(process_policy)).await {
+            Ok(readers) => Arc::new(readers),
+            Err(e) => {
+                tracing::error!("collection loop: building the device readers failed: {e}");
+                return;
+            }
+        };
     let hostname = readers.hostname.clone();
     run_loop_with(
         state,
         bus,
         Duration::from_secs(interval_secs),
         hostname,
-        processes_enabled,
+        process_policy.enabled,
         move || readers.collect(),
     )
     .await;

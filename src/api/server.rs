@@ -171,8 +171,9 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // `--processes=false` against a config file that sets it to true.
     // `main.rs` always resolves the option before reaching here; the
     // `unwrap_or(false)` is a defensive fallback so a direct
-    // library-level caller cannot crash by passing `None` through.
-    let processes = args.processes.unwrap_or(false);
+    // library-level caller cannot crash by passing `None` through. The
+    // scope and command options resolve the same way.
+    let process_policy = args.process_policy();
     // args.interval was resolved against settings in main.rs; fall back
     // defensively to 3 (compiled default) when the caller somehow
     // passed `None`.
@@ -211,7 +212,7 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
     // handlers subscribe to this bus so they never need to run their
     // own reader loop — see `api::frame_bus` and `api::collection_loop`.
-    let bus = FrameBus::new(Duration::from_secs(interval));
+    let bus = FrameBus::new(Duration::from_secs(interval), process_policy);
 
     // Spawn the background collection task. It owns the reader factories
     // and is the only place that calls them on the live server.
@@ -219,7 +220,7 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
         state_clone.clone(),
         bus.clone(),
         interval,
-        processes,
+        process_policy,
     ));
 
     // Compose the router state so each handler extracts only the

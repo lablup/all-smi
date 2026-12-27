@@ -97,6 +97,7 @@ all-smi record --source remote \
   --hosts http://gpu-node1:9090,http://gpu-node2:9090 \
   --output cluster.ndjson.gz --compress gzip --duration 1h
 
+# Credentials in a target URL are used for scraping and are not recorded.
 # Remote targets from a hostfile (merged with any --hosts; read once at start).
 all-smi record --source remote --hostfile hosts.txt --output cluster.ndjson.zst
 

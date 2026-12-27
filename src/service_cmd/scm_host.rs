@@ -273,6 +273,8 @@ fn api_args(settings: &Settings) -> ApiArgs {
         port: Some(settings.api.port),
         interval: Some(settings.api.interval_secs),
         processes: Some(settings.api.processes),
+        process_scope: Some(settings.api.process_scope),
+        process_command: Some(settings.api.process_command),
     }
 }
 

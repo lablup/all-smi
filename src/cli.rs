@@ -16,6 +16,8 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+
 use crate::common::paths;
 
 // Config subcommand argument types live in a sibling module so the main
@@ -137,6 +139,24 @@ pub struct ApiArgs {
     /// turning off a value enabled by the config file.
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     pub processes: Option<bool>,
+    /// Which processes to export when the process list is on.
+    ///
+    /// `gpu` exports processes that use an accelerator. `all` also
+    /// exports every other process on the host, with its user and
+    /// command line, on NVIDIA, Jetson, Tenstorrent, and Windows AMD
+    /// and Intel hosts. When omitted, value is taken from the config
+    /// file, the `ALL_SMI_API_PROCESS_SCOPE` env var, or the compiled
+    /// default (gpu).
+    #[arg(long, value_enum)]
+    pub process_scope: Option<ProcessScope>,
+    /// How much of each process's command line to export.
+    ///
+    /// `full` exports the command line, `argv0` only the text up to the
+    /// first whitespace, `omit` an empty string. When omitted, value is
+    /// taken from the config file, the `ALL_SMI_API_PROCESS_COMMAND`
+    /// env var, or the compiled default (full).
+    #[arg(long, value_enum)]
+    pub process_command: Option<CommandPolicy>,
     /// Unix domain socket path for local IPC (Unix only).
     /// When specified without a value, uses platform default:
     /// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
@@ -144,6 +164,19 @@ pub struct ApiArgs {
     #[cfg(unix)]
     #[arg(short, long, num_args = 0..=1, default_missing_value = "")]
     pub socket: Option<String>,
+}
+
+impl ApiArgs {
+    /// The process settings these arguments resolve to. Options left unset
+    /// take the compiled default, so callers merge the config file and the
+    /// environment first.
+    pub fn process_policy(&self) -> ProcessPolicy {
+        ProcessPolicy {
+            enabled: self.processes.unwrap_or(false),
+            scope: self.process_scope.unwrap_or_default(),
+            command: self.process_command.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Parser, Clone)]

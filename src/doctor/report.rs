@@ -18,7 +18,7 @@ use std::io::Write;
 
 use anyhow::{Context, Result};
 
-use crate::doctor::redact::{RedactOptions, scrub};
+use crate::doctor::redact::{RedactOptions, scrub_text};
 use crate::doctor::{DoctorOptions, Report};
 
 /// ANSI colour codes used when `opts.use_color` is true. Emitted with
@@ -61,10 +61,10 @@ pub fn render_human<W: Write>(
         };
         let tag_col = colorize(tag, colour, use_color);
         let id = format!("{:<32}", outcome.id);
-        let message = scrub(&outcome.message, redact);
+        let message = scrub_text(&outcome.message, redact);
         writeln!(w, "{tag_col} {id} {message}").context("row write failed")?;
         if let Some(fix) = outcome.fix.as_deref() {
-            let fix_scrub = scrub(fix, redact);
+            let fix_scrub = scrub_text(fix, redact);
             let prefix = colorize("     -> Fix:", DIM, use_color);
             writeln!(w, "{prefix} {fix_scrub}").context("fix write failed")?;
         }
@@ -97,8 +97,8 @@ pub fn render_json<W: Write>(report: &Report, redact: &RedactOptions, mut w: W) 
                 id: o.id.clone(),
                 title: o.title.clone(),
                 status: o.status,
-                message: scrub(&o.message, redact),
-                fix: o.fix.as_ref().map(|f| scrub(f, redact)),
+                message: scrub_text(&o.message, redact),
+                fix: o.fix.as_ref().map(|f| scrub_text(f, redact)),
                 duration_ms: o.duration_ms,
             })
             .collect(),
@@ -205,5 +205,36 @@ mod tests {
         assert!(s.contains("WARN nvidia.nvml.loadable"));
         assert!(s.contains("-> Fix: reboot"));
         assert!(s.contains("Exit code: 1"));
+    }
+
+    /// URL credentials never reach a report, with or without
+    /// `--include-identifiers` (issue #566).
+    #[test]
+    fn url_credentials_are_dropped_from_messages_and_fixes() {
+        let mut report = sample_report();
+        report.checks[1].message = "http://user:pass@node:9090: unreachable".to_string();
+        report.checks[1].fix = Some("try https://user:pass@node:9090".to_string());
+        let mut opts = DoctorOptions {
+            json: false,
+            verbose: false,
+            bundle_path: None,
+            include_identifiers: true,
+            remote_checks: vec![],
+            skip: vec![],
+            only: vec![],
+            use_color: false,
+        };
+        for include_identifiers in [true, false] {
+            opts.include_identifiers = include_identifiers;
+            let redact = opts.redact_options();
+            for text in [
+                render_json_string(&report, &redact).expect("json"),
+                render_human_string(&report, &redact, &opts).expect("text"),
+            ] {
+                assert!(!text.contains("user:pass"), "{text}");
+                assert!(text.contains("http://***@"), "{text}");
+                assert!(text.contains("https://***@"), "{text}");
+            }
+        }
     }
 }

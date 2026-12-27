@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
+use crate::common::http_hosts::redact_target_userinfo;
+
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&DNS, &TCP, &HTTP];
@@ -69,16 +71,18 @@ fn check_dns(ctx: &CheckCtx) -> CheckResult {
     let mut failures: Vec<String> = Vec::new();
     let mut successes: Vec<String> = Vec::new();
     for raw in &ctx.remote_checks {
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
         let Some((host, port, _)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
         match format!("{host}:{port}").to_socket_addrs() {
             Ok(iter) => {
                 let count = iter.count();
-                successes.push(format!("{raw}: {count} addr"));
+                successes.push(format!("{shown}: {count} addr"));
             }
-            Err(e) => failures.push(format!("{raw}: {e}")),
+            Err(e) => failures.push(format!("{shown}: {e}")),
         }
     }
     if failures.is_empty() {
@@ -103,14 +107,16 @@ fn check_tcp(ctx: &CheckCtx) -> CheckResult {
     let per_target = Duration::from_millis(750);
 
     for raw in &ctx.remote_checks {
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
         let Some((host, port, _)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
         let addrs = match format!("{host}:{port}").to_socket_addrs() {
             Ok(v) => v.collect::<Vec<_>>(),
             Err(e) => {
-                failures.push(format!("{raw}: resolve: {e}"));
+                failures.push(format!("{shown}: resolve: {e}"));
                 continue;
             }
         };
@@ -124,9 +130,9 @@ fn check_tcp(ctx: &CheckCtx) -> CheckResult {
         }
         let elapsed = start.elapsed().as_millis();
         if ok {
-            results.push(format!("{raw}: ok in {elapsed} ms"));
+            results.push(format!("{shown}: ok in {elapsed} ms"));
         } else {
-            failures.push(format!("{raw}: unreachable"));
+            failures.push(format!("{shown}: unreachable"));
         }
     }
 
@@ -175,8 +181,10 @@ fn check_http(ctx: &CheckCtx) -> CheckResult {
     let mut failures: Vec<String> = Vec::new();
 
     for raw in &ctx.remote_checks {
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
         let Some((host, port, url_opt)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
         let url = match url_opt {
@@ -211,12 +219,12 @@ fn check_http(ctx: &CheckCtx) -> CheckResult {
         });
         match outcome {
             Ok(code) if (200..300).contains(&code) => {
-                results.push(format!("{raw}: HTTP {code}"));
+                results.push(format!("{shown}: HTTP {code}"));
             }
             Ok(code) => {
-                failures.push(format!("{raw}: HTTP {code}"));
+                failures.push(format!("{shown}: HTTP {code}"));
             }
-            Err(e) => failures.push(format!("{raw}: {e}")),
+            Err(e) => failures.push(format!("{shown}: {e}")),
         }
     }
 

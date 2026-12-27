@@ -261,6 +261,16 @@ fn fake(rows: Vec<ProcessInfo>, system_list: bool) -> Box<dyn crate::device::tra
     Box::new(FakeReader { rows, system_list })
 }
 
+/// The `all` scope with the whole-system pass replaced by `baseline`.
+fn collect_all_rows(
+    readers: &[Box<dyn crate::device::traits::GpuReader>],
+    baseline: impl FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
+) -> Vec<ProcessInfo> {
+    collect::collect_process_rows_scoped_with(readers, ProcessScope::All, baseline, |_| {
+        panic!("the pass limited to GPU PIDs must not run in the all scope")
+    })
+}
+
 fn baseline_rows() -> Vec<ProcessInfo> {
     [10, 20, 30]
         .into_iter()
@@ -293,7 +303,7 @@ fn collect_rows_dedups_two_system_list_readers() {
         ),
     ];
     let mut calls = 0;
-    let rows = collect::collect_process_rows_with(&readers, |pids| {
+    let rows = collect_all_rows(&readers, |pids| {
         calls += 1;
         assert_eq!(pids, &HashSet::from([10, 20]));
         baseline_rows()
@@ -323,7 +333,7 @@ fn collect_rows_has_no_baseline_row_for_gpu_only_reader_pid() {
         fake(vec![process(20, "npu-0", 50, true)], false),
     ];
     let mut calls = 0;
-    let rows = collect::collect_process_rows_with(&readers, |_| {
+    let rows = collect_all_rows(&readers, |_| {
         calls += 1;
         baseline_rows()
     });
@@ -364,7 +374,7 @@ fn collect_rows_without_system_list_reader_is_deduped_gpu_union() {
         ),
     ];
     let mut calls = 0;
-    let rows = collect::collect_process_rows_with(&readers, |_| {
+    let rows = collect_all_rows(&readers, |_| {
         calls += 1;
         Vec::new()
     });
@@ -403,4 +413,145 @@ fn collect_rows_runs_one_system_pass_for_system_list_readers() {
         before + 1
     );
     assert!(rows.iter().any(|r| r.pid == std::process::id()));
+}
+
+/// The `gpu` scope returns accelerator rows only, still with the metadata of
+/// their process, and never runs the whole-system pass (issue #566).
+#[test]
+fn gpu_scope_lists_gpu_processes_without_a_system_pass() {
+    let readers = vec![
+        fake(
+            merge_gpu_processes(baseline_rows(), vec![process(10, "uuid-a", 100, true)]),
+            true,
+        ),
+        fake(vec![process(20, "npu-0", 50, true)], false),
+    ];
+    let rows = collect::collect_process_rows_scoped_with(
+        &readers,
+        ProcessScope::Gpu,
+        |_| panic!("the whole-system pass must not run in the gpu scope"),
+        |pids| {
+            assert_eq!(pids, &HashSet::from([10, 20]));
+            let mut row = process(10, "GPU", 0, true);
+            row.user = "alice".to_string();
+            vec![row]
+        },
+    );
+
+    assert_eq!(
+        keys(&rows),
+        vec![
+            (10, "uuid-a".to_string(), true),
+            (20, "npu-0".to_string(), true),
+        ]
+    );
+    assert_eq!(rows[0].user, "alice");
+    assert_eq!(rows[0].used_memory, 100);
+}
+
+/// The same through the real process table: this process is on the GPU, the
+/// child is not, and only the `all` scope reports the child.
+#[test]
+fn scope_decides_whether_other_processes_are_reported() {
+    let mut own = process(std::process::id(), "uuid-a", 100, true);
+    own.process_name.clear();
+    own.command.clear();
+    let readers = vec![fake(vec![own], true)];
+
+    let gpu = collect_process_rows_scoped(&readers, ProcessScope::Gpu);
+    assert_eq!(
+        keys(&gpu),
+        vec![(std::process::id(), "uuid-a".to_string(), true)]
+    );
+    assert!(!gpu[0].command.is_empty(), "metadata is filled in");
+    assert_eq!(gpu[0].used_memory, 100);
+
+    let all = collect_process_rows_scoped(&readers, ProcessScope::All);
+    assert!(all.iter().any(|row| !row.uses_gpu));
+    assert!(all.iter().any(|row| row.pid == std::process::id()));
+}
+
+/// A reader that recognises GPU processes by name in the shared table finds
+/// them in the `gpu` scope too, where no whole-system pass fills the table.
+#[test]
+fn gpu_scope_reads_process_names_for_a_reader_that_needs_them() {
+    struct ByName;
+    impl crate::device::traits::GpuReader for ByName {
+        fn get_gpu_info(&self) -> Vec<crate::device::types::GpuInfo> {
+            Vec::new()
+        }
+        fn get_process_info(&self) -> Vec<ProcessInfo> {
+            crate::utils::system::with_global_system(|system| {
+                system
+                    .process(Pid::from_u32(std::process::id()))
+                    .map(|p| process(p.pid().as_u32(), "by-name", 0, true))
+                    .into_iter()
+                    .collect()
+            })
+        }
+        fn includes_system_processes(&self) -> bool {
+            true
+        }
+        fn gpu_processes_need_process_names(&self) -> bool {
+            true
+        }
+    }
+
+    let rows = collect_process_rows_scoped(&[Box::new(ByName)], ProcessScope::Gpu);
+    assert_eq!(
+        keys(&rows),
+        vec![(std::process::id(), "by-name".to_string(), true)]
+    );
+}
+
+#[test]
+fn command_policy_changes_only_the_command() {
+    let rows = |commands: &[&str]| -> Vec<ProcessInfo> {
+        commands
+            .iter()
+            .map(|command| {
+                let mut row = process(1, "uuid-a", 1, true);
+                row.command = command.to_string();
+                row
+            })
+            .collect()
+    };
+    let input = ["/usr/bin/python train.py --lr 1", "a\tb", "[kworker]", ""];
+    for (command, expected) in [
+        (CommandPolicy::Full, input),
+        (
+            CommandPolicy::Argv0,
+            ["/usr/bin/python", "a", "[kworker]", ""],
+        ),
+        (CommandPolicy::Omit, ["", "", "", ""]),
+    ] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::Gpu,
+            command,
+        };
+        let mut got = rows(&input);
+        apply_process_policy(&mut got, &policy);
+        for (got, want) in got.iter().zip(rows(&expected)) {
+            assert_eq!(got.command, want.command, "{command}");
+            assert_eq!(got.process_name, want.process_name);
+            assert_eq!(got.user, want.user);
+        }
+    }
+}
+
+#[test]
+fn process_setting_names_round_trip() {
+    for scope in [ProcessScope::Gpu, ProcessScope::All] {
+        assert_eq!(scope.as_str().parse(), Ok(scope));
+    }
+    for command in [
+        CommandPolicy::Full,
+        CommandPolicy::Argv0,
+        CommandPolicy::Omit,
+    ] {
+        assert_eq!(command.as_str().parse(), Ok(command));
+    }
+    assert!("ALL".parse::<ProcessScope>().is_err());
+    assert!("none".parse::<CommandPolicy>().is_err());
 }

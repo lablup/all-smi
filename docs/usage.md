@@ -149,7 +149,9 @@ across every scraped host so operators can answer "who is using the cluster
 and how much?" at a glance. Enable per-host process collection with
 `all-smi api --processes` on every node, then press `V` in the remote view to
 jump to the tab (it sits right after `All` in the tab row and is cycled by the
-arrow keys).
+arrow keys). The default `--process-scope gpu` is all the tab needs: with `all`,
+processes that use no accelerator also count toward `NODES`, `GPUs`, `PROCS`, and
+`LONGEST`.
 
 Columns:
 
