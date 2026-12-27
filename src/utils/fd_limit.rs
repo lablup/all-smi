@@ -69,7 +69,7 @@ fn nofile_limit() -> Option<libc::rlimit> {
 }
 
 /// Whether `connections` open at once, plus [`FD_HEADROOM`], fit in the limit.
-fn fits(soft_limit: Option<u64>, connections: usize) -> bool {
+pub(crate) fn fits_nofile_limit(soft_limit: Option<u64>, connections: usize) -> bool {
     soft_limit.is_none_or(|soft| (connections as u64).saturating_add(FD_HEADROOM) <= soft)
 }
 
@@ -94,14 +94,14 @@ pub fn scrape_connections(
         usize::try_from(soft.saturating_sub(FD_HEADROOM)).unwrap_or(usize::MAX)
     });
     ScrapeConnections {
-        keep_idle: fits(soft_limit, hosts),
+        keep_idle: fits_nofile_limit(soft_limit, hosts),
         max_concurrent: max_concurrent.min(available.max(MIN_CONCURRENT_SCRAPES)),
     }
 }
 
 /// Why `targets` SSH sessions, which stay open, do not fit in `soft_limit`.
 pub fn ssh_limit_error(soft_limit: Option<u64>, targets: usize) -> Option<String> {
-    let soft = soft_limit.filter(|_| !fits(soft_limit, targets))?;
+    let soft = soft_limit.filter(|_| !fits_nofile_limit(soft_limit, targets))?;
     Some(format!(
         "{targets} SSH targets need {} open files, but the limit of this process is {soft}. \
          Raise it with `ulimit -n`, or use fewer targets",

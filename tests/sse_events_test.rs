@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use all_smi::api::FrameBus;
+use all_smi::api::admission::Admission;
 use all_smi::api::collection_health::CollectionHealth;
 use all_smi::api::server_state::ApiState;
 use all_smi::app_state::AppState;
@@ -72,7 +73,10 @@ fn build_router(bus: FrameBus) -> (Router, ApiState) {
     let interval = bus.collection_interval();
     let health = Arc::new(CollectionHealth::new(interval, interval, false));
     let state = ApiState::new(shared, bus, health);
-    (all_smi::api::build_router(state.clone()), state)
+    (
+        all_smi::api::build_router(state.clone(), &Admission::open()),
+        state,
+    )
 }
 
 /// Bind a TCP listener on `127.0.0.1:0`, serve the router, and return

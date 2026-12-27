@@ -26,12 +26,14 @@ fn clear_env() {
         "ALL_SMI_VIEW_HOSTFILE",
         "ALL_SMI_VIEW_HOSTS",
         "ALL_SMI_VIEW_INTERVAL_SECS",
+        "ALL_SMI_API_BIND",
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
         "ALL_SMI_API_PROCESS_SCOPE",
         "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
+        "ALL_SMI_API_AUTH_TOKEN_FILE",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",
         "ALL_SMI_ALERTS_UTIL_IDLE_PCT",
@@ -510,4 +512,69 @@ fn an_unreadable_file_is_told_apart_from_one_that_vanished() {
     assert_eq!(outcome.settings.source_path, None);
     assert_eq!(outcome.warnings.len(), 1);
     assert!(outcome.warnings[0].contains("disappeared"));
+}
+
+/// Issue #563: the settings of such a file are missing, so the API server has
+/// to know about it.
+#[cfg(unix)]
+#[test]
+fn a_discovered_file_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.toml");
+    std::fs::write(&file, "[api]\nbind = \"127.0.0.1\"\n").unwrap();
+    let load = |path: &Path| {
+        load_from(None, vec![path.to_path_buf()], &|_| Ok(()))
+            .unwrap()
+            .settings
+    };
+    assert_eq!(load(&file).unreadable_file, None);
+
+    let link = tmp.path().join("link.toml");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let unreadable = load(&link).unreadable_file.expect("a symlink is refused");
+    assert_eq!(unreadable.path, link);
+    assert!(unreadable.reason.contains("symlink"), "{unreadable:?}");
+
+    if crate::utils::path_trust::running_as_root() {
+        return;
+    }
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = load(&file).unreadable_file.expect("no read permission");
+    assert_eq!(unreadable.path, file);
+}
+
+/// A sandboxed service cannot look into the home directory. That is no reason
+/// to stop, and the search goes on.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_searched_is_only_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::utils::path_trust::running_as_root() {
+        return;
+    }
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let hidden = tmp.path().join("hidden");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(hidden.join("config.toml"), "").unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let dangling = tmp.path().join("dangling.toml");
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), &dangling).unwrap();
+    let next = tmp.path().join("next.toml");
+    std::fs::write(&next, "[api]\nport = 19191\n").unwrap();
+
+    let candidates = vec![hidden.join("config.toml"), dangling.clone(), next.clone()];
+    let outcome = load_from(None, candidates, &|_| Ok(())).unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(outcome.settings.unreadable_file, None);
+    assert_eq!(outcome.settings.source_path, Some(next));
+    assert_eq!(outcome.warnings.len(), 2, "{:?}", outcome.warnings);
+    for (warning, path) in outcome.warnings.iter().zip([&hidden, &dangling]) {
+        assert!(warning.contains(path.to_str().unwrap()), "{warning}");
+    }
 }

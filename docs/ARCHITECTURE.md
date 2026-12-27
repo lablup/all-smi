@@ -141,19 +141,25 @@ API mode supports Unix Domain Sockets (UDS) as an alternative to TCP for local I
 
 #### Implementation Details
 - **Listener options**: TCP only, UDS only, or both simultaneously
-- **Platform defaults**:
-  - Linux: `/var/run/all-smi.sock` (fallback to `/tmp/all-smi.sock`)
-  - macOS: `/tmp/all-smi.sock`
+- **Default path** (`src/api/unix_socket.rs`): `$RUNTIME_DIRECTORY`, `/var/run` as root, `$XDG_RUNTIME_DIR`, or a private `all-smi-<uid>` directory in the temporary directory. Never directly in a directory that others can write to
 - **Socket lifecycle**:
-  - Stale socket removal on startup (atomic, TOCTOU-safe)
-  - Graceful cleanup on shutdown via signal handlers
-- **Security**: Socket permissions set to `0600` immediately after bind
+  - On startup, a socket that refuses connections is removed. A live socket or any other file stays, and the bind fails
+  - On shutdown, the file is removed before the socket closes, if it is still the one that was created
+- **Security**: The umask gives the socket mode `0600` at bind. The collectors start after the bind, because the umask belongs to the whole process
 - **Platform availability**: Unix only (Linux, macOS)
 
 #### Architecture
 ```
 Client (curl/Python) → Unix Socket → Axum Server → Same handlers as TCP
 ```
+
+### Listeners and Request Admission
+
+- `src/api/listen.rs` binds TCP and the Unix socket independently and serves both. If neither can be bound, the fatal shutdown latch makes the process exit with status 1. Its accept loop replaces `axum::serve`, which offers no timeouts and no connection limit. A permit is taken before each accept, so clients over the limit wait in the kernel's listen queue. With two listeners the limit is split into two pools, so that TCP clients cannot lock out the Unix socket.
+- `src/api/stall_timeout.rs` wraps each connection and fails a write that the client has not taken any of for 30 seconds.
+- `src/api/server.rs` refuses to serve a non-loopback address without a token when a config file was found but could not be read (`Settings::unreadable_file`).
+- `src/api/admission.rs` checks the `Host` allowlist and the bearer token for `/metrics`, `/snapshot`, and `/events`. The router for the Unix socket is built with `Admission::open()`, and `/-/ready` is outside the checked routes. The CORS layer is outermost, so that preflight requests need no token.
+- Each `/events` stream holds a permit from a semaphore in `FrameBus` until it is dropped.
 
 ### State Management
 

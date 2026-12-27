@@ -11,6 +11,9 @@ all-smi api --port 9090
 # Custom update interval (default: 3 seconds)
 all-smi api --port 9090 --interval 5
 
+# Accept connections from this host only
+all-smi api --bind 127.0.0.1
+
 # Include processes that use an accelerator
 all-smi api --port 9090 --processes
 
@@ -27,10 +30,8 @@ The body follows the Prometheus text exposition format strictly: each metric fam
 For local IPC scenarios, API mode supports Unix Domain Sockets:
 
 ```bash
-# Use default socket path
+# Use default socket path (see below)
 all-smi api --socket
-# Linux: /var/run/all-smi.sock (or /tmp/all-smi.sock)
-# macOS: /tmp/all-smi.sock
 
 # Use custom socket path
 all-smi api --socket /custom/path/all-smi.sock
@@ -44,17 +45,79 @@ all-smi api --port 0 --socket
 
 Access metrics via Unix socket:
 ```bash
-curl --unix-socket /tmp/all-smi.sock http://localhost/metrics
+curl --unix-socket "$XDG_RUNTIME_DIR/all-smi.sock" http://localhost/metrics
 ```
 
 ```python
-# Python example
+# Python example, for a server started as root
 import requests_unixsocket
 session = requests_unixsocket.Session()
-r = session.get('http+unix://%2Ftmp%2Fall-smi.sock/metrics')
+r = session.get('http+unix://%2Fvar%2Frun%2Fall-smi.sock/metrics')
 ```
 
-**Security**: Socket permissions are set to `0600` (owner-only access).
+**Default path**: without a path, `all-smi.sock` goes into the first of these places that applies. The log names the path at startup.
+
+1. `$RUNTIME_DIRECTORY`, which systemd sets for a unit with `RuntimeDirectory=`. With the shipped unit this is `/run/all-smi`.
+2. `/var/run`, when all-smi runs as root.
+3. `$XDG_RUNTIME_DIR`, when it belongs to the user and nobody else can access it.
+4. `all-smi-<uid>` in the temporary directory (`$TMPDIR`, or `/tmp`). all-smi creates this directory with mode `0700` and refuses to use one that has another owner or mode.
+
+Releases up to v0.31.3 used `/tmp/all-smi.sock` on macOS and for users other than root on Linux. Pass `--socket /tmp/all-smi.sock` to keep that path.
+
+**Security**: The socket has mode `0600` (owner-only access) from the moment it exists. The [bearer token and the host allowlist](#restricting-access) do not apply to it.
+
+**Existing files**: a socket that no process listens on any more is replaced. Anything else at the path, such as a regular file or the socket of a running server, stays, and the socket is not opened. A TCP listener that was requested as well keeps serving. If no listener can be opened, all-smi exits with status 1.
+
+## Restricting Access
+
+By default the API listens on every IPv4 interface and answers everyone, as is usual for Prometheus exporters. all-smi logs a warning about that at startup. The settings below restrict it. They are also listed in the [`[api]` configuration reference](docs/configuration.md#schema).
+
+### Listen address
+
+`--bind`, `ALL_SMI_API_BIND`, or `[api] bind` takes one IPv4 or IPv6 address. `127.0.0.1` or `::1` accepts connections from the same host only, for example from a reverse proxy. `::` listens on every IPv6 interface, and whether it accepts IPv4 as well follows the operating system setting (on Linux `net.ipv6.bindv6only`). Anything that is not an address stops all-smi with an error.
+
+### Bearer token
+
+```bash
+install -m 0600 /dev/null /etc/all-smi/api-token
+openssl rand -hex 32 > /etc/all-smi/api-token
+ALL_SMI_API_AUTH_TOKEN_FILE=/etc/all-smi/api-token all-smi api
+
+# `printf` is built into the shell, so the token does not appear in the process list.
+printf 'Authorization: Bearer %s\n' "$(cat /etc/all-smi/api-token)" |
+  curl -H @- http://localhost:9090/metrics
+```
+
+With a token configured, `/metrics`, `/snapshot`, and `/events` on the TCP listener answer `401 Unauthorized` with `WWW-Authenticate: Bearer` unless the request carries it. `/-/ready` needs no token.
+
+| Source | Notes |
+|--------|-------|
+| `ALL_SMI_API_AUTH_TOKEN_FILE`, or `[api] auth_token_file` | Used first. Whitespace around the token is ignored. On Unix the file must have no access for group and others (`chmod 600`) and belong to root or to the account that all-smi runs as. A symlink is followed, and the file it leads to is checked. A Kubernetes secret that is mounted readable for a group, for example through `fsGroup`, is refused: use the environment variable instead. On Windows the permissions are not checked. |
+| `ALL_SMI_API_AUTH_TOKEN` | The token itself. The programs that all-smi starts inherit it, so prefer the file. |
+
+There is no command-line option for the token, because other users can read command lines. The token is read once at startup, so restart all-smi to change it. A source that is set but unusable, for example an empty variable or a file that others can read, stops all-smi with an error instead of leaving the API open. The same goes for `auth_token` and `allowed_hosts` in the `[api]` section, which are not settings.
+
+The exporter does not support TLS, so the token and the metrics travel in cleartext. When clients are on other hosts, bind to `127.0.0.1` and put a reverse proxy that terminates TLS in front. all-smi logs a warning when a token is used on an address that is not loopback.
+
+In Prometheus, set `authorization: { credentials_file: ... }` in the scrape config. `all-smi view` and `record` send the token in `ALL_SMI_AUTH_TOKEN`, but refuse to send it to another host over `http://` unless `ALL_SMI_ALLOW_INSECURE_AUTH` is set. See [Bearer token](docs/usage.md#bearer-token). A browser `EventSource` cannot send the header.
+
+### Host allowlist
+
+`ALL_SMI_API_ALLOWED_HOSTS` (environment only) is a comma-separated list of `host` or `host:port` values, such as `node-1.example,127.0.0.1:9090,[::1]`. An entry without a port matches every port. `/metrics`, `/snapshot`, and `/events` on the TCP listener then answer `421 Misdirected Request` when the `Host` of a request is not on the list, or missing as in some HTTP/1.0 requests. This stops a web page from reaching the API through a DNS name it controls (DNS rebinding). List every name and address that your clients use.
+
+`/-/ready` is exempt, because orchestrator probes send the address of the pod or host. Without the variable every host is accepted. An entry that is not a host stops all-smi with an error.
+
+### Unreadable config file
+
+If all-smi finds a config file but cannot read it, for example because it is a symlink or has no read permission, its settings are missing. `all-smi api` then exits with status 1 instead of answering the network without the restrictions that the file may contain. It still starts when it listens only on a loopback address or a Unix socket, or when a token is set through the environment.
+
+### Connection limits
+
+- **Open connections.** At most 512 connections, over TCP and the Unix socket together, are open at the same time. Set `ALL_SMI_API_MAX_CONNECTIONS` to change that, or to `0` for no limit. Clients over the limit wait until a connection closes, and all-smi logs a warning the first time that happens. When both listeners are used, 16 of the connections (half of them below a limit of 32) are reserved for the Unix socket, so that clients on the network cannot lock out local ones. Each listener needs at least one, so the smallest effective limit is then 2.
+- **Open files.** all-smi raises its soft limit on open files as far as the hard limit allows, and logs a warning when the connections still do not fit.
+- **Idle connections.** A client has 30 seconds to send the headers of a request. This also closes a keep-alive connection that is idle for 30 seconds, so a scraper with a longer interval reconnects for each scrape. `/events` streams are not affected.
+- **Clients that stop reading.** A connection is closed when data for the client has been waiting for 30 seconds and the client took none of it.
+- **Not covered.** There is no limit per client. One client can hold many connections by sending a request on each of them every 30 seconds. Use a firewall or a reverse proxy where that matters.
 
 ## Readiness and the Startup Window
 
@@ -195,7 +258,7 @@ data: { … }
 |-----------|---------|---------|
 | `include` | `gpu,cpu,memory,chassis` | Same grammar as `/snapshot`. |
 | `throttle` | = collection interval | Minimum seconds between emitted events. Clamped to `>=` the collection interval. |
-| `heartbeat` | `30` | Keep-alive comment interval in seconds. |
+| `heartbeat` | `30` | Keep-alive comment interval in seconds, at most 60. |
 
 **Keep-alive and lag**
 
@@ -242,10 +305,12 @@ turned off for the SSE route.
 
 ### Security knobs
 
+For the listen address, the bearer token, the host allowlist, and connection limits, see [Restricting access](#restricting-access).
+
 | Env var | Default | Effect |
 |---------|---------|--------|
 | `ALL_SMI_API_CORS_ALLOWED_ORIGINS` | (empty → **no CORS**) | Comma-separated list of origins permitted to read `/metrics`, `/snapshot`, and `/events` cross-origin. Set to `*` to allow all origins; a warning is logged in that case. |
-| `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` | `256` | Cap on concurrent `/events` subscribers. Extra clients get `503 Service Unavailable` with `Retry-After: 5`. Set to `0` to disable the cap. |
+| `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` | `256` | Cap on concurrent `/events` subscribers. Extra clients get `503 Service Unavailable` with `Retry-After: 5`. `/snapshot` requests do not count. Set to `0` to disable the cap. |
 
 The default CORS posture blocks cross-origin browser reads of the live
 telemetry stream. That includes process command lines (when

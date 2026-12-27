@@ -145,7 +145,7 @@ pub fn running_as_root() -> bool {
 }
 
 #[cfg(unix)]
-fn effective_uid() -> u32 {
+pub(crate) fn effective_uid() -> u32 {
     // SAFETY: `geteuid` takes no arguments, touches no memory of ours, and
     // cannot fail.
     unsafe { libc::geteuid() }

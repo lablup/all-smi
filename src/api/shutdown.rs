@@ -197,7 +197,7 @@ pub(crate) fn mark_serving() {
 /// finish the open requests.
 ///
 /// `serve` gets the latch that tells the server to stop accepting. Without
-/// the limit, one client on the endless `/events` stream keeps axum's
+/// the limit, one client on the endless `/events` stream keeps the
 /// graceful shutdown waiting forever, and the cleanup after it, the energy
 /// WAL flush included, never runs (issue #555).
 pub(crate) async fn serve_until<F: Future<Output = ()>>(
@@ -222,7 +222,7 @@ pub(crate) async fn serve_until<F: Future<Output = ()>>(
 /// Complete when the process receives Ctrl+C on any platform, a
 /// `SIGTERM` on Unix, or an in-process [`request_shutdown`] or
 /// [`request_fatal_shutdown`]. Callers pass
-/// this to [`serve_until`], which makes `axum::serve` return so the parent
+/// this to [`serve_until`], which makes the listeners stop so the parent
 /// function can run post-shutdown cleanup (energy WAL flush, socket cleanup,
 /// etc.).
 pub(crate) async fn shutdown_signal() {

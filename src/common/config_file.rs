@@ -39,6 +39,7 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use toml::Value as TomlValue;
@@ -160,9 +161,20 @@ pub struct Settings {
     /// Path the settings were actually loaded from. `None` means we
     /// used compiled defaults + env overrides only.
     pub source_path: Option<PathBuf>,
+    /// The discovered file, when it exists but could not be read, so that its
+    /// settings are missing here. `all-smi api` refuses to serve the network
+    /// then, because the file may have restricted access to it (issue #563).
+    pub unreadable_file: Option<UnreadableFile>,
     /// Unknown top-level / section keys encountered during parse.
     /// Populated even when `--strict` is off so `config print` can warn.
     pub unknown_keys: Vec<String>,
+}
+
+/// See [`Settings::unreadable_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableFile {
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone)]
@@ -199,6 +211,8 @@ pub struct ViewSettings {
 
 #[derive(Debug, Clone)]
 pub struct ApiSettings {
+    /// Address of the TCP listener (issue #563).
+    pub bind: IpAddr,
     pub port: u16,
     pub socket: SocketSetting,
     pub processes: bool,
@@ -207,6 +221,10 @@ pub struct ApiSettings {
     /// How much of each command line is exported (issue #566).
     pub process_command: CommandPolicy,
     pub interval_secs: u64,
+    /// File with the bearer token that TCP clients have to send (issue #563).
+    /// A token given through the environment is not part of the settings, so
+    /// that printing them cannot disclose it.
+    pub auth_token_file: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -254,12 +272,14 @@ impl Default for Settings {
             local: LocalSettings::default(),
             view: ViewSettings::default(),
             api: ApiSettings {
+                bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 port: 9090,
                 socket: SocketSetting::Unset,
                 processes: false,
                 process_scope: ProcessScope::default(),
                 process_command: CommandPolicy::default(),
                 interval_secs: 3,
+                auth_token_file: None,
             },
             alerts: AlertConfig::default(),
             energy: EnergyConfig::default(),
@@ -277,6 +297,7 @@ impl Default for Settings {
                 default_pretty: true,
             },
             source_path: None,
+            unreadable_file: None,
             unknown_keys: Vec::new(),
         }
     }
@@ -343,6 +364,7 @@ fn load_from(
     trust: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<LoadOutcome, ConfigError> {
     let mut warnings = Vec::new();
+    let mut unreadable_file = None;
 
     let (raw, source_path, unknown_keys): (RawConfig, Option<PathBuf>, Vec<String>) =
         if let Some(path) = explicit {
@@ -369,6 +391,10 @@ fn load_from(
                             path.display()
                         )
                     } else {
+                        unreadable_file = Some(UnreadableFile {
+                            path: path.clone(),
+                            reason: e.to_string(),
+                        });
                         format!(
                             "{UNREADABLE_PREFIX}{} ({e}); using defaults",
                             path.display()
@@ -383,6 +409,7 @@ fn load_from(
 
     let mut settings = Settings {
         source_path,
+        unreadable_file,
         unknown_keys,
         ..Settings::default()
     };
@@ -394,28 +421,52 @@ fn load_from(
 }
 
 /// The first existing candidate that passes `trust`, and the path to read it
-/// from. Each rejected one adds a warning.
+/// from. Each rejected one adds a warning, and so does each one that cannot be
+/// looked up. The latter is not an error, because a service whose sandbox
+/// hides the home directories has such a candidate legitimately.
 fn first_trusted(
     candidates: Vec<PathBuf>,
     trust: &dyn Fn(&Path) -> Result<(), String>,
     warnings: &mut Vec<String>,
 ) -> Option<(PathBuf, PathBuf)> {
-    candidates
-        .into_iter()
-        .filter(|path| path.exists())
-        .find_map(|path| {
-            let resolved = paths::resolve_parent(&path);
-            match trust(&resolved) {
-                Ok(()) => Some((path, resolved)),
-                Err(reason) => {
-                    warnings.push(format!(
-                        "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
-                        path.display()
-                    ));
-                    None
-                }
+    candidates.into_iter().find_map(|path| {
+        let problem = match path.try_exists() {
+            Ok(true) => None,
+            Ok(false) if path.is_symlink() => Some("it is a dangling symlink".to_string()),
+            Ok(false) => return None,
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(problem) = problem {
+            warnings.push(format!(
+                "config: could not look for {}: {problem}",
+                path.display()
+            ));
+            return None;
+        }
+        let resolved = paths::resolve_parent(&path);
+        match trust(&resolved) {
+            Ok(()) => Some((path, resolved)),
+            Err(reason) => {
+                warnings.push(format!(
+                    "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
+                    path.display()
+                ));
+                None
             }
-        })
+        }
+    })
+}
+
+/// Parse the address that `all-smi api` listens on. An error stops startup in
+/// every source: falling back to the default would expose the API more than
+/// the operator asked for (issue #563).
+pub(super) fn parse_bind(value: &str) -> Result<IpAddr, String> {
+    value.trim().parse().map_err(|_| {
+        format!(
+            "must be an IPv4 or IPv6 address such as 127.0.0.1 or ::1, got `{}`",
+            value.escape_debug()
+        )
+    })
 }
 
 /// Schema-version gate. Returning an error short-circuits `load`.
@@ -477,8 +528,8 @@ pub fn validate_file_with_warnings(path: &Path, strict: bool) -> Result<LoadOutc
 /// [`RawConfig`] — no second parse of the source text, saving one full
 /// traversal of the document plus its allocations on every load.
 pub fn parse_toml(contents: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
-    let value: TomlValue =
-        toml::from_str(contents).map_err(|e| ConfigError::Parse(e.to_string()))?;
+    let value: TomlValue = toml::from_str(contents).map_err(|e| parse_error(contents, &e))?;
+    reject_misplaced_api_keys(&value)?;
     let raw: RawConfig = value
         .clone()
         .try_into()
@@ -501,6 +552,44 @@ pub fn parse_toml(contents: &str) -> Result<(RawConfig, Vec<String>), ConfigErro
     }
 
     Ok((raw, unknown.into_iter().collect()))
+}
+
+/// The parser's message with the line it is about, unless that line may hold a
+/// token.
+fn parse_error(contents: &str, error: &toml::de::Error) -> ConfigError {
+    let start = error.span().map_or(0, |span| span.start);
+    let before = contents.get(..start).unwrap_or(contents);
+    let line = before.matches('\n').count();
+    let has_token = |line: &str| line.contains("auth_token");
+    if contents.lines().nth(line).is_some_and(has_token) {
+        let message = error.message();
+        return ConfigError::Parse(format!("line {}: {message}", line + 1));
+    }
+    ConfigError::Parse(error.to_string())
+}
+
+/// `[api]` keys that look right but do nothing. Ignoring them like any other
+/// unknown key would leave the API open to everyone although the file seems to
+/// restrict it (issue #563). The errors do not repeat the value.
+fn reject_misplaced_api_keys(value: &TomlValue) -> Result<(), ConfigError> {
+    for (key, instead) in [
+        (
+            "auth_token",
+            "put the token in a file with mode 0600 and name that in `auth_token_file`, or set \
+             ALL_SMI_API_AUTH_TOKEN in the environment",
+        ),
+        (
+            "allowed_hosts",
+            "set ALL_SMI_API_ALLOWED_HOSTS in the environment",
+        ),
+    ] {
+        if value.get("api").and_then(|api| api.get(key)).is_some() {
+            return Err(ConfigError::Semantic(format!(
+                "api.{key} is not a config file setting; {instead}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Read a config file into a `String`, enforcing a hard size cap of
@@ -585,12 +674,14 @@ fn scan_unknown_subkeys(top: &toml::map::Map<String, TomlValue>, out: &mut BTree
     check(
         "api",
         &[
+            "bind",
             "port",
             "socket",
             "processes",
             "process_scope",
             "process_command",
             "interval_secs",
+            "auth_token_file",
         ],
         out,
         top,

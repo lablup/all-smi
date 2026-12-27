@@ -35,7 +35,8 @@ use serde::Deserialize;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::api::frame_bus::{FrameBus, LatestFrame};
+use crate::api::frame_bus::{FrameBus, LatestFrame, SseSlot};
+use crate::api::listen::limit_from_env;
 
 use super::snapshot::{SectionFilter, parse_include};
 
@@ -45,9 +46,13 @@ use super::snapshot::{SectionFilter, parse_include};
 /// so 30 s sits comfortably under both.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
 
-/// Upper bound for `?throttle=` and `?heartbeat=` so a buggy client cannot
-/// silently request an hour-long gap and block a reverse-proxy timeout
-/// from triggering. 24 h feels like a generous ceiling for both.
+/// Upper bound for `?heartbeat=`. Writing to a client is how the server finds
+/// out that it is gone, so a long interval would keep its slot and its
+/// connection in use for as long (issue #563).
+pub const MAX_HEARTBEAT_SECS: u64 = 60;
+
+/// Upper bound for `?throttle=` so a buggy client cannot silently request a
+/// gap without end. 24 h feels like a generous ceiling.
 pub const MAX_INTERVAL_SECS: u64 = 86_400;
 
 /// Default cap on the number of concurrent SSE subscribers. 256 fits the
@@ -62,31 +67,15 @@ pub const MAX_INTERVAL_SECS: u64 = 86_400;
 /// cap via `ALL_SMI_API_MAX_SSE_SUBSCRIBERS`.
 pub const DEFAULT_MAX_SSE_SUBSCRIBERS: usize = 256;
 
-/// The SSE subscriber cap from the environment, or
-/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. `0` disables the cap. Read once, so that
-/// an invalid value is reported once and not for every request.
-fn configured_max_subscribers() -> usize {
-    static CAP: LazyLock<usize> = LazyLock::new(|| {
-        let value = std::env::var("ALL_SMI_API_MAX_SSE_SUBSCRIBERS").unwrap_or_default();
-        parse_max_subscribers(&value).unwrap_or_else(|error| {
-            tracing::warn!(
-                %value,
-                %error,
-                "ALL_SMI_API_MAX_SSE_SUBSCRIBERS is not a valid number; using the default of \
-                 {DEFAULT_MAX_SSE_SUBSCRIBERS}"
-            );
-            DEFAULT_MAX_SSE_SUBSCRIBERS
-        })
-    });
-    *CAP
-}
-
-/// An empty value counts as unset, as in the shipped environment file.
-fn parse_max_subscribers(value: &str) -> Result<usize, std::num::ParseIntError> {
-    match value.trim() {
-        "" => Ok(DEFAULT_MAX_SSE_SUBSCRIBERS),
-        value => value.parse(),
-    }
+/// Read the SSE subscriber cap from the environment, falling back to
+/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. A parse failure logs a warning and
+/// keeps the default so misconfiguration never disables the cap
+/// silently; setting the value to `0` explicitly disables the cap.
+pub(crate) fn configured_max_subscribers() -> usize {
+    limit_from_env(
+        "ALL_SMI_API_MAX_SSE_SUBSCRIBERS",
+        DEFAULT_MAX_SSE_SUBSCRIBERS,
+    )
 }
 
 /// Shortest time between two warnings about rejected subscriptions.
@@ -148,7 +137,7 @@ pub struct EventsQuery {
     pub throttle: Option<u64>,
     /// Keep-alive interval in seconds. Falls back to
     /// [`DEFAULT_HEARTBEAT_SECS`] when omitted or when a value of `0` is
-    /// supplied.
+    /// supplied, and is at most [`MAX_HEARTBEAT_SECS`].
     pub heartbeat: Option<u64>,
 }
 
@@ -165,44 +154,44 @@ pub async fn events_handler(
     let heartbeat = resolve_heartbeat(params.heartbeat);
 
     // Cap concurrent SSE subscribers to protect the server from FD /
-    // memory exhaustion via a misbehaving or malicious client. Using
-    // `subscriber_count()` has a benign race (one call may read before
-    // another subscriber registers) — that is acceptable because the
-    // cap is a soft defence rather than a hard invariant, and because
-    // the producer is non-blocking regardless of subscriber count.
-    let cap = configured_max_subscribers();
-    if cap > 0 && bus.subscriber_count() >= cap {
-        if let Some(suppressed) = REJECTION_LOG.should_log_rejection(monotonic_secs()) {
-            tracing::warn!(
-                current_subscribers = bus.subscriber_count(),
-                cap,
-                suppressed,
-                "rejecting SSE subscriptions: subscriber cap reached. Raise \
-                 ALL_SMI_API_MAX_SSE_SUBSCRIBERS, or set it to 0 to disable the cap. Repeated at \
-                 most once a minute; `suppressed` counts the rejections since the last line."
+    // memory exhaustion via a misbehaving or malicious client. The slot
+    // moves into the stream below and is free again when that is dropped.
+    let slot = match bus.try_sse_slot() {
+        Ok(slot) => slot,
+        Err(cap) => {
+            if let Some(suppressed) = REJECTION_LOG.should_log_rejection(monotonic_secs()) {
+                tracing::warn!(
+                    current_subscribers = bus.subscriber_count(),
+                    cap,
+                    suppressed,
+                    "rejecting SSE subscriptions: subscriber cap reached. Raise \
+                     ALL_SMI_API_MAX_SSE_SUBSCRIBERS, or set it to 0 to disable the cap. Repeated at \
+                     most once a minute; `suppressed` counts the rejections since the last line."
+                );
+            }
+            let body = serde_json::json!({
+                "error": "subscriber_cap_exceeded",
+                "message": format!(
+                    "SSE subscriber cap {cap} reached; retry later or tune \
+                     ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
+                ),
+            })
+            .to_string();
+            let mut resp = (StatusCode::SERVICE_UNAVAILABLE, body).into_response();
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
             );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            // `Retry-After` helps well-behaved clients (including browsers
+            // following the `EventSource` reconnection algorithm) back off
+            // instead of spamming the server while we are already at capacity.
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            return resp;
         }
-        let body = serde_json::json!({
-            "error": "subscriber_cap_exceeded",
-            "message": format!(
-                "SSE subscriber cap {cap} reached; retry later or tune ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
-            ),
-        })
-        .to_string();
-        let mut resp = (StatusCode::SERVICE_UNAVAILABLE, body).into_response();
-        resp.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
-        resp.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        // `Retry-After` helps well-behaved clients (including browsers
-        // following the `EventSource` reconnection algorithm) back off
-        // instead of spamming the server while we are already at capacity.
-        resp.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
-        return resp;
-    }
+    };
 
     // `Last-Event-ID` is logged but never used for replay. Including it in
     // the debug trace helps operators match up a reconnect with the
@@ -222,7 +211,7 @@ pub async fn events_handler(
         );
     }
 
-    let stream = build_sse_stream(bus.clone(), bus.subscribe(), filter, throttle);
+    let stream = build_sse_stream(bus.clone(), bus.subscribe(), slot, filter, throttle);
     let sse = Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat).text("keep-alive"));
 
     // Discourage reverse proxies (nginx, cloudfront, etc.) from
@@ -260,7 +249,7 @@ fn resolve_heartbeat(user: Option<u64>) -> Duration {
     if secs == 0 {
         Duration::from_secs(DEFAULT_HEARTBEAT_SECS)
     } else {
-        Duration::from_secs(secs.clamp(1, MAX_INTERVAL_SECS))
+        Duration::from_secs(secs.clamp(1, MAX_HEARTBEAT_SECS))
     }
 }
 
@@ -268,6 +257,8 @@ fn resolve_heartbeat(user: Option<u64>) -> Duration {
 struct StreamState {
     bus: FrameBus,
     rx: Receiver<LatestFrame>,
+    /// Held until the client is gone.
+    _slot: SseSlot,
     filter: SectionFilter,
     throttle: Duration,
     last_emit: Option<Instant>,
@@ -278,10 +269,11 @@ struct StreamState {
 ///
 /// `bus` is the bus `rx` was subscribed on; the stream asks it for each
 /// frame's serialized body, which is shared by every client with the same
-/// filter (issue #503).
+/// filter (issue #503). `slot` is released when the stream is dropped.
 pub fn build_sse_stream(
     bus: FrameBus,
     rx: Receiver<LatestFrame>,
+    slot: SseSlot,
     filter: SectionFilter,
     throttle: Duration,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
@@ -289,6 +281,7 @@ pub fn build_sse_stream(
         StreamState {
             bus,
             rx,
+            _slot: slot,
             filter,
             throttle,
             last_emit: None,
@@ -421,6 +414,16 @@ mod tests {
         assert_eq!(d, Duration::from_secs(10));
     }
 
+    #[test]
+    fn a_heartbeat_is_at_most_a_minute() {
+        for (asked, expected) in [(59, 59), (60, 60), (61, 60), (MAX_INTERVAL_SECS, 60)] {
+            assert_eq!(
+                resolve_heartbeat(Some(asked)),
+                Duration::from_secs(expected)
+            );
+        }
+    }
+
     /// Regression for the security review of #193: `u64::clamp(lo, hi)`
     /// panics when `lo > hi`. A misconfigured collection interval above
     /// `MAX_INTERVAL_SECS` used to crash every `/events` handler call;
@@ -445,17 +448,6 @@ mod tests {
         // simply must not panic. Returning the saturated ceiling is the
         // documented degraded behaviour.
         assert!(d <= Duration::from_secs(MAX_INTERVAL_SECS));
-    }
-
-    #[test]
-    fn an_empty_subscriber_cap_means_the_default() {
-        for value in ["", " "] {
-            let cap = parse_max_subscribers(value);
-            assert_eq!(cap, Ok(DEFAULT_MAX_SSE_SUBSCRIBERS));
-        }
-        assert_eq!(parse_max_subscribers(" 12 "), Ok(12));
-        assert_eq!(parse_max_subscribers("0"), Ok(0));
-        assert!(parse_max_subscribers("many").is_err());
     }
 
     #[test]
@@ -509,7 +501,13 @@ mod tests {
         let filter = SectionFilter::default_http();
         let rx = bus.subscribe();
         bus.publish(minimal_snapshot()).await;
-        let stream = build_sse_stream(bus.clone(), rx, filter, Duration::from_millis(10));
+        let stream = build_sse_stream(
+            bus.clone(),
+            rx,
+            bus.try_sse_slot().unwrap(),
+            filter,
+            Duration::from_millis(10),
+        );
         futures_util::pin_mut!(stream);
         let next = stream.next().await.expect("stream yields at least once");
         assert!(next.is_ok());
@@ -525,9 +523,79 @@ mod tests {
         for _ in 0..(crate::api::frame_bus::FRAME_BUFFER + 4) {
             bus.publish(minimal_snapshot()).await;
         }
-        let stream = build_sse_stream(bus.clone(), rx, filter, Duration::from_millis(10));
+        let stream = build_sse_stream(
+            bus.clone(),
+            rx,
+            bus.try_sse_slot().unwrap(),
+            filter,
+            Duration::from_millis(10),
+        );
         futures_util::pin_mut!(stream);
         let first = stream.next().await.expect("stream yields at least once");
         assert!(first.is_ok());
+    }
+
+    /// Call the handler as the router does, and return the response with its
+    /// stream still open.
+    async fn subscribe(bus: &FrameBus) -> Response {
+        events_handler(
+            State(bus.clone()),
+            Query(EventsQuery::default()),
+            HeaderMap::new(),
+        )
+        .await
+    }
+
+    /// Issue #563: the check and the subscription used to be two steps, so
+    /// simultaneous requests could pass the check together, and `/snapshot`
+    /// requests that wait for a frame took slots away.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn simultaneous_requests_get_exactly_the_configured_streams() {
+        const CAP: usize = 8;
+        const REQUESTS: usize = 64;
+        let bus = FrameBus::with_max_sse_subscribers(Duration::from_secs(1), CAP);
+        let _snapshot_waiters: Vec<_> = (0..CAP).map(|_| bus.subscribe()).collect();
+        let start = std::sync::Arc::new(tokio::sync::Barrier::new(REQUESTS));
+        let requests: Vec<_> = (0..REQUESTS)
+            .map(|_| {
+                let (bus, start) = (bus.clone(), start.clone());
+                tokio::spawn(async move {
+                    start.wait().await;
+                    subscribe(&bus).await
+                })
+            })
+            .collect();
+        let (mut open, mut refused) = (Vec::new(), Vec::new());
+        for request in requests {
+            let response = request.await.unwrap();
+            match response.status() {
+                StatusCode::OK => open.push(response),
+                _ => refused.push(response),
+            }
+        }
+        assert_eq!((open.len(), refused.len()), (CAP, REQUESTS - CAP));
+        for response in &refused {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+        }
+
+        // A client that leaves makes room for the next one.
+        drop(open.pop());
+        let next = subscribe(&bus).await;
+        assert_eq!(next.status(), StatusCode::OK);
+        assert_eq!(
+            subscribe(&bus).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cap_of_zero_means_no_cap() {
+        let bus = FrameBus::with_max_sse_subscribers(Duration::from_secs(1), 0);
+        let mut open = Vec::new();
+        for _ in 0..DEFAULT_MAX_SSE_SUBSCRIBERS + 1 {
+            open.push(subscribe(&bus).await);
+        }
+        assert!(open.iter().all(|r| r.status() == StatusCode::OK));
     }
 }

@@ -52,3 +52,28 @@ pub(crate) fn make_group_writable(dir: &std::path::Path) -> u32 {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o775)).unwrap();
     std::fs::metadata(dir).unwrap().gid()
 }
+
+/// Run the test `name` of `module` alone in a process of its own, and return
+/// `true` in that process. For a test that changes the umask, even for a
+/// moment: another test that creates a directory at the same time would get
+/// one it cannot use.
+#[allow(dead_code, reason = "only some targets and features have such tests")]
+pub(crate) fn in_own_process(module: &str, name: &str) -> bool {
+    const MARKER: &str = "ALL_SMI_TEST_OWN_PROCESS";
+    if std::env::var_os(MARKER).is_some() {
+        return true;
+    }
+    let module = module.split_once("::").unwrap().1;
+    let output = crate::utils::command::new_command(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{name}")])
+        .env(MARKER, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}

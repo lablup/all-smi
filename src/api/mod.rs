@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// Bearer token and `Host` checks (issue #563).
+pub mod admission;
 /// Whether the exported data is current (issue #572).
 pub mod collection_health;
 pub mod collection_loop;
@@ -22,6 +24,8 @@ pub mod handlers;
 /// One-way boolean latch used for shutdown and readiness signalling
 /// (issue #311).
 pub mod latch;
+/// Binding and serving with connection limits (issue #563).
+pub(crate) mod listen;
 pub mod metrics;
 pub mod server;
 pub mod server_state;
@@ -29,6 +33,11 @@ pub mod server_state;
 pub mod shutdown;
 /// State of the `/snapshot` fresh-collect fallback (issue #503).
 pub(crate) mod snapshot_fallback;
+/// Closes connections whose client stops reading (issue #563).
+mod stall_timeout;
+/// Default path and life cycle of the Unix socket (issue #563).
+#[cfg(unix)]
+mod unix_socket;
 
 use tracing_subscriber::EnvFilter;
 

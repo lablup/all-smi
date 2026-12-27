@@ -53,7 +53,7 @@ If the limit of open files is too low for the number of hosts, all-smi raises it
 
 ### Bearer token
 
-Set `ALL_SMI_AUTH_TOKEN` when the endpoints are behind a reverse proxy that checks a bearer token. `view` and `record --source remote` send the same token to every host.
+Set `ALL_SMI_AUTH_TOKEN` when the endpoints check a bearer token, either [in `all-smi api` itself](../API.md#bearer-token) or in a reverse proxy. `view` and `record --source remote` send the same token to every host.
 
 The token is sent only to `https://` hosts and to loopback (`localhost`, `127.0.0.0/8`, `::1`). Any other `http://` or bare `host:port` entry is not contacted, because anyone on the network path could read the token, and its tab shows `insecure-auth`. `record` stops with an error when no host is left to contact. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to send the token over cleartext HTTP on a network you trust.
 

@@ -18,7 +18,7 @@
 //! and test in isolation.
 
 use crate::common::config::clamp_interval_secs;
-use crate::common::config_file::{ConfigError, Settings};
+use crate::common::config_file::{ConfigError, Settings, parse_bind};
 use crate::common::config_schema::{RawConfig, SocketSetting};
 
 /// Entry point called by [`crate::common::config_file::load`] and
@@ -130,6 +130,10 @@ fn apply_file_api(
     warnings: &mut Vec<String>,
 ) -> Result<(), ConfigError> {
     let Some(a) = &raw.api else { return Ok(()) };
+    if let Some(b) = &a.bind {
+        settings.api.bind =
+            parse_bind(b).map_err(|e| ConfigError::Semantic(format!("api.bind {e}")))?;
+    }
     if let Some(p) = a.port {
         settings.api.port = p;
     }
@@ -152,6 +156,9 @@ fn apply_file_api(
     }
     if let Some(i) = a.interval_secs {
         settings.api.interval_secs = clamp_interval_secs(i, "api.interval_secs", warnings);
+    }
+    if let Some(f) = &a.auth_token_file {
+        settings.api.auth_token_file = Some(f.clone());
     }
     Ok(())
 }

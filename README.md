@@ -87,7 +87,7 @@ Connect from your workstation:
 all-smi view --hosts http://node1:9090 http://node2:9090
 ```
 
-Metrics are available at `http://node1:9090/metrics`. Keep exporters on a trusted network; use your firewall or an authenticated proxy to control access. For machines without an exporter, see [SSH monitoring](docs/usage.md#agentless-ssh-mode).
+Metrics are available at `http://node1:9090/metrics`. The exporter answers everyone who can reach the port. Use `--bind` to choose the address it listens on, and require a bearer token where the network is not trusted; see [Restricting access](API.md#restricting-access). For machines without an exporter, see [SSH monitoring](docs/usage.md#agentless-ssh-mode).
 
 ### Export or capture metrics
 

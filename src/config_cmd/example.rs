@@ -48,12 +48,14 @@ schema_version = 1
 # interval_secs = 3           # 1 to 3600; omit to adapt to the host count
 
 [api]
+# bind = "0.0.0.0"            # e.g. "127.0.0.1" or "::1" for this host only
 # port = 9090
 # socket = false              # bool or path (e.g. "/var/run/all-smi.sock")
 # processes = false
 # process_scope = "gpu"       # "gpu" | "all" (every process on the host)
 # process_command = "full"    # "full" | "argv0" | "omit"
 # interval_secs = 3           # 1 to 3600
+# auth_token_file = "/etc/all-smi/api-token"   # require this bearer token; mode 0600
 
 [alerts]
 # enabled = true

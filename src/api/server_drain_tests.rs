@@ -26,6 +26,10 @@ use tokio::sync::RwLock;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::api::latch::Latch;
+#[cfg(unix)]
+use crate::api::listen::serve_both;
+use crate::api::listen::serve_one;
 use crate::api::shutdown::DRAIN_LIMIT;
 use crate::device::process_list::ProcessPolicy;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator};
@@ -33,6 +37,11 @@ use crate::metrics::energy_wal::{replay_from_path, spawn_wal_flush_task};
 
 /// Only a hang reaches this.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The limits of a server without any setting.
+fn limits() -> ConnLimits {
+    ConnLimits::from_env()
+}
 
 /// `/events` as served in production, and `/slow`, which needs a third of
 /// the drain limit. Every `/slow` request reports its start.
@@ -48,12 +57,12 @@ fn app() -> (Router, SharedState, mpsc::UnboundedReceiver<()>) {
         }
     };
     let second = Duration::from_secs(1);
-    let router = build_router(ApiState::new(
+    let state_of_router = ApiState::new(
         state.clone(),
         FrameBus::new(second, ProcessPolicy::default()),
         Arc::new(CollectionHealth::new(second, second, false)),
-    ))
-    .route("/slow", get(slow));
+    );
+    let router = build_router(state_of_router, &Admission::open()).route("/slow", get(slow));
     (router, state, starts)
 }
 
@@ -116,7 +125,7 @@ async fn an_open_event_stream_does_not_keep_the_wal_from_being_flushed() {
     let stop = Latch::new();
     let shutdown = stop.clone();
     let server = tokio::spawn(async move {
-        serve_one("TCP", listener, app, shutdown.wait()).await;
+        serve_one("TCP", listener, app, limits(), shutdown.wait()).await;
     });
     let events = TcpStream::connect(addr).await.unwrap();
     let slow = TcpStream::connect(addr).await.unwrap();
@@ -142,7 +151,7 @@ async fn a_server_without_open_requests_does_not_wait_for_the_limit() {
     let stop = Latch::new();
     stop.trigger();
     let requested = Instant::now();
-    serve_one("TCP", listener, app, stop.wait()).await;
+    serve_one("TCP", listener, app, limits(), stop.wait()).await;
     assert!(requested.elapsed() < DRAIN_LIMIT);
 }
 
@@ -159,7 +168,7 @@ async fn an_open_event_stream_does_not_block_the_unix_socket_or_both_listeners()
         let stop = Latch::new();
         let shutdown = stop.clone();
         let server = tokio::spawn(async move {
-            serve_one("Unix socket", listener, app, shutdown.wait()).await;
+            serve_one("Unix socket", listener, app, limits(), shutdown.wait()).await;
         });
         let events = UnixStream::connect(&path).await.unwrap();
         let slow = UnixStream::connect(&path).await.unwrap();
@@ -175,7 +184,7 @@ async fn an_open_event_stream_does_not_block_the_unix_socket_or_both_listeners()
         let stop = Latch::new();
         let shutdown = stop.clone();
         let server = tokio::spawn(async move {
-            serve_both(tcp, unix, app, shutdown.wait()).await;
+            serve_both((tcp, app.clone()), (unix, app), limits(), shutdown.wait()).await;
         });
         let events = UnixStream::connect(&path).await.unwrap();
         let slow = UnixStream::connect(&path).await.unwrap();

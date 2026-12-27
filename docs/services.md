@@ -108,7 +108,9 @@ RUST_LOG=info
 
 `/etc/all-smi/config.toml` exists as its own discovery candidate because a service running as a dedicated account has no home directory, and because the unit sets `ProtectHome=true`, which makes even root's `~/.config` invisible to the service. `all-smi config path` lists the full search order for the current user.
 
-**Unix socket.** `PrivateTmp=true` namespaces `/tmp`, so the default `/tmp/all-smi.sock` fallback would not be reachable from outside the service. The unit provides `/run/all-smi` through `RuntimeDirectory=`; set `ALL_SMI_API_SOCKET=/run/all-smi/all-smi.sock` in the environment file to expose the socket there.
+**Unix socket.** Set `ALL_SMI_API_SOCKET=true` in the environment file. The socket is then `/run/all-smi/all-smi.sock`, in the directory that the unit provides through `RuntimeDirectory=`. Do not choose a path in `/tmp`: `PrivateTmp=true` hides it from everything outside the service.
+
+**Access.** The service listens on every IPv4 interface. Set `ALL_SMI_API_BIND=127.0.0.1` in the environment file to accept local connections only, or `ALL_SMI_API_AUTH_TOKEN_FILE` to require a bearer token. The token file must belong to the account that the service runs as (`all-smi` for the Debian package) and have mode `0600`. See [Restricting access](../API.md#restricting-access).
 
 **Other init systems.** OpenRC, runit, and sysvinit are not supported by the subcommand; it detects the absence of systemd and points at the canonical unit for manual adaptation.
 

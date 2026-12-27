@@ -72,13 +72,14 @@ async fn refused_requests_do_not_fill_the_log() {
     let second = Duration::from_secs(1);
     let bus = FrameBus::new(second, ProcessPolicy::default());
     let held: Vec<_> = (0..DEFAULT_MAX_SSE_SUBSCRIBERS)
-        .map(|_| bus.subscribe())
+        .map(|_| bus.try_sse_slot().unwrap())
         .collect();
-    let router = build_router(ApiState::new(
+    let state = ApiState::new(
         Arc::new(RwLock::new(AppState::new())),
         bus,
         Arc::new(CollectionHealth::new(second, second, false)),
-    ));
+    );
+    let router = build_router(state, &Admission::open());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });

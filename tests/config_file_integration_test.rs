@@ -17,12 +17,13 @@
 //! malformed input, unknown-keys behaviour, and the backward-compat
 //! aliases.
 //!
-//! The tests avoid shelling out to the compiled binary so they can run
-//! under `cargo test --lib` (no extra build step needed).
+//! The tests call the loader directly. Only the exit status for an invalid
+//! listen address needs the compiled binary.
 
 #![cfg(feature = "cli")]
 
 use all_smi::common::config_file::{self, ConfigError};
+use all_smi::utils::command::new_command;
 
 /// Shared mutex to serialise env-var mutation across tests. Cargo runs
 /// test functions on multiple threads by default; without this lock,
@@ -39,12 +40,14 @@ fn clear_all_env() {
         "ALL_SMI_VIEW_HOSTFILE",
         "ALL_SMI_VIEW_HOSTS",
         "ALL_SMI_VIEW_INTERVAL_SECS",
+        "ALL_SMI_API_BIND",
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
         "ALL_SMI_API_PROCESS_SCOPE",
         "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
+        "ALL_SMI_API_AUTH_TOKEN_FILE",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",
         "ALL_SMI_ALERTS_UTIL_IDLE_PCT",
@@ -572,6 +575,140 @@ fn api_options_on_the_command_line_win_over_env_and_file() {
     args.merge_settings(&settings);
     assert_eq!((args.port, args.interval), (Some(9200), Some(7)));
     assert_eq!(args.process_policy(), ProcessPolicy::default());
+}
+
+/// The listen address resolves default < file < env < CLI (issue #563).
+#[test]
+fn the_bind_address_resolves_from_every_source() {
+    use all_smi::cli::{Cli, Commands};
+    use clap::Parser;
+    use std::net::IpAddr;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // What `all-smi api [--bind ADDR]` listens on.
+    let resolve = |bind: Option<&str>| -> IpAddr {
+        let arguments = ["all-smi", "api"].into_iter();
+        let bind = bind.into_iter().flat_map(|address| ["--bind", address]);
+        let cli = Cli::try_parse_from(arguments.chain(bind)).unwrap();
+        let Some(Commands::Api(mut args)) = cli.command else {
+            panic!("expected the api subcommand");
+        };
+        args.merge_settings(&config_file::load(Some(&path)).unwrap().settings);
+        args.bind.unwrap()
+    };
+    let address = |value: &str| value.parse::<IpAddr>().unwrap();
+
+    std::fs::write(&path, "[api]\n").unwrap();
+    assert_eq!(resolve(None), address("0.0.0.0"));
+    std::fs::write(&path, "[api]\nbind = \"127.0.0.2\"\n").unwrap();
+    assert_eq!(resolve(None), address("127.0.0.2"));
+    unsafe {
+        std::env::set_var("ALL_SMI_API_BIND", "::1");
+    }
+    assert_eq!(resolve(None), address("::1"));
+    assert_eq!(resolve(Some("127.0.0.1")), address("127.0.0.1"));
+    // An empty variable is not a value.
+    unsafe {
+        std::env::set_var("ALL_SMI_API_BIND", "");
+    }
+    assert_eq!(resolve(None), address("127.0.0.2"));
+    clear_all_env();
+    assert!(config_file::validate_file(&path, true).is_ok());
+}
+
+/// Falling back to the default would listen on more than was asked for.
+#[test]
+fn an_invalid_bind_address_stops_all_smi() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let run = |config: &str, variable: Option<&str>, arguments: &[&str]| {
+        std::fs::write(&path, config).unwrap();
+        let mut command = new_command(env!("CARGO_BIN_EXE_all-smi"));
+        command
+            .args(["--config", path.to_str().unwrap(), "api"])
+            .args(arguments)
+            // Nothing may touch the state of the user who runs the tests.
+            .env("HOME", dir.path())
+            .env("XDG_CACHE_HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path());
+        if let Some(value) = variable {
+            command.env("ALL_SMI_API_BIND", value);
+        }
+        command.output().unwrap()
+    };
+    for output in [
+        run("[api]\nbind = \"localhost\"\n", None, &[]),
+        run("", Some("localhost"), &[]),
+        run("", None, &["--bind", "localhost"]),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("localhost"), "{stderr}");
+    }
+}
+
+/// These keys look like settings. Ignoring them would leave the API open to
+/// everyone although the file seems to restrict it.
+#[test]
+fn a_token_or_host_list_in_the_config_file_is_an_error() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let token = ["auth_token_file", "ALL_SMI_API_AUTH_TOKEN"].as_slice();
+    let hosts = ["ALL_SMI_API_ALLOWED_HOSTS"].as_slice();
+    for (config, named) in [
+        ("[api]\nauth_token = \"example-value\"\n", token),
+        ("[api]\nauth_token = 12345\n", token),
+        ("[api]\nallowed_hosts = [\"example-value\"]\n", hosts),
+        // Not even TOML, and the parser quotes the line it stops at.
+        ("[api]\nauth_token = example-value\n", &["line 2"]),
+    ] {
+        std::fs::write(&path, config).unwrap();
+        let validated = new_command(env!("CARGO_BIN_EXE_all-smi"))
+            .args(["config", "validate", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(validated.status.code(), Some(2), "{config}");
+        for error in [
+            config_file::load(Some(&path)).unwrap_err().to_string(),
+            String::from_utf8_lossy(&validated.stderr).into_owned(),
+        ] {
+            for name in named {
+                assert!(error.contains(name), "{error}");
+            }
+            assert!(!error.contains("example-value"), "{error}");
+            assert!(!error.contains("12345"), "{error}");
+        }
+    }
+}
+
+/// An empty path from the environment has to reach the API server, which
+/// refuses it. Dropping it here would start the server without a token.
+#[test]
+fn the_token_file_resolves_from_file_and_env() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let resolve = || config_file::load(Some(&path)).unwrap().settings;
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(resolve().api.auth_token_file, None);
+    std::fs::write(&path, "[api]\nauth_token_file = \"/from/file\"\n").unwrap();
+    assert!(resolve().unknown_keys.is_empty());
+    assert_eq!(resolve().api.auth_token_file.as_deref(), Some("/from/file"));
+    for value in ["/from/env", ""] {
+        unsafe {
+            std::env::set_var("ALL_SMI_API_AUTH_TOKEN_FILE", value);
+        }
+        assert_eq!(resolve().api.auth_token_file.as_deref(), Some(value));
+    }
+    clear_all_env();
 }
 
 #[cfg(unix)]

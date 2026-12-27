@@ -42,8 +42,11 @@ unicode-width = { version = "0.2", optional = true }
 sysinfo = { version = "0.40", default-features = false, features = ["component", "disk", "network", "system", "user"] }
 anyhow = { version = "1.0.105", optional = true }
 hyper = { version = "1.13.1", features = ["http1", "server"], optional = true }
-# The proxy features let the token warning ask the matcher that reqwest uses.
-hyper-util = { version = "0.1.22", features = ["client-proxy", "client-proxy-system", "tokio"], optional = true }
+# The connection loop of `all-smi api` (issue #563) and the mock server. The
+# proxy features let the token warning ask the matcher that reqwest uses.
+hyper-util = { version = "0.1.22", features = ["client-proxy", "client-proxy-system", "http1", "server-graceful", "service", "tokio"], optional = true }
+# Constant-time comparison of the API bearer token (issue #563).
+subtle = { version = "2.6.1", optional = true }
 rand = { version = "0.10", optional = true }
 futures-util = { version = "0.3.34", optional = true }
 nvml-wrapper = "0.13.0"
@@ -137,14 +140,14 @@ tonic-prost-build = "0.14"
 
 [features]
 default = ["cli", "amd"]
-cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:hmac", "dep:sha1", "dep:data-encoding", "dep:windows-service", "dep:tracing-appender", "dep:unicode-width", "dep:hyper-util"]
+cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:hyper", "dep:hyper-util", "dep:subtle", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:hmac", "dep:sha1", "dep:data-encoding", "dep:windows-service", "dep:tracing-appender", "dep:unicode-width"]
 # Accepted no-op kept for downstream manifest compatibility. Linux AMD support
 # is now compiled into every glibc build as a runtime loader; the separately
 # built `all-smi-amd-plugin` owns `libamdgpu_top` and its libdrm linkage.
 # Consequently `default-features = false` no longer removes AMD detection from
 # the main crate, and neither feature state adds libdrm to a consumer binary.
 amd = []
-mock = ["cli", "dep:rand", "dep:hyper"]
+mock = ["cli", "dep:rand"]
 # Opt-in Furiosa NPU support. Surfaced by the `furiosa.*` doctor checks
 # (issue #188) and used by the Linux-target `furiosa-smi-rs` optional dep.
 # Note: the bare dep name form (without `dep:` prefix) preserves the

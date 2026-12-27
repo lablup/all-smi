@@ -15,7 +15,7 @@
 //! Tests for the graceful-shutdown source added in issue #311.
 //!
 //! The point of these is the *negative* case as much as the positive
-//! one. `shutdown_signal` is what lets `axum::serve` return so the
+//! one. `shutdown_signal` is what lets the listeners return so the
 //! energy WAL flush can run, so an extra `select!` arm that resolved
 //! spuriously would tear the server down the instant it started on every
 //! platform. `shutdown_signal_with` therefore takes the external latch
