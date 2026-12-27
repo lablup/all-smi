@@ -20,7 +20,7 @@ use crate::metrics::gpu_readings;
 use crate::ui::buffer::BufferWriter;
 use crate::ui::led_grid;
 use crate::ui::remote_sparkline_panel;
-use crate::ui::text::{format_ram_value, pad_to_width, print_colored_text, truncate_to_width};
+use crate::ui::text::{fit_to_width, format_ram_value, print_colored_text};
 use crate::ui::totals::saturating_sum;
 use crate::ui::view_state::ViewState;
 
@@ -296,8 +296,7 @@ fn print_dashboard_row<W: Write>(
     for (label, _, color) in items {
         // Truncate label if too long, ensuring it fits in 15 characters minus padding and separator
         let max_label_len = ITEM_WIDTH.saturating_sub(3);
-        let truncated_label = truncate_to_width(label, max_label_len);
-        let formatted_label = format!(" {}", pad_to_width(&truncated_label, max_label_len));
+        let formatted_label = format!(" {}", fit_to_width(label, max_label_len));
         print_colored_text(stdout, &formatted_label, *color, None, None);
         print_colored_text(stdout, "│", Color::DarkGrey, None, None);
     }
@@ -308,8 +307,7 @@ fn print_dashboard_row<W: Write>(
     for (_, value, _) in items {
         // Truncate value if too long, ensuring it fits in 15 characters minus padding and separator
         let max_value_len = ITEM_WIDTH.saturating_sub(3);
-        let truncated_value = truncate_to_width(value, max_value_len);
-        let formatted_value = format!(" {}", pad_to_width(&truncated_value, max_value_len));
+        let formatted_value = format!(" {}", fit_to_width(value, max_value_len));
         print_colored_text(stdout, &formatted_value, Color::White, None, None);
         print_colored_text(stdout, "│", Color::DarkGrey, None, None);
     }
@@ -468,9 +466,19 @@ mod tests {
                 crate::ui::local_header::draw_local_header_bar(&mut buf, &state, cols);
             }
             let mut buf = BufferWriter::new();
-            crate::ui::renderers::memory_renderer::print_memory_info(
-                &mut buf, 0, &memory, 80, 0, true,
-            );
+            // The second row has parts but a total of zero.
+            let no_total = crate::device::MemoryInfo {
+                total_bytes: 0,
+                used_bytes: 3,
+                buffers_bytes: 1,
+                cached_bytes: 1,
+                ..memory.clone()
+            };
+            for row in [&memory, &no_total] {
+                crate::ui::renderers::memory_renderer::print_memory_info(
+                    &mut buf, 0, row, 80, 0, true,
+                );
+            }
         }
     }
 

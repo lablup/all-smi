@@ -896,9 +896,7 @@ fn handle_left_arrow(state: &mut AppState) {
     // Check if we're in local mode ("All" tab + local hostname)
     if state.is_local_mode {
         // Local mode - handle horizontal scrolling for process list
-        state.process_horizontal_scroll_offset = state
-            .process_horizontal_scroll_offset
-            .saturating_sub(PROCESS_SCROLL_STEP);
+        scroll_processes_left(state, Viewport::current().cols as usize);
     } else {
         // Remote mode - handle tab switching
         if state.current_tab > 0 {
@@ -919,10 +917,25 @@ fn handle_left_arrow(state: &mut AppState) {
     }
 }
 
+/// Largest useful scroll offset for the process rows on display.
+fn process_scroll_limit(state: &AppState, viewport_cols: usize) -> usize {
+    max_process_scroll_offset(displayed_processes(state), viewport_cols)
+}
+
+/// Scroll the process list one step left. An offset left beyond the end by a
+/// shrinking list is brought back first, so the key always has a visible effect.
+fn scroll_processes_left(state: &mut AppState, viewport_cols: usize) {
+    let limit = process_scroll_limit(state, viewport_cols);
+    state.process_horizontal_scroll_offset = state
+        .process_horizontal_scroll_offset
+        .min(limit)
+        .saturating_sub(PROCESS_SCROLL_STEP);
+}
+
 /// Scroll the process list one step right, stopping at the end of the widest
 /// command on display.
 fn scroll_processes_right(state: &mut AppState, viewport_cols: usize) {
-    let limit = max_process_scroll_offset(displayed_processes(state), viewport_cols);
+    let limit = process_scroll_limit(state, viewport_cols);
     state.process_horizontal_scroll_offset =
         (state.process_horizontal_scroll_offset + PROCESS_SCROLL_STEP).min(limit);
 }
@@ -1608,6 +1621,49 @@ mod tests {
         assert_eq!(state.process_horizontal_scroll_offset, 0);
         scroll_processes_right(&mut state, 87);
         assert_eq!(state.process_horizontal_scroll_offset, 10);
+    }
+
+    #[test]
+    fn left_from_beyond_a_shrunken_list_needs_one_press() {
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0)];
+        state.process_info[0].command = "x".repeat(28);
+        state.process_horizontal_scroll_offset = 5000;
+        // 82 fixed cells and 28 for the command, 30 more than the viewport.
+        scroll_processes_left(&mut state, 80);
+        assert_eq!(state.process_horizontal_scroll_offset, 20);
+        scroll_processes_left(&mut state, 200);
+        assert_eq!(state.process_horizontal_scroll_offset, 0);
+    }
+
+    #[test]
+    fn scroll_limit_ignores_rows_hidden_by_the_filter_query() {
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0), local_process(2, 0)];
+        state.process_info[0].user = "alice".to_string();
+        state.process_info[1].user = "bob".to_string();
+        state.process_info[1].command = "x".repeat(300);
+        state.filter_query = parse_filter("user==alice").unwrap();
+        assert!(process_scroll_limit(&state, 100) >= 282);
+        state.filter_hide_nonmatching = true;
+        assert_eq!(process_scroll_limit(&state, 100), 0);
+    }
+
+    #[test]
+    fn header_clicks_follow_the_horizontal_scroll() {
+        let header_row = (Viewport::current().rows / 2).saturating_sub(1);
+        // At offset 40, CPU% covers columns 5 to 9 and TIME+ 31 to 40.
+        for (column, expected) in [
+            (5, SortCriteria::CpuPercent),
+            (9, SortCriteria::CpuPercent),
+            (31, SortCriteria::CpuTime),
+            (40, SortCriteria::CpuTime),
+        ] {
+            let mut state = local_state();
+            state.process_horizontal_scroll_offset = 40;
+            handle_process_header_click(column, header_row, &mut state);
+            assert_eq!(state.sort_criteria, expected, "{column}");
+        }
     }
 
     #[test]

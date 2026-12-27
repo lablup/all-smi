@@ -123,8 +123,13 @@ fn draw_identity_line<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16
     // Keep the liveness signal visible even when the host name is unusually
     // long. At ordinary widths uptime is the only identity metadata carried
     // here; CPU identity belongs to the non-repeating hardware detail row.
-    let show_uptime = width >= host_prefix_width + 4 + uptime_suffix.len() + 2 + live_width;
-    let suffix_width = if show_uptime { uptime_suffix.len() } else { 0 };
+    let show_uptime =
+        width >= host_prefix_width + 4 + display_width(&uptime_suffix) + 2 + live_width;
+    let suffix_width = if show_uptime {
+        display_width(&uptime_suffix)
+    } else {
+        0
+    };
     let hostname_budget = width
         .saturating_sub(host_prefix_width + suffix_width + 2 + live_width)
         .max(1);
@@ -507,6 +512,23 @@ fn format_uptime(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_line_fills_the_width_for_any_host_name() {
+        for hostname in ["node", "서울-서버", &"서버".repeat(60)] {
+            let mut state = crate::app_state::AppState::new();
+            state.cpu_info = vec![crate::device::CpuInfo {
+                hostname: hostname.to_string(),
+                ..crate::device::CpuInfo::test_default()
+            }];
+            for cols in [30, 80, 81, 120] {
+                let mut out = Vec::new();
+                draw_identity_line(&mut out, &state, cols);
+                let out = String::from_utf8(out).unwrap();
+                assert_eq!(ansi_display_width(&out), cols as usize, "{out:?}");
+            }
+        }
+    }
 
     #[test]
     fn test_format_uptime_seconds_only() {

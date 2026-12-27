@@ -21,6 +21,7 @@ use crossterm::{queue, style::Color, style::Print};
 use crate::device::ProcessInfo;
 use crate::ui::text::{
     display_width, pad_to_width, print_colored_text, skip_display_columns, truncate_to_width,
+    visible_columns,
 };
 use crate::ui::totals::saturating_sum;
 
@@ -55,27 +56,40 @@ pub fn max_process_scroll_offset<'a>(
     processes: impl IntoIterator<Item = &'a ProcessInfo>,
     viewport_cols: usize,
 ) -> usize {
-    let widest_command = processes
-        .into_iter()
-        .map(|process| display_width(&process.command))
-        .max()
-        .unwrap_or(0);
+    let widest_command = processes.into_iter().fold(0, |widest: usize, process| {
+        // A string never takes more cells than bytes, so most commands need
+        // no measuring.
+        if process.command.len() <= widest {
+            widest
+        } else {
+            widest.max(display_width(&process.command))
+        }
+    });
     (fixed_columns_width() + widest_command)
         .saturating_sub(viewport_cols)
         .next_multiple_of(PROCESS_SCROLL_STEP)
 }
 
-/// The `width` display columns of `line` that start at column `offset`, padded
-/// with spaces so that they overwrite the previous frame.
-fn visible_columns(line: &str, offset: usize, width: usize) -> String {
-    let (rest, pad) = skip_display_columns(line, offset);
-    let pad = pad.min(width);
-    let mut visible = " ".repeat(pad);
-    visible.push_str(&pad_to_width(
-        &truncate_to_width(rest, width - pad),
-        width - pad,
-    ));
-    visible
+/// Write a percentage into `buf`. Values that need more than the five cells of
+/// the percent columns with one decimal (1600.0 on a 16-core process) are
+/// written without decimals.
+fn write_percent(buf: &mut String, percent: f64) {
+    let _ = if percent >= 999.95 {
+        write!(buf, "{:.0}", percent.min(99_999.0))
+    } else {
+        write!(buf, "{percent:.1}")
+    };
+}
+
+/// Write a scheduling priority into `buf`. Real-time priorities of -100 and
+/// below do not fit the three cells of the column and are shown as `rt`, as
+/// `top` does.
+fn write_priority(buf: &mut String, priority: i32) {
+    if priority <= -100 {
+        buf.push_str("rt");
+    } else {
+        let _ = write!(buf, "{priority}");
+    }
 }
 
 /// Reusable formatting scratch buffer for the process renderer.
@@ -157,54 +171,43 @@ pub fn print_process_info<W: Write>(
         }
     };
 
-    // Build header format string with proper alignment and sort arrows
-    #[allow(clippy::format_in_format_args)]
-    let header_format = format!(
-        "{:>pid_w$} {:<user_w$} {:>pri_w$} {:>ni_w$} {:>virt_w$} {:>res_w$} {:<s_w$} {:>cpu_w$} {:>mem_w$} {:>gpu_w$} {:>gpu_mem_w$} {:>time_w$} {}",
-        format!("PID{}", get_sort_arrow(crate::app_state::SortCriteria::Pid)),
-        format!(
-            "USER{}",
-            get_sort_arrow(crate::app_state::SortCriteria::User)
-        ),
-        format!(
-            "PRI{}",
-            get_sort_arrow(crate::app_state::SortCriteria::Priority)
-        ),
-        format!("NI{}", get_sort_arrow(crate::app_state::SortCriteria::Nice)),
-        format!(
-            "VIRT{}",
-            get_sort_arrow(crate::app_state::SortCriteria::VirtualMemory)
-        ),
-        format!(
-            "RES{}",
-            get_sort_arrow(crate::app_state::SortCriteria::ResidentMemory)
-        ),
-        format!("S{}", get_sort_arrow(crate::app_state::SortCriteria::State)),
-        format!(
-            "CPU%{}",
-            get_sort_arrow(crate::app_state::SortCriteria::CpuPercent)
-        ),
-        format!(
-            "MEM%{}",
-            get_sort_arrow(crate::app_state::SortCriteria::MemoryPercent)
-        ),
-        format!(
-            "GPU%{}",
-            get_sort_arrow(crate::app_state::SortCriteria::GpuPercent)
-        ),
-        format!(
-            "VRAM{}",
-            get_sort_arrow(crate::app_state::SortCriteria::GpuMemoryUsage)
-        ),
-        format!(
-            "TIME+{}",
-            get_sort_arrow(crate::app_state::SortCriteria::CpuTime)
-        ),
-        format!(
-            "Command{}",
-            get_sort_arrow(crate::app_state::SortCriteria::Command)
-        ),
-    );
+    // Build the header line with proper alignment and sort arrows. When a label
+    // fills its column, the arrow takes the gap after it, so the columns that
+    // follow stay in place.
+    use crate::app_state::SortCriteria;
+    let columns = [
+        ("PID", SortCriteria::Pid),
+        ("USER", SortCriteria::User),
+        ("PRI", SortCriteria::Priority),
+        ("NI", SortCriteria::Nice),
+        ("VIRT", SortCriteria::VirtualMemory),
+        ("RES", SortCriteria::ResidentMemory),
+        ("S", SortCriteria::State),
+        ("CPU%", SortCriteria::CpuPercent),
+        ("MEM%", SortCriteria::MemoryPercent),
+        ("GPU%", SortCriteria::GpuPercent),
+        ("VRAM", SortCriteria::GpuMemoryUsage),
+        ("TIME+", SortCriteria::CpuTime),
+    ];
+    let mut header_format = String::with_capacity(128);
+    for ((label, criteria), col_width) in columns.into_iter().zip(PROCESS_COLUMN_WIDTHS) {
+        let left_aligned = matches!(criteria, SortCriteria::User | SortCriteria::State);
+        let cell = format!("{label}{}", get_sort_arrow(criteria));
+        let cell_width = display_width(&cell);
+        let padding = " ".repeat(col_width.saturating_sub(cell_width));
+        if left_aligned {
+            header_format.push_str(&cell);
+            header_format.push_str(&padding);
+        } else {
+            header_format.push_str(&padding);
+            header_format.push_str(&cell);
+        }
+        if cell_width <= col_width {
+            header_format.push(' ');
+        }
+    }
+    header_format.push_str("Command");
+    header_format.push_str(get_sort_arrow(SortCriteria::Command));
 
     // Apply horizontal scrolling
     let visible_header = visible_columns(&header_format, horizontal_scroll_offset, width);
@@ -252,7 +255,7 @@ pub fn print_process_info<W: Write>(
             // We need separate small buffers for fields used simultaneously
             // in the row format string.
             let mut priority_buf = String::with_capacity(8);
-            let _ = write!(priority_buf, "{}", process.priority);
+            write_priority(&mut priority_buf, process.priority);
             let priority: &str = &priority_buf;
 
             let mut nice_buf = String::with_capacity(8);
@@ -267,14 +270,14 @@ pub fn print_process_info<W: Write>(
             let state = truncate_to_width(&process.state, s_w);
 
             let mut cpu_pct_buf = String::with_capacity(8);
-            let _ = write!(cpu_pct_buf, "{:.1}", process.cpu_percent);
+            write_percent(&mut cpu_pct_buf, process.cpu_percent);
             let mut mem_pct_buf = String::with_capacity(8);
-            let _ = write!(mem_pct_buf, "{:.1}", process.memory_percent);
+            write_percent(&mut mem_pct_buf, process.memory_percent);
 
             // Format GPU utilization -- use Cow to avoid allocation for static strings
             let gpu_percent: Cow<'_, str> = if process.uses_gpu && process.gpu_utilization > 0.0 {
                 let mut buf = String::with_capacity(8);
-                let _ = write!(buf, "{:.1}", process.gpu_utilization);
+                write_percent(&mut buf, process.gpu_utilization);
                 Cow::Owned(buf)
             } else if process.uses_gpu {
                 Cow::Borrowed("-")
@@ -533,7 +536,9 @@ fn print_process_row_colored<W: Write>(
         let col_end = if idx < fixed_widths.len() {
             current_pos + col_width + 1 // +1 for space
         } else {
-            current_pos + display_width(value) // Command doesn't have fixed width
+            // The Command column has no fixed width. Its byte length is an
+            // upper bound that is enough for the visibility test below.
+            current_pos + value.len()
         };
 
         if col_end > horizontal_scroll_offset && output_pos < width {
@@ -646,8 +651,8 @@ fn print_process_row_colored<W: Write>(
             }
 
             // Print the visible part
-            if skip < display_width(&col_buf) {
-                let (visible_part, pad) = skip_display_columns(&col_buf, skip);
+            let (visible_part, pad) = skip_display_columns(&col_buf, skip);
+            if pad > 0 || !visible_part.is_empty() {
                 if pad > 0 {
                     // The left half of this wide character is scrolled out.
                     print_colored_text(stdout, &" ".repeat(pad), color, None, None);
@@ -1035,6 +1040,99 @@ mod tests {
             for offset in (0..=200).step_by(10) {
                 render(&processes, 0, 80, offset, criteria);
             }
+        }
+    }
+
+    /// `line` without escape sequences.
+    fn plain(line: &str) -> String {
+        regex::Regex::new("\x1b\\[[0-9;]*m")
+            .unwrap()
+            .replace_all(line, "")
+            .into_owned()
+    }
+
+    /// Display column at which `needle` starts in `line`.
+    fn column_of(line: &str, needle: &str) -> usize {
+        let at = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in {line:?}"));
+        display_width(&line[..at])
+    }
+
+    #[test]
+    fn selected_and_coloured_rows_show_the_same_text() {
+        let mut busy = process("한국어사용자이름", "/opt/모델/実行 --name=학습🚀 é →끝");
+        busy.cpu_percent = 1600.0;
+        busy.memory_percent = 999.95;
+        busy.gpu_utilization = 100_000.0;
+        busy.priority = -100;
+        for process in [
+            busy,
+            process("josé", "/opt/가나다라마바사아자"),
+            process("일이삼사오육칠", "/opt/x"),
+            process("a", "/opt/x"),
+        ] {
+            let processes = [process.clone(), process];
+            for cols in [80, 81, 120] {
+                for offset in 0..=140 {
+                    let frame = render(&processes, 0, cols, offset, SortCriteria::Pid);
+                    let rows: Vec<String> = frame.lines().skip(3).take(2).map(plain).collect();
+                    assert_eq!(rows[0], rows[1], "cols {cols}, offset {offset}");
+                }
+            }
+            let frame = render(&processes, 0, 120, 0, SortCriteria::Pid);
+            for row in frame.lines().skip(3).take(2) {
+                assert_eq!(column_of(&plain(row), "/opt"), 82, "{row:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn values_wider_than_their_column_are_shortened() {
+        let percent = |value| {
+            let mut buf = String::new();
+            write_percent(&mut buf, value);
+            buf
+        };
+        assert_eq!(percent(0.0), "0.0");
+        assert_eq!(percent(999.94), "999.9");
+        assert_eq!(percent(999.95), "1000");
+        assert_eq!(percent(1600.0), "1600");
+        assert_eq!(percent(f64::MAX), "99999");
+
+        let priority = |value| {
+            let mut buf = String::new();
+            write_priority(&mut buf, value);
+            buf
+        };
+        assert_eq!(priority(20), "20");
+        assert_eq!(priority(-99), "-99");
+        assert_eq!(priority(-100), "rt");
+    }
+
+    #[test]
+    fn sort_arrow_does_not_move_the_header_columns() {
+        let processes = [process("alice", "worker")];
+        for (criteria, sorted) in [
+            (SortCriteria::Default, "Command"),
+            (SortCriteria::Pid, "PID↓"),
+            (SortCriteria::User, "USER↓"),
+            (SortCriteria::Priority, "PRI↓"),
+            (SortCriteria::Nice, "NI↓"),
+            (SortCriteria::VirtualMemory, "VIRT↓"),
+            (SortCriteria::ResidentMemory, "RES↓"),
+            (SortCriteria::State, "S↓"),
+            (SortCriteria::CpuPercent, "CPU%↓"),
+            (SortCriteria::MemoryPercent, "MEM%↓"),
+            (SortCriteria::GpuPercent, "GPU%↓"),
+            (SortCriteria::GpuMemoryUsage, "VRAM↓"),
+            (SortCriteria::CpuTime, "TIME+↓"),
+            (SortCriteria::Command, "Command↓"),
+        ] {
+            let frame = render(&processes, 0, 120, 0, criteria);
+            let header = plain(frame.lines().nth(1).unwrap());
+            assert!(header.contains(sorted), "{header:?}");
+            assert_eq!(column_of(&header, "Command"), 82, "{header:?}");
         }
     }
 

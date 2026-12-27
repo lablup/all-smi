@@ -17,6 +17,8 @@
 - `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
 - Fixed the TUI exiting when the process list was scrolled sideways with the CPU% or VRAM sort active or with multibyte text in a user name or command line, and when the help popup was opened at some terminal widths (#570).
 - Horizontal scrolling of the process list now stops at the end of the longest command, and rows with double-width characters such as CJK and emoji stay aligned (#570).
+- The process list shows percentages of 1000 or more without decimals and priorities of -100 or lower as `rt`, and the sort arrow no longer shifts the header, so the columns stay aligned (#570).
+- Host and device names, the Users tab, vGPU and MIG rows, and the connection-lost box also stay aligned with double-width characters, and the help popup keeps its right border at every width (#570).
 - The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
 - TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
 

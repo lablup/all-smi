@@ -33,7 +33,7 @@ use crate::ui::aggregation::user::{
     format_longest,
 };
 use crate::ui::renderers::utils::truncate_str;
-use crate::ui::text::print_colored_text;
+use crate::ui::text::{fit_to_width, pad_to_width, print_colored_text, truncate_to_width};
 use crate::ui::totals::saturating_sum;
 
 /// Column widths for the top-level Users table.  The rightmost
@@ -218,7 +218,7 @@ fn render_banner<W: Write>(
     }
     print_colored_text(
         stdout,
-        &pad_to_width(&summary, cols),
+        &fit_to_width(&summary, cols),
         Color::White,
         Some(Color::Blue),
         None,
@@ -233,7 +233,7 @@ fn render_banner<W: Write>(
         );
         print_colored_text(
             stdout,
-            &pad_to_width(&chip, cols),
+            &fit_to_width(&chip, cols),
             Color::Black,
             Some(Color::Yellow),
             None,
@@ -246,7 +246,7 @@ fn render_banner<W: Write>(
         let toast = format!(" ✓ Exported to {path}");
         print_colored_text(
             stdout,
-            &pad_to_width(&toast, cols),
+            &fit_to_width(&toast, cols),
             Color::Green,
             None,
             None,
@@ -254,7 +254,7 @@ fn render_banner<W: Write>(
         queue!(stdout, Print("\r\n")).unwrap();
     } else if let Some(err) = &tab_state.last_export_error {
         let toast = format!(" ✗ Export failed: {err}");
-        print_colored_text(stdout, &pad_to_width(&toast, cols), Color::Red, None, None);
+        print_colored_text(stdout, &fit_to_width(&toast, cols), Color::Red, None, None);
         queue!(stdout, Print("\r\n")).unwrap();
     }
 }
@@ -347,19 +347,20 @@ fn render_user_row<W: Write>(stdout: &mut W, user: &UserAggregate, selected: boo
     let vram = format_bytes(user.vram_bytes);
     let power = format_power(user.power_watts);
     let longest = format_longest(user.longest_seconds);
+    // Padded here rather than in the format string, which counts characters.
+    let display_user = pad_to_width(&display_user, COL_USER);
     let cmd = truncate_str(&user.top_command, command_width);
-    let user_w = COL_USER;
+    let cmd = pad_to_width(&cmd, command_width);
     let nodes_w = COL_NODES;
     let gpus_w = COL_GPUS;
     let procs_w = COL_PROCS;
     let vram_w = COL_VRAM;
     let power_w = COL_POWER;
     let longest_w = COL_LONGEST;
-    let cmd_w = command_width;
     let row = format!(
-        "{display_user:<user_w$}{nodes:>nodes_w$}{gpus:>gpus_w$}{procs:>procs_w$}{vram:>vram_w$}{power:>power_w$}{longest:>longest_w$} {cmd:<cmd_w$}",
+        "{display_user}{nodes:>nodes_w$}{gpus:>gpus_w$}{procs:>procs_w$}{vram:>vram_w$}{power:>power_w$}{longest:>longest_w$} {cmd}",
     );
-    let row_trunc: String = row.chars().take(cols).collect();
+    let row_trunc = truncate_to_width(&row, cols);
     let fg = if user.is_system {
         Color::DarkGrey
     } else {
@@ -395,7 +396,7 @@ fn render_footer<W: Write>(
     );
     print_colored_text(
         stdout,
-        &pad_to_width(&showing, cols),
+        &fit_to_width(&showing, cols),
         Color::DarkGrey,
         None,
         None,
@@ -404,7 +405,7 @@ fn render_footer<W: Write>(
 
     let hints = "  Keys: u user  m memory  p power  n nodes  t longest | \
                  Enter drill  ESC back  f filter-sys  e export CSV";
-    print_colored_text(stdout, &pad_to_width(hints, cols), Color::Green, None, None);
+    print_colored_text(stdout, &fit_to_width(hints, cols), Color::Green, None, None);
     queue!(stdout, Print("\r\n")).unwrap();
 }
 
@@ -444,7 +445,7 @@ fn render_drill_down<W: Write>(
     );
     print_colored_text(
         stdout,
-        &pad_to_width(&banner, cols),
+        &fit_to_width(&banner, cols),
         Color::Black,
         Some(Color::Cyan),
         None,
@@ -457,7 +458,7 @@ fn render_drill_down<W: Write>(
     );
     print_colored_text(
         stdout,
-        &pad_to_width(&sub, cols),
+        &fit_to_width(&sub, cols),
         Color::DarkGrey,
         None,
         None,
@@ -477,10 +478,9 @@ fn render_drill_down<W: Write>(
     let header = format!(
         "{host:<host_w$}{gpus_hdr:<gpus_w$}{vram_hdr:>vram_w$}{power_hdr:>power_w$}{pids_hdr:>pids_w$} COMMAND",
     );
-    let header_trunc: String = header.chars().take(cols).collect();
     print_colored_text(
         stdout,
-        &pad_to_width(&header_trunc, cols),
+        &fit_to_width(&header, cols),
         Color::Black,
         Some(Color::White),
         None,
@@ -503,16 +503,14 @@ fn render_drill_down<W: Write>(
         let power = format_power(per_host.power_watts);
         let pids = per_host.pid_count;
         let cmd = truncate_str(&per_host.top_command, command_width);
-        let host_w = DRILL_HOST;
-        let gpus_w = DRILL_GPUS;
+        let host = pad_to_width(&host, DRILL_HOST);
+        let gpus = pad_to_width(&gpus, DRILL_GPUS);
+        let cmd = pad_to_width(&cmd, command_width);
         let vram_w = DRILL_VRAM;
         let power_w = DRILL_POWER;
         let pids_w = DRILL_PIDS;
-        let cmd_w = command_width;
-        let row = format!(
-            "{host:<host_w$}{gpus:<gpus_w$}{vram:>vram_w$}{power:>power_w$}{pids:>pids_w$} {cmd:<cmd_w$}",
-        );
-        let row_trunc: String = row.chars().take(cols).collect();
+        let row = format!("{host}{gpus}{vram:>vram_w$}{power:>power_w$}{pids:>pids_w$} {cmd}",);
+        let row_trunc = truncate_to_width(&row, cols);
 
         let is_selected_host = selected_host == Some(per_host.host.as_str())
             || (selected_host.is_none() && i == tab_state.selected_row.min(visible_rows - 1));
@@ -582,7 +580,7 @@ fn render_drill_processes<W: Write>(
     let banner = format!(" User: {display_user}  |  Host: {host}  |  per-process view");
     print_colored_text(
         stdout,
-        &pad_to_width(&banner, cols_usize),
+        &fit_to_width(&banner, cols_usize),
         Color::Black,
         Some(Color::Cyan),
         None,
@@ -603,7 +601,7 @@ fn render_drill_processes<W: Write>(
     };
     print_colored_text(
         stdout,
-        &pad_to_width(&sub, cols_usize),
+        &fit_to_width(&sub, cols_usize),
         Color::DarkGrey,
         None,
         None,
@@ -628,10 +626,9 @@ fn render_drill_processes<W: Write>(
         start = "START(s)",
         cmd = "COMMAND",
     );
-    let header_trunc: String = header.chars().take(cols_usize).collect();
     print_colored_text(
         stdout,
-        &pad_to_width(&header_trunc, cols_usize),
+        &fit_to_width(&header, cols_usize),
         Color::Black,
         Some(Color::White),
         None,
@@ -699,11 +696,12 @@ fn render_drill_processes<W: Write>(
             row.name.as_str()
         };
         let cmd = truncate_str(cmd_src, command_w);
+        let cmd = pad_to_width(&cmd, command_w);
 
         let line = format!(
-            "{pid:>pid_w$} {gpu:>gpu_w$} {vram:>vram_w$} {cpu:>cpu_w$} {start:>start_w$} {cmd:<cmd_w$}",
+            "{pid:>pid_w$} {gpu:>gpu_w$} {vram:>vram_w$} {cpu:>cpu_w$} {start:>start_w$} {cmd}",
         );
-        let line_trunc: String = line.chars().take(cols_usize).collect();
+        let line_trunc = truncate_to_width(&line, cols_usize);
         print_colored_text(stdout, &line_trunc, Color::White, None, None);
         queue!(stdout, Print("\r\n")).unwrap();
     }
@@ -789,19 +787,66 @@ pub fn format_power(watts: f64) -> String {
     }
 }
 
-fn pad_to_width(s: &str, cols: usize) -> String {
-    let trunc: String = s.chars().take(cols).collect();
-    let len = trunc.chars().count();
-    if len >= cols {
-        trunc
-    } else {
-        format!("{trunc}{}", " ".repeat(cols - len))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn aggregate(user: &str, vram_bytes: u64) -> UserAggregate {
+        let per_host = crate::ui::aggregation::user::UserPerHost {
+            host: "서울-서버-노드-이름이-길다".to_string(),
+            gpu_indices: [0, 1].into(),
+            vram_bytes,
+            power_watts: 1.0,
+            pid_count: 1,
+            top_command: "/opt/모델/実行 --학습🚀 ".repeat(8),
+        };
+        UserAggregate {
+            user: user.to_string(),
+            is_system: false,
+            node_count: 1,
+            gpu_count: 2,
+            process_count: 1,
+            vram_bytes,
+            power_watts: 1.0,
+            longest_seconds: 60,
+            top_command: per_host.top_command.clone(),
+            per_host: vec![per_host],
+        }
+    }
+
+    #[test]
+    fn rows_with_wide_characters_fill_the_terminal_width() {
+        use crate::ui::text::ansi_display_width;
+
+        for user in ["alice", "한국어사용자이름이아주길다", "한국어"] {
+            let user = aggregate(user, 1024);
+            for cols in [100usize, 101, 160] {
+                let mut out = Vec::new();
+                render_user_row(&mut out, &user, false, cols);
+                render_user_row(&mut out, &user, true, cols);
+                let tab_state = UsersTabState::default();
+                render_drill_down(&mut out, &user, &tab_state, cols as u16, 20);
+                for line in String::from_utf8(out).unwrap().lines() {
+                    // A wide character that does not fit leaves one cell.
+                    let width = ansi_display_width(line);
+                    assert_eq!(width, cols, "{line:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn total_vram_in_the_banner_does_not_overflow() {
+        let aggregation = UserAggregationResult {
+            users: vec![aggregate("a", u64::MAX), aggregate("b", u64::MAX)],
+            reporting_hosts: 1,
+            total_hosts: 1,
+        };
+        let mut out = Vec::new();
+        render_banner(&mut out, &aggregation, &UsersTabState::default(), 2, 120);
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("Total VRAM: 16777216 TiB"), "{out}");
+    }
 
     #[test]
     fn format_bytes_renders_readable_units() {

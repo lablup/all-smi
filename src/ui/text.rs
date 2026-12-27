@@ -177,9 +177,10 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
 /// Drop `cols` display columns from the front of `s` without splitting a
 /// character.
 ///
-/// When a double-width character straddles the boundary it is dropped whole
-/// and the second value is 1: the caller emits that many spaces first so
-/// columns stay aligned. Zero-width marks that belong to a dropped character
+/// When a wide character straddles the boundary it is dropped whole and the
+/// second value is the number of cells to fill: the caller emits that many
+/// spaces first so columns stay aligned. It is 1 for a double-width character
+/// and 0 when nothing straddles. Zero-width marks that belong to a dropped character
 /// are dropped with it.
 pub fn skip_display_columns(s: &str, cols: usize) -> (&str, usize) {
     if cols == 0 {
@@ -208,6 +209,38 @@ pub fn pad_to_width(s: &str, width: usize) -> Cow<'_, str> {
     } else {
         Cow::Owned(format!("{s}{:padding$}", ""))
     }
+}
+
+/// Cut or pad `s` to exactly `width` display columns.
+pub fn fit_to_width(s: &str, width: usize) -> String {
+    pad_to_width(&truncate_to_width(s, width), width).into_owned()
+}
+
+/// The `width` display columns of `line` that start at column `offset`, padded
+/// with spaces so that they overwrite the previous frame.
+pub fn visible_columns(line: &str, offset: usize, width: usize) -> String {
+    let (rest, pad) = skip_display_columns(line, offset);
+    let pad = pad.min(width);
+    let mut visible = " ".repeat(pad);
+    visible.push_str(&fit_to_width(rest, width - pad));
+    visible
+}
+
+/// A scrolling name in a field of `width` display columns.
+///
+/// A name that fits is padded and does not move. A longer one is followed by a
+/// three-space gap and itself again, and the window starts at column `offset`
+/// of that text (see [`marquee_offset`]).
+pub fn marquee_window(text: &str, offset: usize, width: usize) -> String {
+    let text_width = display_width(text);
+    if text_width <= width {
+        return pad_to_width(text, width).into_owned();
+    }
+    visible_columns(
+        &format!("{text}   {text}"),
+        offset % (text_width + 3),
+        width,
+    )
 }
 
 // Helper function to format RAM values with appropriate units
@@ -283,18 +316,18 @@ pub fn print_colored_text<W: Write>(
     }
 }
 
-/// Marquee start position for a name of `text_len` bytes on frame
+/// Marquee start position for a name of `text_width` cells on frame
 /// `frame_counter`.
 ///
-/// The marquee advances one character every
+/// The marquee advances one cell every
 /// [`AppConfig::SCROLL_UPDATE_FREQUENCY`] drawn frames and wraps after
-/// `text_len + 3` steps (the name, a three-space gap, then the name
+/// `text_width + 3` steps (the name, a three-space gap, then the name
 /// again). Every row derives its offset from the shared frame counter,
 /// so no per-host or per-GPU scroll state has to be stored or pruned.
 /// Renderers ignore the offset for names short enough to fit.
-pub fn marquee_offset(frame_counter: u64, text_len: usize) -> usize {
+pub fn marquee_offset(frame_counter: u64, text_width: usize) -> usize {
     let step = frame_counter / crate::common::config::AppConfig::SCROLL_UPDATE_FREQUENCY;
-    (step % (text_len as u64 + 3)) as usize
+    (step % (text_width as u64 + 3)) as usize
 }
 
 /// Assert that a rendered frame holds no control character or escape sequence
@@ -500,6 +533,40 @@ mod tests {
         assert_eq!(pad_to_width("한", 4), "한  ");
         assert!(matches!(pad_to_width("한국", 4), Cow::Borrowed("한국")));
         assert!(matches!(pad_to_width("한국어", 4), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn marquee_window_of_an_ascii_name_is_a_plain_slice() {
+        assert_eq!(marquee_window("host", 0, 9), "host     ");
+        assert_eq!(marquee_window("host", 99, 9), "host     ");
+        assert_eq!(marquee_window("localhost", 4, 9), "localhost");
+        for name in ["very-long-hostname", "ten-chars!"] {
+            let extended = format!("{name}   {name}");
+            let cycle = name.len() + 3;
+            for offset in 0..cycle * 2 {
+                let start = offset % cycle;
+                assert_eq!(
+                    marquee_window(name, offset, 9),
+                    extended[start..start + 9],
+                    "{name} at {offset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn marquee_window_of_a_wide_name_always_fills_the_field() {
+        for name in ["서울-서버-노드", "한국", "a한b국c어d", "モデル名モデル名"]
+        {
+            let cycle = display_width(name) + 3;
+            for offset in 0..cycle {
+                let window = marquee_window(name, offset, 9);
+                assert_eq!(display_width(&window), 9, "{name} at {offset}: {window:?}");
+                assert!(!window.trim().is_empty(), "{name} at {offset}");
+            }
+            assert_eq!(marquee_window(name, cycle, 9), marquee_window(name, 0, 9));
+        }
+        assert_eq!(marquee_window("서울-서버-노드", 1, 9), " 울-서버-");
     }
 
     #[test]

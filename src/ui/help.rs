@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::ui::text::truncate_ansi_to_width;
 use crate::ui::view_state::ViewState;
 use crossterm::style::{Color, Stylize};
 
@@ -52,15 +53,13 @@ pub fn generate_help_popup_content(
     content
 }
 
+/// Cut or pad `content` to exactly `target_width` columns, so the border that
+/// follows it stays in place.
 fn pad_content_to_width(content: String, target_width: usize) -> String {
-    // Calculate display width correctly for Unicode characters
     let display_width = calculate_display_width(&content);
-
-    if display_width >= target_width {
-        // If content is too long, just return as-is since our content should fit
-        content
+    if display_width > target_width {
+        truncate_ansi_to_width(&content, target_width).into_owned()
     } else {
-        // Pad with spaces to reach target width
         format!("{content}{}", " ".repeat(target_width - display_width))
     }
 }
@@ -345,7 +344,7 @@ fn render_shortcuts_section(
         2 => " ".repeat(width),
         _ => {
             let content_line = line_idx - 3; // Adjust for title and separator
-            let column_width = (width - 4) / 2; // Leave space for middle separator
+            let column_width = width.saturating_sub(5) / 2; // 5 for the "  │  " separator
 
             // Get content from both columns
             let left_content = if content_line < left_column.len() {
@@ -466,7 +465,9 @@ fn format_shortcut_line(key: &str, desc: &str, style: &str, width: usize) -> Str
             }
         }
         "legend" => {
-            let available_desc_width = width.saturating_sub(12); // 10 for key + 2 for spacing
+            // The key takes at least 10 cells, plus a space on either side.
+            let key_width = calculate_display_width(key).max(10);
+            let available_desc_width = width.saturating_sub(key_width + 2);
             let truncated_desc = truncate_with_ellipsis(desc, available_desc_width);
             format!(" {key:<10} {}", truncated_desc.white())
         }
@@ -590,10 +591,35 @@ fn get_current_sort_status(sort_criteria: &crate::app_state::SortCriteria) -> St
 #[cfg(test)]
 mod tests {
     use super::{
-        calculate_display_width, format_shortcut_line, render_shortcuts_section,
-        render_terminal_section, truncate_with_ellipsis,
+        calculate_display_width, format_shortcut_line, generate_help_popup_content,
+        render_shortcuts_section, render_terminal_section, strip_ansi_codes,
+        truncate_with_ellipsis,
     };
     use crate::app_state::AppState;
+
+    #[test]
+    fn every_help_line_fills_the_terminal_width_and_keeps_its_border() {
+        let state = AppState::new();
+        for cols in 60..=120 {
+            for is_remote in [false, true] {
+                let help = generate_help_popup_content(cols, 110, &state, is_remote);
+                let help = strip_ansi_codes(&help);
+                assert!(help.contains("GPU processes"));
+                for (row, line) in help.lines().enumerate() {
+                    assert_eq!(calculate_display_width(line), cols as usize, "{line:?}");
+                    assert!(line.ends_with(['║', '╗', '╝']), "{cols}, {row}: {line:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn legend_leaves_room_for_a_long_key() {
+        let line =
+            format_shortcut_line("  GPU processes", "Green/Cyan based on load", "legend", 32);
+        let line = strip_ansi_codes(&line);
+        assert_eq!(line, "   GPU processes Green/Cyan b...");
+    }
 
     #[test]
     fn legend_with_arrows_is_shortened_at_every_width() {
