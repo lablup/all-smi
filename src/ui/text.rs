@@ -19,15 +19,12 @@ use crossterm::{
     queue,
     style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
 };
+use unicode_width::UnicodeWidthChar;
 
-// Helper function to get display width of a single character
+/// Terminal cells taken by a single character: 2 for CJK and most emoji, 0 for
+/// combining marks and control characters, 1 for the rest.
 pub fn char_display_width(c: char) -> usize {
-    match c {
-        // Arrow characters that display as 1 character width
-        '←' | '→' | '↑' | '↓' => 1,
-        // Most other characters display as their char count
-        _ => 1,
-    }
+    c.width().unwrap_or(0)
 }
 
 // Helper function to calculate display width of a string, accounting for Unicode characters
@@ -151,7 +148,7 @@ fn copy_ansi_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, outp
 //
 // Returns `Cow::Borrowed` when the string already fits, avoiding allocation.
 pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
-    // Fast path: ASCII-only strings where byte length == display width
+    // Fast path: byte length is never smaller than display width
     if s.len() <= max_width {
         return Cow::Borrowed(s);
     }
@@ -177,6 +174,42 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
     Cow::Borrowed(&s[..byte_end])
 }
 
+/// Drop `cols` display columns from the front of `s` without splitting a
+/// character.
+///
+/// When a double-width character straddles the boundary it is dropped whole
+/// and the second value is 1: the caller emits that many spaces first so
+/// columns stay aligned. Zero-width marks that belong to a dropped character
+/// are dropped with it.
+pub fn skip_display_columns(s: &str, cols: usize) -> (&str, usize) {
+    if cols == 0 {
+        return (s, 0);
+    }
+
+    let mut skipped = 0;
+    for (at, c) in s.char_indices() {
+        let char_width = char_display_width(c);
+        if skipped >= cols && char_width > 0 {
+            return (&s[at..], skipped - cols);
+        }
+        skipped += char_width;
+    }
+
+    ("", skipped.saturating_sub(cols))
+}
+
+/// Left-align `s` in `width` display columns (space padded, never truncating).
+///
+/// Use this instead of `{:<width$}`, which counts characters rather than cells.
+pub fn pad_to_width(s: &str, width: usize) -> Cow<'_, str> {
+    let padding = width.saturating_sub(display_width(s));
+    if padding == 0 {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(format!("{s}{:padding$}", ""))
+    }
+}
+
 // Helper function to format RAM values with appropriate units
 pub fn format_ram_value(gb_value: f64) -> String {
     if gb_value >= 1024.0 {
@@ -193,7 +226,7 @@ pub fn format_ram_value(gb_value: f64) -> String {
 ///
 /// When `width` is `None` (the common hot-path case), the text is printed
 /// directly without any intermediate `String` allocation. When `width` is
-/// `Some(w)`, the text is padded or truncated to exactly `w` characters.
+/// `Some(w)`, the text is padded or truncated to exactly `w` terminal cells.
 pub fn print_colored_text<W: Write>(
     stdout: &mut W,
     text: &str,
@@ -204,13 +237,8 @@ pub fn print_colored_text<W: Write>(
     match width {
         Some(w) => {
             // Width-adjusted path: only allocate when padding/truncation is needed
-            let adjusted: Cow<'_, str> = if text.len() > w {
-                truncate_to_width(text, w)
-            } else if text.len() < w {
-                Cow::Owned(format!("{text:<w$}"))
-            } else {
-                Cow::Borrowed(text)
-            };
+            let truncated = truncate_to_width(text, w);
+            let adjusted = pad_to_width(&truncated, w);
 
             if let Some(bg) = bg_color {
                 queue!(
@@ -417,6 +445,71 @@ mod tests {
     #[test]
     fn test_display_width_arrows() {
         assert_eq!(display_width("↑↓"), 2);
+    }
+
+    #[test]
+    fn display_width_counts_terminal_cells() {
+        assert_eq!(display_width("한"), 2);
+        assert_eq!(display_width("🚀"), 2);
+        assert_eq!(display_width("e\u{301}"), 1);
+        assert_eq!(display_width("│─█⣿…"), 5);
+    }
+
+    #[test]
+    fn truncate_to_width_never_exceeds_the_width_with_wide_characters() {
+        assert_eq!(truncate_to_width("한국어", 3), "한");
+        assert_eq!(truncate_to_width("한국어", 4), "한국");
+    }
+
+    // -----------------------------------------------------------------------
+    // skip_display_columns and pad_to_width
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn skip_display_columns_keeps_every_remaining_column_in_place() {
+        for s in ["CPU% MEM%", "CPU%↓ ←→", "a한국b어🚀", "e\u{301}한x"] {
+            let width = display_width(s);
+            for cols in 0..=width + 2 {
+                let (rest, pad) = skip_display_columns(s, cols);
+                // `rest` is a `&str`, so it cannot start inside a character;
+                // it must also be a suffix that ends at the same column.
+                assert!(s.ends_with(rest), "{s:?} at {cols}");
+                assert_eq!(
+                    pad + display_width(rest),
+                    width.saturating_sub(cols),
+                    "{s:?} at {cols}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skip_display_columns_pads_for_a_straddling_wide_character() {
+        assert_eq!(skip_display_columns("한국", 0), ("한국", 0));
+        assert_eq!(skip_display_columns("한국", 1), ("국", 1));
+        assert_eq!(skip_display_columns("한국", 2), ("국", 0));
+        assert_eq!(skip_display_columns("한국", 3), ("", 1));
+        assert_eq!(skip_display_columns("한국", 4), ("", 0));
+        // A combining mark goes with the character it belongs to.
+        assert_eq!(skip_display_columns("e\u{301}x", 1), ("x", 0));
+    }
+
+    #[test]
+    fn pad_to_width_counts_cells_and_never_truncates() {
+        assert_eq!(pad_to_width("ab", 4), "ab  ");
+        assert_eq!(pad_to_width("한", 4), "한  ");
+        assert!(matches!(pad_to_width("한국", 4), Cow::Borrowed("한국")));
+        assert!(matches!(pad_to_width("한국어", 4), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn print_colored_text_fills_the_requested_cells() {
+        for text in ["ab", "abcdefgh", "한", "한국어", "↓↓"] {
+            let mut out = Vec::new();
+            print_colored_text(&mut out, text, Color::White, None, Some(5));
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(ansi_display_width(&out), 5, "{text:?}");
+        }
     }
 
     #[test]

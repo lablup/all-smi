@@ -19,7 +19,64 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::ProcessInfo;
-use crate::ui::text::{print_colored_text, truncate_to_width};
+use crate::ui::text::{
+    display_width, pad_to_width, print_colored_text, skip_display_columns, truncate_to_width,
+};
+use crate::ui::totals::saturating_sum;
+
+/// Widths of the fixed process list columns, each followed by a one-cell gap.
+///
+/// PID: 7 (up to 9999999), USER: 12, PRI: 3, NI: 3, VIRT: 6, RES: 6, S: 1,
+/// CPU%: 5, MEM%: 5, GPU%: 5, VRAM: 7, TIME+: 10, Command: remaining
+///
+/// The renderer and the header hit-testing share this table.
+///
+/// NOTE: TIME+ must be wide enough to hold the longest value produced by
+/// `format_cpu_time`, which is "HHHH:MM:SS" (10 chars) at the 365-day cap
+/// (8760 hours). Using a smaller width causes 9- or 10-char values like
+/// "213:16:04" to overflow and push the Command column out of alignment:
+/// the format specifier `{:>N}` is a minimum, not a maximum.
+pub const PROCESS_COLUMN_WIDTHS: [usize; 12] = [7, 12, 3, 3, 6, 6, 1, 5, 5, 5, 7, 10];
+
+/// Display columns the process list scrolls per Left or Right key press.
+pub const PROCESS_SCROLL_STEP: usize = 10;
+
+/// Display columns before the Command column: every fixed column and its gap.
+fn fixed_columns_width() -> usize {
+    PROCESS_COLUMN_WIDTHS.iter().sum::<usize>() + PROCESS_COLUMN_WIDTHS.len()
+}
+
+/// Largest useful horizontal scroll offset for `processes`, in display columns.
+///
+/// This is the fixed prefix plus the widest command, minus the viewport,
+/// rounded up to a multiple of [`PROCESS_SCROLL_STEP`]. It is 0 when every row
+/// fits.
+pub fn max_process_scroll_offset<'a>(
+    processes: impl IntoIterator<Item = &'a ProcessInfo>,
+    viewport_cols: usize,
+) -> usize {
+    let widest_command = processes
+        .into_iter()
+        .map(|process| display_width(&process.command))
+        .max()
+        .unwrap_or(0);
+    (fixed_columns_width() + widest_command)
+        .saturating_sub(viewport_cols)
+        .next_multiple_of(PROCESS_SCROLL_STEP)
+}
+
+/// The `width` display columns of `line` that start at column `offset`, padded
+/// with spaces so that they overwrite the previous frame.
+fn visible_columns(line: &str, offset: usize, width: usize) -> String {
+    let (rest, pad) = skip_display_columns(line, offset);
+    let pad = pad.min(width);
+    let mut visible = " ".repeat(pad);
+    visible.push_str(&pad_to_width(
+        &truncate_to_width(rest, width - pad),
+        width - pad,
+    ));
+    visible
+}
 
 /// Reusable formatting scratch buffer for the process renderer.
 ///
@@ -73,40 +130,20 @@ pub fn print_process_info<W: Write>(
     );
     queue!(stdout, Print("\r\n")).unwrap();
 
-    // Fixed column widths based on actual data sizes
-    // PID: 7 (up to 9999999), USER: 12, PRI: 3, NI: 3, VIRT: 6, RES: 6, S: 1,
-    // CPU%: 5, MEM%: 5, GPU%: 5, VRAM: 7, TIME+: 10, Command: remaining
-    //
-    // NOTE: TIME+ must be wide enough to hold the longest value produced by
-    // `format_cpu_time`, which is "HHHH:MM:SS" (10 chars) at the 365-day cap
-    // (8760 hours). Using a smaller width causes 9- or 10-char values like
-    // "213:16:04" to overflow and push the Command column out of alignment —
-    // the format specifier `{:>N}` is a minimum, not a maximum.
-    let fixed_widths = [7, 12, 3, 3, 6, 6, 1, 5, 5, 5, 7, 10];
-    let num_gaps = fixed_widths.len(); // Gaps between columns (not after last column)
-    let fixed_total: usize = fixed_widths.iter().sum::<usize>() + num_gaps;
-
-    // Give remaining space to command column, ensure at least 20 chars
-    let _command_w = if width > fixed_total + 20 {
-        width - fixed_total
-    } else {
-        20
-    };
-
-    let (pid_w, user_w, pri_w, ni_w, virt_w, res_w, s_w, cpu_w, mem_w, gpu_w, gpu_mem_w, time_w) = (
-        fixed_widths[0],  // PID: 7
-        fixed_widths[1],  // USER: 12
-        fixed_widths[2],  // PRI: 3
-        fixed_widths[3],  // NI: 3
-        fixed_widths[4],  // VIRT: 6
-        fixed_widths[5],  // RES: 6
-        fixed_widths[6],  // S: 1
-        fixed_widths[7],  // CPU%: 5
-        fixed_widths[8],  // MEM%: 5
-        fixed_widths[9],  // GPU%: 5
-        fixed_widths[10], // VRAM: 7
-        fixed_widths[11], // TIME+: 10
-    );
+    let [
+        pid_w,
+        user_w,
+        pri_w,
+        ni_w,
+        virt_w,
+        res_w,
+        s_w,
+        cpu_w,
+        mem_w,
+        gpu_w,
+        gpu_mem_w,
+        time_w,
+    ] = PROCESS_COLUMN_WIDTHS;
 
     // Helper function to add sort arrow
     let get_sort_arrow = |criteria: crate::app_state::SortCriteria| -> &'static str {
@@ -170,14 +207,7 @@ pub fn print_process_info<W: Write>(
     );
 
     // Apply horizontal scrolling
-    let visible_header = if horizontal_scroll_offset < header_format.len() {
-        let scrolled = &header_format[horizontal_scroll_offset..];
-        // Pad the header to full width to clear any previous content
-        format!("{:<width$}", truncate_to_width(scrolled, width))
-    } else {
-        // Clear the entire line when scrolled past the content
-        " ".repeat(width)
-    };
+    let visible_header = visible_columns(&header_format, horizontal_scroll_offset, width);
 
     print_colored_text(stdout, &visible_header, Color::White, None, None);
     queue!(stdout, Print("\r\n")).unwrap();
@@ -277,12 +307,12 @@ pub fn print_process_info<W: Write>(
             // Build the row with proper formatting and padding.
             // Reuse row_fmt.buf for the full row assembly.
             row_fmt.clear();
-            let user_trunc = truncate_to_width(&user, user_w);
+            let user_padded = pad_to_width(&user, user_w);
             #[allow(clippy::uninlined_format_args)]
             let _ = write!(
                 row_fmt.buf,
-                "{pid:>pid_w$} {:<user_w$} {priority:>pri_w$} {:>ni_w$} {:>virt_w$} {:>res_w$} {state:<s_w$} {:>cpu_w$} {:>mem_w$} {:>gpu_w$} {:>gpu_mem_w$} {time_plus:>time_w$} {command}",
-                user_trunc,
+                "{pid:>pid_w$} {} {priority:>pri_w$} {:>ni_w$} {:>virt_w$} {:>res_w$} {state:<s_w$} {:>cpu_w$} {:>mem_w$} {:>gpu_w$} {:>gpu_mem_w$} {time_plus:>time_w$} {command}",
+                user_padded,
                 nice_buf,
                 virt_buf,
                 res_buf,
@@ -293,18 +323,9 @@ pub fn print_process_info<W: Write>(
             );
             let row_format = &row_fmt.buf;
 
-            // Apply horizontal scrolling
-            let visible_row: Cow<'_, str> = if horizontal_scroll_offset < row_format.len() {
-                let scrolled = &row_format[horizontal_scroll_offset..];
-                // Pad the row to full width to clear any previous content
-                Cow::Owned(format!("{:<width$}", truncate_to_width(scrolled, width)))
-            } else {
-                // Reuse the pre-built clear line
-                Cow::Borrowed(&clear_line)
-            };
-
             // Print with selection highlight or individual column colors
             if is_selected {
+                let visible_row = visible_columns(row_format, horizontal_scroll_offset, width);
                 print_colored_text(stdout, &visible_row, Color::Black, Some(Color::White), None);
             } else {
                 // We need to print each column separately with its own color
@@ -328,7 +349,6 @@ pub fn print_process_info<W: Write>(
                     command,
                     horizontal_scroll_offset,
                     width,
-                    &fixed_widths,
                 );
             }
 
@@ -371,7 +391,7 @@ pub fn print_process_info<W: Write>(
 
     // Show process statistics
     if !processes.is_empty() {
-        let total_gpu_mem: u64 = processes.iter().map(|p| p.used_memory).sum();
+        let total_gpu_mem = saturating_sum(processes.iter().map(|p| p.used_memory));
         let gpu_mem_gb = total_gpu_mem as f64 / (1024.0 * 1024.0 * 1024.0);
 
         let active_processes = processes.iter().filter(|p| p.cpu_percent > 0.1).count();
@@ -443,8 +463,8 @@ fn print_process_row_colored<W: Write>(
     command: &str,
     horizontal_scroll_offset: usize,
     width: usize,
-    fixed_widths: &[usize; 12],
 ) {
+    let fixed_widths = &PROCESS_COLUMN_WIDTHS;
     let values: [&str; 13] = [
         pid,
         user,
@@ -513,7 +533,7 @@ fn print_process_row_colored<W: Write>(
         let col_end = if idx < fixed_widths.len() {
             current_pos + col_width + 1 // +1 for space
         } else {
-            current_pos + value.len() // Command doesn't have fixed width
+            current_pos + display_width(value) // Command doesn't have fixed width
         };
 
         if col_end > horizontal_scroll_offset && output_pos < width {
@@ -614,7 +634,7 @@ fn print_process_row_colored<W: Write>(
                     }
                     1 => {
                         let truncated = truncate_to_width(value, col_width);
-                        let _ = write!(col_buf, "{truncated:<col_width$}");
+                        col_buf.push_str(&pad_to_width(&truncated, col_width));
                     }
                     2..=11 => {
                         let _ = write!(col_buf, "{value:>col_width$}");
@@ -626,12 +646,17 @@ fn print_process_row_colored<W: Write>(
             }
 
             // Print the visible part
-            if skip < col_buf.len() {
-                let visible_part = &col_buf[skip..];
+            if skip < display_width(&col_buf) {
+                let (visible_part, pad) = skip_display_columns(&col_buf, skip);
+                if pad > 0 {
+                    // The left half of this wide character is scrolled out.
+                    print_colored_text(stdout, &" ".repeat(pad), color, None, None);
+                    output_pos += pad;
+                }
                 let remaining_width = width.saturating_sub(output_pos);
                 let to_print = truncate_to_width(visible_part, remaining_width);
                 print_colored_text(stdout, &to_print, color, None, None);
-                output_pos += to_print.len();
+                output_pos += display_width(&to_print);
             }
 
             // Add space between columns (except after last column)
@@ -668,7 +693,7 @@ fn print_process_row_colored<W: Write>(
 ///
 /// The output is at most **10 characters** long (`"8760:00:00"`, the 365-day
 /// cap). The TIME+ column in `print_process_info` relies on this bound:
-/// `fixed_widths[11] = 10`. If this function is changed to produce longer
+/// `PROCESS_COLUMN_WIDTHS[11] = 10`. If this function is changed to produce longer
 /// strings, the column width must be bumped to match, otherwise overflowing
 /// values push the Command column right and break alignment with the header.
 fn format_cpu_time(seconds: u64) -> Cow<'static, str> {
@@ -696,6 +721,9 @@ fn format_cpu_time(seconds: u64) -> Cow<'static, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_state::{SortCriteria, SortDirection};
+    use crate::ui::buffer::BufferWriter;
+    use crate::ui::text::{ansi_display_width, assert_only_renderer_escapes};
 
     // -----------------------------------------------------------------------
     // write_memory_size: correctness
@@ -808,8 +836,8 @@ mod tests {
         // this ever changes (e.g. the 365-day cap is lifted), the column
         // width must be bumped to match, otherwise the Command column will
         // drift right for overflowing rows and no longer align with the
-        // header. See `fixed_widths[11]` in `print_process_info`.
-        const TIME_COL_WIDTH: usize = 10;
+        // header.
+        const TIME_COL_WIDTH: usize = PROCESS_COLUMN_WIDTHS[11];
 
         // The worst case under the current cap is 365 days = 8760 hours,
         // which renders as "8760:00:00" (10 chars).
@@ -838,8 +866,8 @@ mod tests {
             assert!(
                 rendered.len() <= TIME_COL_WIDTH,
                 "format_cpu_time({secs}) = {rendered:?} exceeds TIME_COL_WIDTH={TIME_COL_WIDTH}; \
-                 this will break process list alignment. Widen `fixed_widths[11]` in \
-                 `print_process_info` to match."
+                 this will break process list alignment. Widen `PROCESS_COLUMN_WIDTHS[11]` \
+                 to match."
             );
         }
     }
@@ -946,5 +974,127 @@ mod tests {
             frame.matches('\x1b').count(),
             expected.matches('\x1b').count()
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Horizontal scrolling
+    // -----------------------------------------------------------------------
+
+    fn process(user: &str, command: &str) -> ProcessInfo {
+        ProcessInfo {
+            device_id: 0,
+            device_uuid: String::new(),
+            pid: 4242,
+            process_name: "worker".to_string(),
+            used_memory: 512 * 1024 * 1024,
+            cpu_percent: 12.5,
+            memory_percent: 3.0,
+            memory_rss: 64 * 1024 * 1024,
+            memory_vms: 128 * 1024 * 1024,
+            user: user.to_string(),
+            state: "S".to_string(),
+            start_time: String::new(),
+            cpu_time: 90,
+            command: command.to_string(),
+            ppid: 1,
+            threads: 1,
+            uses_gpu: true,
+            priority: 20,
+            nice_value: 0,
+            gpu_utilization: 1.0,
+        }
+    }
+
+    fn render(
+        processes: &[ProcessInfo],
+        selected: usize,
+        cols: u16,
+        offset: usize,
+        criteria: SortCriteria,
+    ) -> String {
+        let mut buffer = BufferWriter::new();
+        print_process_info(
+            &mut buffer,
+            processes,
+            selected,
+            0,
+            12,
+            cols,
+            offset,
+            "root",
+            &criteria,
+            &SortDirection::Descending,
+        );
+        buffer.get_buffer().to_string()
+    }
+
+    #[test]
+    fn header_scrolls_past_the_sort_arrow() {
+        let processes = [process("alice", "/usr/bin/worker --flag")];
+        for criteria in [SortCriteria::CpuPercent, SortCriteria::GpuMemoryUsage] {
+            for offset in (0..=200).step_by(10) {
+                render(&processes, 0, 80, offset, criteria);
+            }
+        }
+    }
+
+    #[test]
+    fn scroll_limit_reaches_the_end_of_the_widest_command() {
+        let fixed = fixed_columns_width();
+        assert_eq!(fixed, 82);
+        let processes = [process("a", "x"), process("a", "가나다라")];
+        let widest = fixed + 8;
+        assert_eq!(max_process_scroll_offset(&processes, widest), 0);
+        assert_eq!(max_process_scroll_offset(&processes, widest - 1), 10);
+        assert_eq!(max_process_scroll_offset(&processes, widest - 10), 10);
+        assert_eq!(max_process_scroll_offset(&processes, widest - 11), 20);
+        assert_eq!(max_process_scroll_offset(&[], 200), 0);
+    }
+
+    #[test]
+    fn total_gpu_memory_does_not_overflow() {
+        let mut processes = [process("a", "x"), process("a", "y")];
+        for process in &mut processes {
+            process.used_memory = u64::MAX;
+        }
+        let frame = render(&processes, 0, 80, 0, SortCriteria::Pid);
+        assert!(
+            frame.contains("Total GPU Memory: 17179869184.0GB"),
+            "{frame}"
+        );
+    }
+
+    #[test]
+    fn multibyte_command_scrolls_in_the_steps_of_the_arrow_keys() {
+        let processes = [process("alice", "가나다라마바사아자차카타파하 --flag")];
+        for selected in [0, 1] {
+            for offset in (0..=200).step_by(10) {
+                render(&processes, selected, 80, offset, SortCriteria::Pid);
+            }
+        }
+    }
+
+    #[test]
+    fn rows_with_multibyte_text_scroll_without_splitting_characters() {
+        // Two rows, so that one is drawn selected and the other column by column.
+        let processes = [
+            process("사용자이름이길다", "/opt/모델/実行 --name=학습🚀 é →끝"),
+            process("josé", "x가나다라마바사아자차카타파하"),
+        ];
+        for selected in [0, 1] {
+            for cols in [80, 81] {
+                for offset in 0..=200 {
+                    let frame = render(&processes, selected, cols, offset, SortCriteria::Pid);
+                    assert_only_renderer_escapes(&frame);
+                    for line in frame.lines() {
+                        assert_eq!(
+                            ansi_display_width(line),
+                            cols as usize,
+                            "offset {offset}, selected {selected}: {line:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

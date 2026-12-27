@@ -426,6 +426,28 @@ fn render_terminal_section(line_idx: usize, width: usize) -> String {
     }
 }
 
+/// Shorten `desc` to at most `available` display columns, ending in `...` when
+/// something was cut.
+fn truncate_with_ellipsis(desc: &str, available: usize) -> String {
+    if calculate_display_width(desc) <= available {
+        return desc.to_string();
+    }
+
+    let dots = available.min(3);
+    let mut truncated = String::new();
+    let mut current_width = 0;
+    for ch in desc.chars() {
+        let ch_width = char_display_width(ch);
+        if current_width + ch_width + dots > available {
+            break;
+        }
+        truncated.push(ch);
+        current_width += ch_width;
+    }
+    truncated.extend(std::iter::repeat_n('.', dots));
+    truncated
+}
+
 fn format_shortcut_line(key: &str, desc: &str, style: &str, width: usize) -> String {
     let content = match style {
         "title" => center_text_colored(desc, width, Color::Yellow),
@@ -436,36 +458,16 @@ fn format_shortcut_line(key: &str, desc: &str, style: &str, width: usize) -> Str
                 String::new()
             } else {
                 let key_str = key.white().bold().to_string();
-                let desc_str = desc.white().to_string();
                 // Calculate available space for description
                 let key_display_width = calculate_display_width(&key_str) + 1; // +1 for leading space
                 let available_desc_width = width.saturating_sub(key_display_width + 2); // +2 for spaces
-                let truncated_desc = if calculate_display_width(&desc_str) > available_desc_width {
-                    let mut truncated = String::new();
-                    let mut current_width = 0;
-                    for ch in desc.chars() {
-                        let ch_width = char_display_width(ch);
-                        if current_width + ch_width + 3 > available_desc_width {
-                            truncated.push_str("...");
-                            break;
-                        }
-                        truncated.push(ch);
-                        current_width += ch_width;
-                    }
-                    truncated
-                } else {
-                    desc.to_string()
-                };
+                let truncated_desc = truncate_with_ellipsis(desc, available_desc_width);
                 format!(" {key_str:<10} {}", truncated_desc.white())
             }
         }
         "legend" => {
             let available_desc_width = width.saturating_sub(12); // 10 for key + 2 for spacing
-            let truncated_desc = if desc.len() > available_desc_width {
-                format!("{}...", &desc[..available_desc_width.saturating_sub(3)])
-            } else {
-                desc.to_string()
-            };
+            let truncated_desc = truncate_with_ellipsis(desc, available_desc_width);
             format!(" {key:<10} {}", truncated_desc.white())
         }
         "status" => {
@@ -587,8 +589,25 @@ fn get_current_sort_status(sort_criteria: &crate::app_state::SortCriteria) -> St
 
 #[cfg(test)]
 mod tests {
-    use super::{render_shortcuts_section, render_terminal_section};
+    use super::{
+        calculate_display_width, format_shortcut_line, render_shortcuts_section,
+        render_terminal_section, truncate_with_ellipsis,
+    };
     use crate::app_state::AppState;
+
+    #[test]
+    fn legend_with_arrows_is_shortened_at_every_width() {
+        let desc = "Command line (← → to scroll)";
+        for width in 0..=60 {
+            for style in ["legend", "shortcut"] {
+                format_shortcut_line("  Command", desc, style, width);
+            }
+            let cut = truncate_with_ellipsis(desc, width);
+            assert!(calculate_display_width(&cut) <= width, "{width}: {cut:?}");
+            assert_eq!(cut == desc, width >= calculate_display_width(desc));
+        }
+        assert_eq!(truncate_with_ellipsis(desc, 18), "Command line (←...");
+    }
 
     #[test]
     fn local_help_advertises_cpu_sort_shortcut() {

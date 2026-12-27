@@ -123,7 +123,7 @@ pub fn print_memory_info<W: Write>(
     // Calculate memory values in bytes
     let actual_used_bytes = info
         .used_bytes
-        .saturating_sub(info.buffers_bytes + info.cached_bytes);
+        .saturating_sub(info.buffers_bytes.saturating_add(info.cached_bytes));
     let actual_used_gb = actual_used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let buffers_gb = info.buffers_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let cached_gb = info.cached_bytes as f64 / (1024.0 * 1024.0 * 1024.0);

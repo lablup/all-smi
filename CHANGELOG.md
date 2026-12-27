@@ -15,6 +15,10 @@
 - Terminal control characters, bidirectional overrides, and invisible format characters are now removed from process command lines, mount points, SSH device rows, replayed recordings, and scraped labels before the TUI shows them. Command lines are cut at 4096 bytes and other strings at 1024 (#564).
 - `view --ssh` keeps at most 256 devices per host and reads non-finite and negative numbers from `nvidia-smi` and `rocm-smi` as missing (#564).
 - `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
+- Fixed the TUI exiting when the process list was scrolled sideways with the CPU% or VRAM sort active or with multibyte text in a user name or command line, and when the help popup was opened at some terminal widths (#570).
+- Horizontal scrolling of the process list now stops at the end of the longest command, and rows with double-width characters such as CJK and emoji stay aligned (#570).
+- The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
+- TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
 
 ## v0.31.3 (2026/12/27)
 

@@ -21,6 +21,7 @@ use crate::device::ChassisInfo;
 use crate::device::types::APPLE_SILICON_PLATFORM;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator, joules_to_cost, joules_to_kwh};
 use crate::ui::text::print_colored_text;
+use crate::ui::totals::saturating_sum;
 use crate::ui::widgets::draw_bar;
 
 use super::gpu_renderer::format_hostname_with_scroll;
@@ -187,8 +188,8 @@ pub fn print_chassis_info<W: Write>(
     // Fan speeds if available
     if !info.fan_speeds.is_empty() {
         print_colored_text(stdout, " Fans:", Color::Cyan, None, None);
-        let avg_rpm: u32 =
-            info.fan_speeds.iter().map(|f| f.speed_rpm).sum::<u32>() / info.fan_speeds.len() as u32;
+        let avg_rpm = saturating_sum(info.fan_speeds.iter().map(|f| f.speed_rpm))
+            / info.fan_speeds.len() as u64;
         print_colored_text(
             stdout,
             &format!("{avg_rpm:>5}RPM"),

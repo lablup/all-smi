@@ -53,7 +53,8 @@ use crate::ui::scale::{
     PERCENT_DOMAIN, PERCENT_SOFT_GRID, PERCENT_SOFT_MIN_SPAN, TEMP_SOFT_GRID, TEMP_SOFT_MIN_SPAN,
     power_range, power_soft_grid, power_soft_min_span, soft_range, temp_range,
 };
-use crate::ui::text::{ansi_display_width, print_colored_text, truncate_to_width};
+use crate::ui::text::{ansi_display_width, display_width, print_colored_text, truncate_to_width};
+use crate::ui::totals::saturating_sum;
 use crate::ui::view_state::ViewState;
 
 /// Width in braille cells for each metric sparkline.
@@ -144,7 +145,7 @@ fn draw_identity_line<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16
     } else {
         Color::DarkGreen
     };
-    let used = host_prefix_width + hostname_display.chars().count() + suffix_width;
+    let used = host_prefix_width + display_width(&hostname_display) + suffix_width;
     let gap = width.saturating_sub(used + live_width).max(1);
     print_colored_text(stdout, &" ".repeat(gap), Color::White, None, None);
     print_colored_text(stdout, "●", live_color, None, None);
@@ -303,16 +304,8 @@ fn compact_pct(value: Option<f64>) -> String {
 }
 
 fn compact_memory_pct(state: &dyn ViewState) -> String {
-    let total = state
-        .memory_info()
-        .iter()
-        .map(|m| m.total_bytes)
-        .sum::<u64>();
-    let used = state
-        .memory_info()
-        .iter()
-        .map(|m| m.used_bytes)
-        .sum::<u64>();
+    let total = saturating_sum(state.memory_info().iter().map(|m| m.total_bytes));
+    let used = saturating_sum(state.memory_info().iter().map(|m| m.used_bytes));
     if total == 0 {
         "N/A".to_string()
     } else {
@@ -395,18 +388,10 @@ fn draw_ram_sparkline<W: Write>(
     state: &dyn ViewState,
     sparkline_width: Option<usize>,
 ) {
-    let total_gb = state
-        .memory_info()
-        .iter()
-        .map(|m| m.total_bytes)
-        .sum::<u64>() as f64
+    let total_gb = saturating_sum(state.memory_info().iter().map(|m| m.total_bytes)) as f64
         / (1024.0 * 1024.0 * 1024.0);
 
-    let used_gb = state
-        .memory_info()
-        .iter()
-        .map(|m| m.used_bytes)
-        .sum::<u64>() as f64
+    let used_gb = saturating_sum(state.memory_info().iter().map(|m| m.used_bytes)) as f64
         / (1024.0 * 1024.0 * 1024.0);
 
     let total_str = format!("{total_gb:.0}");

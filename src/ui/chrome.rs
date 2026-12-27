@@ -396,10 +396,12 @@ fn print_filter_bar<W: Write>(stdout: &mut W, cols: u16, state: &dyn ViewState) 
     if let Some((matched, total)) = state.filter_preview_count() {
         bar.push_str(&format!(" [matched {matched} of {total}]"));
     }
-    let error = state.filter_error().clone();
-
-    // Truncate to terminal width so an overlong query doesn't wrap.
+    // Truncate to terminal width so an overlong query or error doesn't wrap.
     let room = cols as usize;
+    let error = state
+        .filter_error()
+        .as_deref()
+        .map(|e| truncate_to_width(e, room.saturating_sub(2)));
     let error_budget = error.as_ref().map(|e| display_width(e) + 2).unwrap_or(0);
     let bar_budget = room.saturating_sub(error_budget);
     let truncated_bar = if display_width(&bar) > bar_budget {
@@ -425,7 +427,7 @@ fn print_filter_bar<W: Write>(stdout: &mut W, cols: u16, state: &dyn ViewState) 
 
 #[cfg(test)]
 mod tests {
-    use super::{print_function_keys, print_loading_indicator};
+    use super::{print_filter_bar, print_function_keys, print_loading_indicator};
     use crate::app_state::{AppState, SortCriteria};
     use crate::ui::viewport::{MIN_COLS, MIN_ROWS};
 
@@ -445,6 +447,21 @@ mod tests {
         (11, 2),
         (MIN_COLS, MIN_ROWS),
     ];
+
+    #[test]
+    fn filter_bar_with_a_regex_error_stays_on_one_line() {
+        let mut state = AppState::new();
+        state.filter_buffer = r#"host~="(unclosed""#.to_string();
+        let err = crate::ui::filter_dsl::parse(&state.filter_buffer).unwrap_err();
+        state.filter_error = Some(format!("parse error: {} at col {}", err.msg, err.col));
+        for cols in [20, 40, 80, 200] {
+            let mut output = Vec::new();
+            print_filter_bar(&mut output, cols, &state);
+            let bar = String::from_utf8(output).unwrap();
+            assert!(!bar.contains(['\r', '\n']), "{bar:?}");
+            assert_eq!(crate::ui::text::ansi_display_width(&bar), cols as usize);
+        }
+    }
 
     #[test]
     fn local_status_bar_advertises_cpu_sort_shortcut_and_indicator() {

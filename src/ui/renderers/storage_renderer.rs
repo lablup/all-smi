@@ -17,7 +17,7 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::storage::info::StorageInfo;
-use crate::ui::text::{print_colored_text, truncate_to_width};
+use crate::ui::text::{pad_to_width, print_colored_text, truncate_to_width};
 use crate::ui::widgets::draw_bar;
 
 /// Helper function to format hostname with scrolling
@@ -71,7 +71,7 @@ pub fn print_storage_info<W: Write>(
     print_colored_text(stdout, "Disk ", Color::Cyan, None, None);
     print_colored_text(
         stdout,
-        &format!("{:<15}", truncate_to_width(&info.mount_point, 15)),
+        &pad_to_width(&truncate_to_width(&info.mount_point, 15), 15),
         Color::White,
         None,
         None,

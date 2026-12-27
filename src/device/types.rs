@@ -659,7 +659,9 @@ impl AppleSiliconCpuInfo {
 
     /// Number of cores across every tier the chip has.
     pub fn total_cores(&self) -> u32 {
-        self.s_core_count + self.p_core_count + self.e_core_count
+        self.s_core_count
+            .saturating_add(self.p_core_count)
+            .saturating_add(self.e_core_count)
     }
 
     /// Number of cores in `tier`. `Standard` has no Apple Silicon field and

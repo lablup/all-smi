@@ -34,6 +34,7 @@ use crate::ui::aggregation::user::{
 };
 use crate::ui::renderers::utils::truncate_str;
 use crate::ui::text::print_colored_text;
+use crate::ui::totals::saturating_sum;
 
 /// Column widths for the top-level Users table.  The rightmost
 /// `COMMAND` column takes whatever space is left; these widths are the
@@ -205,7 +206,7 @@ fn render_banner<W: Write>(
     cols: usize,
 ) {
     // Summary line: totals.
-    let total_vram = aggregation.users.iter().map(|u| u.vram_bytes).sum::<u64>();
+    let total_vram = saturating_sum(aggregation.users.iter().map(|u| u.vram_bytes));
     let total_nodes = aggregation.total_hosts;
     let mut summary = format!(
         " Users: {total_users}  |  Reporting nodes: {}/{total_nodes}  |  Total VRAM: {}",

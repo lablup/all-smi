@@ -32,6 +32,7 @@ reqwest = { version = "0.13", features = ["json"], optional = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"], optional = true }
 regex = "1.13.2"
+unicode-width = { version = "0.2", optional = true }
 # The `gpu` default added in 0.40 is left out on purpose: it makes
 # `ProcessRefreshKind::everything()` scan per-process GPU state on every
 # refresh, and nothing reads the result (readers have their own GPU sources).
@@ -130,7 +131,7 @@ tonic-prost-build = "0.14"
 
 [features]
 default = ["cli", "amd"]
-cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:hmac", "dep:sha1", "dep:data-encoding", "dep:windows-service", "dep:tracing-appender"]
+cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:hmac", "dep:sha1", "dep:data-encoding", "dep:windows-service", "dep:tracing-appender", "dep:unicode-width"]
 # Accepted no-op kept for downstream manifest compatibility. Linux AMD support
 # is now compiled into every glibc build as a runtime loader; the separately
 # built `all-smi-amd-plugin` owns `libamdgpu_top` and its libdrm linkage.
