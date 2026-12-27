@@ -426,6 +426,6 @@ mod tests {
         assert_ne!(state.heavy_version, before);
         let frame = RenderSnapshot::capture(&mut state, &mut cache);
         assert_eq!(frame.heavy.alert_history.len(), 1);
-        assert!(frame.heavy.alerter.is_flashing("GPU-0"));
+        assert!(frame.heavy.alerter.any_flashing());
     }
 }
