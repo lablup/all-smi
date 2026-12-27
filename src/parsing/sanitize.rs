@@ -53,11 +53,28 @@ pub(crate) const MAX_DEVICES_PER_TYPE: usize = 256;
 #[cfg_attr(not(feature = "cli"), allow(dead_code))]
 pub(crate) const MAX_PROCESS_ROWS: usize = 50_000;
 
+/// Most NVLink entries kept per GPU. Current NVIDIA hardware caps at 18
+/// physical links; 32 leaves headroom for future generations.
+pub(crate) const MAX_NVLINK_PER_GPU: u32 = 32;
+
+/// Most cores kept per CPU row. No real system exposes more than a few hundred
+/// cores; 1024 provides generous headroom while bounding hostile input.
+pub(crate) const MAX_CPU_CORES: usize = 1024;
+
+/// Most tiers kept per CPU row. The canonical vocabulary has few entries; 64
+/// is far beyond any real machine and safely inside `u8`, so a resolved
+/// `tier_index` can never overflow.
+pub(crate) const MAX_CPU_TIERS: usize = 64;
+
+/// Most fans, and most power supplies, kept per chassis row.
+pub(crate) const MAX_FANS_PER_CHASSIS: usize = 256;
+
 /// Whether `c` can change how a terminal displays the text around it.
 ///
 /// Covers C0, DEL, and C1 (`char::is_control`), the bidirectional controls,
-/// and the zero-width characters that carry no meaning of their own. ZWJ and
-/// ZWNJ are allowed because several scripts and emoji sequences need them.
+/// line and paragraph separators, and the invisible format characters that
+/// carry no meaning of their own, tag characters included. ZWJ and ZWNJ are
+/// allowed because several scripts and emoji sequences need them.
 pub fn is_terminal_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -66,10 +83,12 @@ pub fn is_terminal_unsafe(c: char) -> bool {
                 | '\u{200B}'
                 | '\u{200E}'
                 | '\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
                 | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E007F}'
         )
 }
 
@@ -77,14 +96,18 @@ pub fn is_terminal_unsafe(c: char) -> bool {
 ///
 /// Tab, LF, and CR each become one space so the words around them stay apart.
 /// Every other [`is_terminal_unsafe`] character is removed. The result is cut
-/// at a char boundary. Clean input is returned borrowed.
+/// at a char boundary. Input whose kept part is clean is returned borrowed.
+///
+/// At most four times `max_bytes` of `s` are read, so a huge string costs no
+/// more than a long one even when nearly all of it has to be removed.
 pub fn sanitize_text(s: &str, max_bytes: usize) -> Cow<'_, str> {
-    if !s.chars().any(is_terminal_unsafe) {
-        return Cow::Borrowed(prefix_within(s, max_bytes));
+    let kept = prefix_within(s, max_bytes);
+    if !kept.chars().any(is_terminal_unsafe) {
+        return Cow::Borrowed(kept);
     }
 
-    let mut out = String::with_capacity(s.len().min(max_bytes));
-    for c in s.chars() {
+    let mut out = String::with_capacity(kept.len());
+    for c in prefix_within(s, max_bytes.saturating_mul(4)).chars() {
         let c = match c {
             '\t' | '\n' | '\r' => ' ',
             c if is_terminal_unsafe(c) => continue,
@@ -98,14 +121,19 @@ pub fn sanitize_text(s: &str, max_bytes: usize) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// In-place form of [`sanitize_text`]. Does not allocate for clean input.
+/// In-place form of [`sanitize_text`]. Does not allocate for clean input, and
+/// gives the memory of a cut-off tail back.
 pub fn sanitize_text_in_place(s: &mut String, max_bytes: usize) {
     let kept = match sanitize_text(s, max_bytes) {
         Cow::Borrowed(clean) => Ok(clean.len()),
         Cow::Owned(cleaned) => Err(cleaned),
     };
     match kept {
-        Ok(len) => s.truncate(len),
+        Ok(len) if len < s.len() => {
+            s.truncate(len);
+            s.shrink_to_fit();
+        }
+        Ok(_) => {}
         Err(cleaned) => *s = cleaned,
     }
 }
@@ -137,8 +165,10 @@ fn sanitize_detail(detail: &mut HashMap<String, String>) {
         |key: &str| key.len() > MAX_DETAIL_KEY_BYTES || key.chars().any(is_terminal_unsafe);
 
     if detail.len() > MAX_DETAIL_ENTRIES || detail.keys().any(|key| key_changes(key)) {
-        let mut entries: Vec<(bool, String, String)> = detail
-            .drain()
+        // Taking the map drops its table, which may have been grown for far
+        // more entries than are kept.
+        let mut entries: Vec<(bool, String, String)> = std::mem::take(detail)
+            .into_iter()
             .map(|(key, value)| (key_changes(&key), key, value))
             .collect();
         entries.sort_unstable();
@@ -173,6 +203,14 @@ pub fn sanitize_gpu(g: &mut GpuInfo) {
     if let Some(version) = &mut g.gsp_firmware_version {
         text(version);
     }
+    truncate_rows(&mut g.nvlink_remote_devices, MAX_NVLINK_PER_GPU as usize);
+    if let Some(gpm) = &mut g.gpm_metrics {
+        // Same range as the scrape path. A large JSON number becomes an
+        // infinite `f32`.
+        for ratio in [&mut gpm.sm_occupancy, &mut gpm.memory_bandwidth_utilization] {
+            *ratio = ratio.filter(|v| (0.0..=1.0).contains(v));
+        }
+    }
     sanitize_detail(&mut g.detail);
 }
 
@@ -191,6 +229,9 @@ pub fn sanitize_cpu(c: &mut CpuInfo) {
     if let CpuPlatformType::Other(name) = &mut c.platform_type {
         text(name);
     }
+    truncate_rows(&mut c.per_socket_info, MAX_CPU_CORES);
+    truncate_rows(&mut c.per_core_utilization, MAX_CPU_CORES);
+    truncate_rows(&mut c.cpu_tiers, MAX_CPU_TIERS);
     for tier in &mut c.cpu_tiers {
         text(&mut tier.label);
     }
@@ -221,6 +262,8 @@ pub fn sanitize_chassis(c: &mut ChassisInfo) {
     if let Some(pressure) = &mut c.thermal_pressure {
         text(pressure);
     }
+    truncate_rows(&mut c.fan_speeds, MAX_FANS_PER_CHASSIS);
+    truncate_rows(&mut c.psu_status, MAX_FANS_PER_CHASSIS);
     for fan in &mut c.fan_speeds {
         text(&mut fan.name);
     }
@@ -253,8 +296,16 @@ pub fn sanitize_storage(s: &mut StorageInfo) {
 
 /// Truncate to `max_rows`, then sanitize each remaining row.
 pub fn sanitize_rows<T>(rows: &mut Vec<T>, max_rows: usize, f: impl Fn(&mut T)) {
-    rows.truncate(max_rows);
+    truncate_rows(rows, max_rows);
     rows.iter_mut().for_each(f);
+}
+
+/// `Vec::truncate` that also gives the memory of the dropped rows back.
+fn truncate_rows<T>(rows: &mut Vec<T>, max_rows: usize) {
+    if rows.len() > max_rows {
+        rows.truncate(max_rows);
+        rows.shrink_to_fit();
+    }
 }
 
 #[cfg(test)]
@@ -264,9 +315,32 @@ mod tests {
     #[test]
     fn removes_every_unsafe_class() {
         for c in [
-            '\0', '\u{7}', '\u{1b}', '\u{7f}', '\u{80}', '\u{85}', '\u{9b}', '\u{9f}', '\u{61c}',
-            '\u{200b}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2066}',
-            '\u{2069}', '\u{feff}',
+            '\0',
+            '\u{7}',
+            '\u{1b}',
+            '\u{7f}',
+            '\u{80}',
+            '\u{85}',
+            '\u{9b}',
+            '\u{9f}',
+            '\u{61c}',
+            '\u{200b}',
+            '\u{200e}',
+            '\u{200f}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202a}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{206f}',
+            '\u{feff}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{e0001}',
+            '\u{e007f}',
         ] {
             assert!(is_terminal_unsafe(c), "{c:?}");
             assert_eq!(sanitize_text(&format!("a{c}b"), 16), "ab", "{c:?}");
@@ -302,6 +376,34 @@ mod tests {
         // Removed characters do not count towards the cap.
         assert_eq!(sanitize_text("\u{1b}가\u{1b}가", 4), "가");
         assert_eq!(sanitize_text("\u{1b}\u{1b}abcd", 4), "abcd");
+    }
+
+    #[test]
+    fn reads_a_bounded_part_of_a_huge_string() {
+        let s = format!("{}tail", "\u{1b}".repeat(64));
+        assert_eq!(sanitize_text(&s, 4), "");
+        // Unsafe characters after the kept part do not force a copy.
+        assert!(matches!(
+            sanitize_text("abcd\u{1b}", 4),
+            Cow::Borrowed("abcd")
+        ));
+    }
+
+    #[test]
+    fn cut_off_input_does_not_keep_its_memory() {
+        let mut s = "x".repeat(1 << 16);
+        sanitize_text_in_place(&mut s, 8);
+        assert!(s.capacity() < 1024, "{}", s.capacity());
+
+        let mut rows = vec![0u8; 1 << 16];
+        sanitize_rows(&mut rows, 2, |_| {});
+        assert!(rows.capacity() < 1024, "{}", rows.capacity());
+
+        let mut detail: HashMap<String, String> = (0..1 << 14)
+            .map(|i| (i.to_string(), String::new()))
+            .collect();
+        sanitize_detail(&mut detail);
+        assert!(detail.capacity() < 1024, "{}", detail.capacity());
     }
 
     #[test]

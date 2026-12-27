@@ -454,26 +454,8 @@ async fn exec_and_parse(
 
     let host_id = target.host_id();
     let hostname = target.hostname();
-    let gpus = match transport {
-        SshTransport::Native => parse_native_snapshot(&output, &host_id, hostname, &timestamp),
-        SshTransport::NvidiaSmi => {
-            parse_nvidia_smi_csv(&output.stdout, &host_id, hostname, &timestamp).map_err(|e| {
-                tracing::warn!(host = %hostname, error = %e, "nvidia-smi parse failure");
-                format!("nvidia-smi parse: {e}")
-            })
-        }
-        SshTransport::RocmSmi => {
-            parse_rocm_smi_json(&output.stdout, &host_id, hostname, &timestamp).map_err(|e| {
-                tracing::warn!(host = %hostname, error = %e, "rocm-smi parse failure");
-                format!("rocm-smi parse: {e}")
-            })
-        }
-        SshTransport::Unsupported => Ok(Vec::new()),
-    };
-
-    match gpus {
-        Ok(mut gpus) => {
-            sanitize_host_gpus(&mut gpus, hostname);
+    match parse_output(transport, &output, &host_id, hostname, &timestamp) {
+        Ok(gpus) => {
             status.mark_success();
             Ok((gpus, status))
         }
@@ -482,6 +464,42 @@ async fn exec_and_parse(
             Err((status,))
         }
     }
+}
+
+/// Turn the output of one remote command into device rows that are bounded and
+/// safe to display, whichever transport produced it.
+fn parse_output(
+    transport: SshTransport,
+    output: &ExecOutput,
+    host_id: &str,
+    hostname: &str,
+    timestamp: &str,
+) -> Result<Vec<GpuInfo>, String> {
+    let mut gpus = match transport {
+        SshTransport::Native => parse_native_snapshot(output, host_id, hostname, timestamp),
+        SshTransport::NvidiaSmi => {
+            parse_nvidia_smi_csv(&output.stdout, host_id, hostname, timestamp).map_err(|e| {
+                tracing::warn!(host = %hostname, error = %e, "nvidia-smi parse failure");
+                format!("nvidia-smi parse: {e}")
+            })
+        }
+        SshTransport::RocmSmi => parse_rocm_smi_json(&output.stdout, host_id, hostname, timestamp)
+            .map_err(|e| {
+                tracing::warn!(host = %hostname, error = %e, "rocm-smi parse failure");
+                format!("rocm-smi parse: {e}")
+            }),
+        SshTransport::Unsupported => Ok(Vec::new()),
+    }?;
+
+    if gpus.len() > MAX_DEVICES_PER_TYPE {
+        tracing::warn!(
+            host = %hostname,
+            cap = MAX_DEVICES_PER_TYPE,
+            "remote host reported too many devices, truncating"
+        );
+    }
+    sanitize_rows(&mut gpus, MAX_DEVICES_PER_TYPE, sanitize_gpu);
+    Ok(gpus)
 }
 
 /// Parse the native `all-smi snapshot --format json` output. The
@@ -505,20 +523,6 @@ fn parse_native_snapshot(
             .insert("transport".to_string(), "ssh/native".to_string());
     }
     Ok(gpus)
-}
-
-/// Bound and sanitize the device rows one remote host returned, whichever
-/// transport produced them.
-fn sanitize_host_gpus(gpus: &mut Vec<GpuInfo>, hostname: &str) {
-    if gpus.len() > MAX_DEVICES_PER_TYPE {
-        tracing::warn!(
-            host = %hostname,
-            reported = gpus.len(),
-            cap = MAX_DEVICES_PER_TYPE,
-            "remote host reported too many devices, truncating"
-        );
-    }
-    sanitize_rows(gpus, MAX_DEVICES_PER_TYPE, sanitize_gpu);
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -634,9 +638,13 @@ mod untrusted_output {
 
     const ROWS: usize = MAX_DEVICES_PER_TYPE + 1;
 
-    fn check(mut gpus: Vec<GpuInfo>) {
-        assert_eq!(gpus.len(), ROWS, "the fixture must exceed the cap");
-        sanitize_host_gpus(&mut gpus, "h");
+    fn check(transport: SshTransport, stdout: String) {
+        let output = ExecOutput {
+            stdout,
+            stderr: String::new(),
+            exit_status: Some(0),
+        };
+        let gpus = parse_output(transport, &output, "u@h:22", "h", "t").unwrap();
         assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE);
         for gpu in gpus {
             assert!(!gpu.detail.is_empty());
@@ -655,12 +663,7 @@ mod untrusted_output {
         let mut json = tainted_snapshot_json();
         let gpu = json["gpus"][0].clone();
         json["gpus"] = vec![gpu; ROWS].into();
-        let output = ExecOutput {
-            stdout: json.to_string(),
-            stderr: String::new(),
-            exit_status: Some(0),
-        };
-        check(parse_native_snapshot(&output, "u@h:22", "h", "t").unwrap());
+        check(SshTransport::Native, json.to_string());
     }
 
     #[test]
@@ -669,7 +672,7 @@ mod untrusted_output {
         let csv: String = (0..ROWS)
             .map(|i| format!("{i}, GPU\u{1b}-{i}, N\u{7}1, 1\u{1b}.0, 1, 1, 1, 1, 1, 1\n"))
             .collect();
-        check(parse_nvidia_smi_csv(&csv, "u@h:22", "h", "t").unwrap());
+        check(SshTransport::NvidiaSmi, csv);
     }
 
     #[test]
@@ -681,7 +684,7 @@ mod untrusted_output {
                 "Unique ID": format!("0x{i}{TAINT}"),
             });
         }
-        check(parse_rocm_smi_json(&json.to_string(), "u@h:22", "h", "t").unwrap());
+        check(SshTransport::RocmSmi, json.to_string());
     }
 }
 

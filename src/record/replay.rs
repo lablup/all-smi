@@ -94,7 +94,7 @@ pub const SCAN_BUDGET_PER_TICK: usize = 1024;
 /// Errors surfaced by the replay pipeline.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayError {
-    #[error("replay: cannot open `{path}`: {source}")]
+    #[error("replay: cannot open {path:?}: {source}")]
     Open {
         path: PathBuf,
         #[source]
@@ -104,9 +104,9 @@ pub enum ReplayError {
     Io(#[from] io::Error),
     #[error("replay: unsupported schema version {found}, this all-smi supports schema 1")]
     UnsupportedSchema { found: u32 },
-    #[error("replay: no usable frames in `{0}`")]
+    #[error("replay: no usable frames in {0:?}")]
     Empty(PathBuf),
-    #[error("replay: invalid timecode `{0}` — use HH:MM:SS, MM:SS, or seconds")]
+    #[error("replay: invalid timecode {0:?} — use HH:MM:SS, MM:SS, or seconds")]
     InvalidTimecode(String),
     #[error("replay: frame sequence overflow at line {line}")]
     SeqOverflow { line: u64 },

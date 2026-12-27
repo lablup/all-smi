@@ -328,3 +328,36 @@ fn each_section_uses_its_own_row_cap() {
     assert_eq!(snap.gpus.unwrap().len(), 2);
     assert_eq!(snap.processes.unwrap().len(), 3);
 }
+
+#[test]
+fn nested_lists_and_ratios_are_bounded() {
+    let mut snap = populated_snapshot();
+    let gpu = &mut snap.gpus.as_mut().unwrap()[0];
+    gpu.nvlink_remote_devices = vec![gpu.nvlink_remote_devices[0].clone(); 5000];
+    gpu.gpm_metrics = Some(GpmMetrics {
+        sm_occupancy: Some(f32::INFINITY),
+        memory_bandwidth_utilization: Some(1.0),
+    });
+    let cpu = &mut snap.cpus.as_mut().unwrap()[0];
+    cpu.per_socket_info = vec![cpu.per_socket_info[0].clone(); 5000];
+    cpu.per_core_utilization = vec![cpu.per_core_utilization[0].clone(); 5000];
+    cpu.cpu_tiers = vec![cpu.cpu_tiers[0].clone(); 5000];
+    let chassis = &mut snap.chassis.as_mut().unwrap()[0];
+    chassis.fan_speeds = vec![chassis.fan_speeds[0].clone(); 5000];
+    chassis.psu_status = vec![chassis.psu_status[0].clone(); 5000];
+
+    snap.sanitize_untrusted(&IngestLimits::RECORDING);
+
+    let gpu = &snap.gpus.unwrap()[0];
+    assert_eq!(gpu.nvlink_remote_devices.len(), 32);
+    let gpm = gpu.gpm_metrics.as_ref().unwrap();
+    assert_eq!(gpm.sm_occupancy, None);
+    assert_eq!(gpm.memory_bandwidth_utilization, Some(1.0));
+    let cpu = &snap.cpus.unwrap()[0];
+    assert_eq!(cpu.per_socket_info.len(), 1024);
+    assert_eq!(cpu.per_core_utilization.len(), 1024);
+    assert_eq!(cpu.cpu_tiers.len(), 64);
+    let chassis = &snap.chassis.unwrap()[0];
+    assert_eq!(chassis.fan_speeds.len(), 256);
+    assert_eq!(chassis.psu_status.len(), 256);
+}

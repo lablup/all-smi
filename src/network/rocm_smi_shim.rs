@@ -34,6 +34,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::device::GpuInfo;
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, MAX_TEXT_BYTES, sanitize_text};
 
 /// `rocm-smi` command the SSH transport invokes on the remote host.
 pub const ROCM_SMI_COMMAND: &str =
@@ -68,7 +69,8 @@ pub fn parse_rocm_smi_json(
         .and_then(|s| s.as_object())
         .and_then(|s| s.get("Driver version"))
         .and_then(|v| v.as_str())
-        .map(str::to_string);
+        // Copied into every card, so it is cut before the copies are made.
+        .map(|v| sanitize_text(v, MAX_TEXT_BYTES));
 
     let mut cards: Vec<(u32, &Value)> = obj
         .iter()
@@ -79,6 +81,8 @@ pub fn parse_rocm_smi_json(
         })
         .collect();
     cards.sort_by_key(|(i, _)| *i);
+    // One row over the cap is enough for the caller to notice and cut.
+    cards.truncate(MAX_DEVICES_PER_TYPE + 1);
 
     let mut out = Vec::with_capacity(cards.len());
     for (idx, card_val) in cards {
@@ -385,6 +389,18 @@ mod tests {
         }"#;
         let gpus = parse_rocm_smi_json(json, "u@h", "h", "t").unwrap();
         assert_eq!(gpus[0].used_memory, 500_000);
+    }
+
+    #[test]
+    fn card_count_and_shared_driver_version_are_bounded() {
+        let mut json = serde_json::json!({"system": {"Driver version": "6".repeat(1 << 16)}});
+        for i in 0..MAX_DEVICES_PER_TYPE * 2 {
+            json[format!("card{i}")] = serde_json::json!({});
+        }
+        let gpus = parse_rocm_smi_json(&json.to_string(), "u@h", "h", "t").unwrap();
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE + 1);
+        let longest = gpus.iter().flat_map(|g| g.detail.values()).map(String::len);
+        assert_eq!(longest.max(), Some(MAX_TEXT_BYTES));
     }
 
     #[test]

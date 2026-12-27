@@ -35,6 +35,7 @@
 use std::collections::HashMap;
 
 use crate::device::GpuInfo;
+use crate::parsing::sanitize::MAX_DEVICES_PER_TYPE;
 
 /// The exact `nvidia-smi` command string the SSH transport should
 /// execute on a remote host. Kept as a single `&'static str` so the
@@ -89,6 +90,10 @@ pub fn parse_nvidia_smi_csv(
     let mut last_error: Option<NvidiaSmiParseError> = None;
 
     for raw_line in csv.lines() {
+        // One row over the cap is enough for the caller to notice and cut.
+        if out.len() > MAX_DEVICES_PER_TYPE {
+            break;
+        }
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
@@ -389,6 +394,13 @@ mod tests {
         assert!(NVIDIA_SMI_COMMAND.contains("utilization.gpu,memory.used,memory.total"));
         assert!(NVIDIA_SMI_COMMAND.contains("temperature.gpu,clocks.current.graphics,power.draw"));
         assert!(NVIDIA_SMI_COMMAND.contains("--format=csv,noheader,nounits"));
+    }
+
+    #[test]
+    fn stops_reading_rows_past_the_device_cap() {
+        let csv = "0, GPU-a, N1, 1.0, 1, 1, 1, 1, 1, 1\n".repeat(MAX_DEVICES_PER_TYPE * 4);
+        let gpus = parse_nvidia_smi_csv(&csv, "u@h", "h", "t").unwrap();
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE + 1);
     }
 
     #[test]

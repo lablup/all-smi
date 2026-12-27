@@ -28,7 +28,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{ReplayDriver, initial_replay_state};
+use super::{MAX_HEADER_HOSTS, ReplayDriver, initial_replay_state};
 use crate::app_state::AppState;
 
 const TICK: Duration = Duration::from_millis(50);
@@ -205,4 +205,27 @@ async fn the_end_of_a_cut_off_recording_is_reported() {
         let message = state.notifications.get_current_message();
         assert_eq!(message.is_some_and(|m| m.contains("cut off")), reported);
     }
+}
+
+/// Device rows can name more hosts than a header may list.
+#[tokio::test(start_paused = true)]
+async fn tabs_from_frame_hosts_are_capped() {
+    let mut frame = crate::snapshot::options::sanitize_tests::populated_snapshot();
+    let gpu = frame.gpus.as_ref().unwrap()[0].clone();
+    let rows = (0..MAX_HEADER_HOSTS + 5).map(|i| {
+        let mut gpu = gpu.clone();
+        gpu.host_id = format!("node{i}");
+        gpu
+    });
+    frame.gpus = Some(rows.collect());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hosts.ndjson");
+    std::fs::write(&path, serde_json::to_string(&frame).unwrap()).unwrap();
+
+    let mut app = AppState::new();
+    app.replay = Some(initial_replay_state(1.0, false));
+    let state = Arc::new(Mutex::new(app));
+    let mut driver = ReplayDriver::open(path).unwrap();
+    driver.tick(state.clone()).await.unwrap();
+    assert_eq!(state.lock().await.tabs.len(), 3 + MAX_HEADER_HOSTS);
 }

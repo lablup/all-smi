@@ -28,8 +28,10 @@ pub fn parse_number<T: FromStr>(s: &str) -> Option<T> {
 /// Strip control characters (including the ESC of ANSI escape sequences like
 /// `\x1b[2J`) and the other characters [`is_terminal_unsafe`] covers from a
 /// string. Unlike [`super::sanitize::sanitize_text`], whitespace controls are
-/// deleted, not replaced by a space. Prevents TUI escape injection when label values from remote
-/// metrics are rendered in terminal output.
+/// deleted, not replaced by a space.
+///
+/// Prevents TUI escape injection when label values from remote metrics are
+/// rendered in terminal output.
 pub fn strip_control_chars(s: &str) -> String {
     s.chars().filter(|c| !is_terminal_unsafe(*c)).collect()
 }
