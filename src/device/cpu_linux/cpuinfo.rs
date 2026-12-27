@@ -29,9 +29,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::device::CpuPlatformType;
+use crate::device::common::execute_command_default;
 use crate::device::container_info::ContainerInfo;
 use crate::device::cpu_topology::parse_cpumask_list;
-use crate::utils::command::new_command;
 use crate::utils::{hz_to_mhz, khz_to_mhz};
 
 use super::{MAX_TRACKED_CPU_ID, enumerate_cpu_ids};
@@ -86,10 +86,9 @@ pub(super) fn lscpu_output() -> Option<&'static str> {
     static LSCPU: OnceLock<Option<String>> = OnceLock::new();
     LSCPU
         .get_or_init(|| {
-            new_command("lscpu")
-                .output()
+            execute_command_default("lscpu", &[])
                 .ok()
-                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .map(|output| output.stdout)
         })
         .as_deref()
 }

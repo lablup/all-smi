@@ -13,8 +13,8 @@
 // limitations under the License.
 
 use crate::device::GpuReader;
-use crate::device::common::execute_command_default;
 use crate::device::common::parsers::{parse_power, parse_temperature, parse_utilization};
+use crate::device::common::tool_path::RBLN_STAT;
 use crate::device::readers::common_cache::{
     COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
 };
@@ -24,9 +24,7 @@ use crate::utils::get_hostname;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, Visitor};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
 
 /// Custom deserializer that accepts both string and integer for the `npu` field.
 /// This ensures backward compatibility across different SDK versions:
@@ -170,48 +168,6 @@ where
             }
         })
         .collect())
-}
-
-/// How long a failed CLI lookup is remembered. A host can carry the device
-/// without `rbln-stat` installed; the lookup spawns `which` twice, so it is
-/// not repeated on every call, and a CLI installed later is still found
-/// after this interval.
-const RBLN_COMMAND_RETRY_INTERVAL: Duration = Duration::from_secs(60);
-
-/// The outcome of locating `rbln-stat` / `rbln-smi`.
-#[derive(Debug, Clone)]
-enum CommandLookup {
-    /// Command name and absolute path. Final for the process lifetime.
-    Found((String, PathBuf)),
-    /// Not installed when last looked for; look again at `retry_at`.
-    Missing { retry_at: Instant },
-}
-
-/// Cache for the rebellions command path, shared by every reader.
-static RBLN_COMMAND_CACHE: Mutex<Option<CommandLookup>> = Mutex::new(None);
-
-/// Resolve the CLI through `cache`, calling `resolve` only when nothing is
-/// cached or a `Missing` entry has reached its retry time.
-fn cached_command_lookup(
-    cache: &Mutex<Option<CommandLookup>>,
-    now: Instant,
-    resolve: impl FnOnce() -> Option<(String, PathBuf)>,
-) -> Option<(String, PathBuf)> {
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    match guard.as_ref() {
-        Some(CommandLookup::Found(found)) => return Some(found.clone()),
-        Some(CommandLookup::Missing { retry_at }) if now < *retry_at => return None,
-        _ => {}
-    }
-    let resolved = resolve();
-    *guard = Some(match &resolved {
-        Some(found) => CommandLookup::Found(found.clone()),
-        None => CommandLookup::Missing {
-            // An unrepresentable deadline degrades to "look again next call".
-            retry_at: now.checked_add(RBLN_COMMAND_RETRY_INTERVAL).unwrap_or(now),
-        },
-    });
-    resolved
 }
 
 /// Produces the stdout of one `rbln-stat --json` run, or `None` when the CLI
@@ -384,70 +340,10 @@ impl RebellionsNpuReader {
     }
 }
 
-/// Determine which command to use (rbln-stat or rbln-smi).
-///
-/// A successful lookup is cached for the process lifetime and a failed one
-/// for [`RBLN_COMMAND_RETRY_INTERVAL`], see [`cached_command_lookup`].
-fn get_rebellions_command() -> Option<(String, PathBuf)> {
-    cached_command_lookup(
-        &RBLN_COMMAND_CACHE,
-        Instant::now(),
-        locate_rebellions_command,
-    )
-}
-
-/// Look for the CLI at its usual install paths, then on `PATH`.
-fn locate_rebellions_command() -> Option<(String, PathBuf)> {
-    // Check specific paths first
-    const PATHS: &[&str] = &[
-        "/usr/local/bin/rbln-stat",
-        "/usr/bin/rbln-stat",
-        "/usr/local/bin/rbln-smi",
-        "/usr/bin/rbln-smi",
-    ];
-
-    for path in PATHS {
-        if Path::new(path).exists() {
-            let cmd_name = Path::new(path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("rbln-stat")
-                .to_string();
-            return Some((cmd_name, PathBuf::from(path)));
-        }
-    }
-
-    // Check if commands are available in PATH
-    for cmd in &["rbln-stat", "rbln-smi"] {
-        if let Ok(output) = execute_command_default("which", &[cmd])
-            && output.status == 0
-            && let Some(path) = absolute_command_path(&output.stdout)
-        {
-            return Some((cmd.to_string(), path));
-        }
-    }
-
-    None
-}
-
 /// Run `rbln-stat --json` (or `rbln-smi`) and return its stdout.
 fn run_rbln_stat() -> Option<String> {
-    let (_command, path) = get_rebellions_command()?;
-
-    // Validate path before execution to prevent path traversal
-    let path_str = match path.to_str() {
-        Some(s) if path.is_absolute() && !s.contains("..") => s,
-        Some(s) => {
-            eprintln!("Suspicious path detected: {s}");
-            return None;
-        }
-        None => {
-            eprintln!("Invalid path for Rebellions command");
-            return None;
-        }
-    };
-
-    execute_command_default(path_str, &["--json"])
+    RBLN_STAT
+        .execute(&["--json"])
         .ok()
         .map(|output| output.stdout)
 }
@@ -783,17 +679,6 @@ fn extract_process_name(cmd: &str) -> String {
         .to_string()
 }
 
-fn absolute_command_path(which_stdout: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(
-        which_stdout
-            .lines()
-            .find(|line| !line.trim().is_empty())?
-            .trim(),
-    );
-    let path_str = path.to_str()?;
-    (path.is_absolute() && !path_str.contains("..")).then_some(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1094,20 +979,6 @@ mod tests {
         assert_eq!(extract_process_name("/usr/bin/python3 train.py"), "python3");
         assert_eq!(extract_process_name("rbln-serve"), "rbln-serve");
     }
-
-    #[test]
-    fn command_discovery_keeps_only_safe_absolute_paths() {
-        // A rooted path without a drive letter is not absolute on Windows, so
-        // `which` output for the Linux-only rbln tools is only accepted on Unix.
-        #[cfg(unix)]
-        assert_eq!(
-            absolute_command_path("/opt/rebellions/bin/rbln-stat\n"),
-            Some(PathBuf::from("/opt/rebellions/bin/rbln-stat"))
-        );
-        assert_eq!(absolute_command_path("rbln-stat\n"), None);
-        assert_eq!(absolute_command_path("/opt/../tmp/rbln-stat\n"), None);
-        assert_eq!(absolute_command_path("\n"), None);
-    }
 }
 
 #[cfg(all(test, feature = "cli"))]
@@ -1118,6 +989,7 @@ mod atom_max_tests;
 mod spawn_caching_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     /// Smallest response the reader accepts: one device, one context.
     const RESPONSE: &str = r#"{
@@ -1181,33 +1053,6 @@ mod spawn_caching_tests {
         assert!(reader.get_gpu_info().is_empty());
         assert!(reader.get_process_info().is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn a_missing_cli_is_looked_up_once_per_retry_interval() {
-        let cache = Mutex::new(None);
-        let lookups = AtomicUsize::new(0);
-        let not_found = || {
-            lookups.fetch_add(1, Ordering::SeqCst);
-            None
-        };
-        let t0 = Instant::now();
-
-        assert!(cached_command_lookup(&cache, t0, not_found).is_none());
-        assert!(cached_command_lookup(&cache, t0 + Duration::from_secs(59), not_found).is_none());
-        assert_eq!(lookups.load(Ordering::SeqCst), 1);
-
-        // After the interval a CLI installed in the meantime is found, and
-        // from then on the lookup is never repeated.
-        let installed = || {
-            lookups.fetch_add(1, Ordering::SeqCst);
-            Some(("rbln-stat".to_string(), PathBuf::from("/usr/bin/rbln-stat")))
-        };
-        let later = t0 + RBLN_COMMAND_RETRY_INTERVAL;
-        let found = cached_command_lookup(&cache, later, installed);
-        assert_eq!(found.map(|(name, _)| name).as_deref(), Some("rbln-stat"));
-        assert!(cached_command_lookup(&cache, later, installed).is_some());
-        assert_eq!(lookups.load(Ordering::SeqCst), 2);
     }
 }
 

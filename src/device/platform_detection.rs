@@ -17,6 +17,9 @@ use std::sync::OnceLock;
 #[cfg(target_os = "linux")]
 use crate::device::common::constants::google_tpu::is_libtpu_available;
 use crate::device::common::execute_command_default;
+#[cfg(target_os = "linux")]
+use crate::device::common::tool_path::TT_SMI;
+use crate::device::common::tool_path::{HL_SMI, NVIDIA_SMI, RBLN_STAT};
 
 mod pci;
 pub(crate) use pci::{PciDevice, any_pci_device, vendor};
@@ -53,7 +56,7 @@ fn detect_nvidia() -> bool {
         }
 
         // Fallback to nvidia-smi check
-        if let Ok(output) = execute_command_default("nvidia-smi", &["-L"])
+        if let Ok(output) = NVIDIA_SMI.execute(&["-L"])
             && output.status == 0
         {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -68,7 +71,7 @@ fn detect_nvidia() -> bool {
     // On Windows, check if nvidia-smi is available and can list GPUs
     if std::env::consts::OS == "windows" {
         // Try nvidia-smi first (most reliable on Windows)
-        if let Ok(output) = execute_command_default("nvidia-smi", &["-L"])
+        if let Ok(output) = NVIDIA_SMI.execute(&["-L"])
             && output.status == 0
         {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -92,7 +95,7 @@ fn detect_nvidia() -> bool {
     }
 
     // Fallback: Check if nvidia-smi can actually list GPUs
-    if let Ok(output) = execute_command_default("nvidia-smi", &["-L"]) {
+    if let Ok(output) = NVIDIA_SMI.execute(&["-L"]) {
         // Check both exit status and output content
         if output.status == 0 {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -313,7 +316,7 @@ fn detect_tenstorrent() -> bool {
     }
 
     // Last resort: check if tt-smi can actually list devices
-    if let Ok(output) = execute_command_default("tt-smi", &["-s", "--snapshot_no_tty"])
+    if let Ok(output) = TT_SMI.execute(&["-s", "--snapshot_no_tty"])
         && output.status == 0
     {
         // Check if output contains device_info
@@ -387,23 +390,12 @@ fn detect_rebellions() -> bool {
         return true;
     }
 
-    // Last resort: check if rbln-stat or rbln-smi can actually list devices
-    for cmd in &[
-        "rbln-stat",
-        "/usr/local/bin/rbln-stat",
-        "/usr/bin/rbln-stat",
-        "rbln-smi",
-        "/usr/local/bin/rbln-smi",
-        "/usr/bin/rbln-smi",
-    ] {
-        if let Ok(output) = execute_command_default(cmd, &["-j"])
-            && output.status == 0
-        {
-            // Check if output contains device information
-            if output.stdout.contains("\"devices\"") && output.stdout.contains("\"uuid\"") {
-                return true;
-            }
-        }
+    // Last resort: check if rbln-stat (or rbln-smi) can actually list devices
+    if let Ok(output) = RBLN_STAT.execute(&["-j"])
+        && output.status == 0
+    {
+        // Check if output contains device information
+        return output.stdout.contains("\"devices\"") && output.stdout.contains("\"uuid\"");
     }
 
     false
@@ -551,7 +543,7 @@ fn detect_gaudi() -> bool {
     }
 
     // Last resort: check if hl-smi can actually list devices
-    if let Ok(output) = execute_command_default("hl-smi", &["-L"])
+    if let Ok(output) = HL_SMI.execute(&["-L"])
         && output.status == 0
     {
         // Check if output contains device listing

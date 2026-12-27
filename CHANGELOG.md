@@ -2,6 +2,13 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
+- Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
+- Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none (#560).
+- Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
+
 ## v0.31.3 (2026/12/27)
 
 - Added the Home and End keys to the GPU list, the process list, and the Users tab. The TUI help listed them, but nothing handled them (#559).

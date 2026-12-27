@@ -13,7 +13,9 @@
 // limitations under the License.
 
 use std::io::{self, Read};
-use std::process::{Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::utils::command::new_command;
@@ -37,113 +39,206 @@ pub const COMMAND_OUTPUT_CAP_BYTES: usize = 16 * 1024 * 1024;
 /// verbatim so downstream parsers can detect truncation.
 pub const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[truncated by all-smi: output exceeded cap]\n";
 
-/// Read up to `cap` bytes from `reader` into `buf`. When `cap` is
-/// reached the remaining bytes on the reader are drained (so the child
-/// process does not block on a full pipe) but discarded, and the
-/// truncation marker is appended to `buf`.
+/// How long the drain threads may keep reading once the child is gone.
 ///
-/// This helper exists because `std::io::Read::take` would let a
-/// still-running child fill its stdout pipe indefinitely — we must
-/// actively drain the descriptor so the child can terminate.
-fn read_capped<R: Read>(mut reader: R, buf: &mut Vec<u8>, cap: usize) {
-    // Read in bounded chunks so a caller-specified `cap` that is larger
-    // than available memory still holds. 8 KiB is a typical pipe buffer
-    // size; larger chunks yield marginal throughput gains on short
-    // SMI-style outputs.
+/// Whatever the child wrote is already in the pipe by then, so EOF normally
+/// follows at once. It does not when another process inherited the write end
+/// and is still running; the wait is then given up and the bytes captured so
+/// far are used.
+const DRAIN_GRACE: Duration = Duration::from_millis(250);
+
+/// Copy `reader` into `buf` until EOF, keeping at most `cap` bytes.
+///
+/// The truncation marker is appended the moment the cap is reached, so it is
+/// present however the drain ends. Everything after that is read and thrown
+/// away: a child blocked on a full pipe could never exit.
+fn read_capped<R: Read>(mut reader: R, buf: &Mutex<Vec<u8>>, cap: usize) {
     const CHUNK: usize = 8 * 1024;
     let mut chunk = [0u8; CHUNK];
+    // Counted here rather than taken from `buf.len()`, because `finish` may
+    // have emptied the buffer of an abandoned drain that is still reading.
+    let mut captured = 0usize;
     let mut truncated = false;
     loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => break, // EOF
-            Ok(n) => {
-                if truncated {
-                    // Still draining after cap reached — discard.
-                    continue;
-                }
-                let remaining = cap.saturating_sub(buf.len());
-                if remaining == 0 {
-                    truncated = true;
-                    continue;
-                }
-                let take = n.min(remaining);
-                buf.extend_from_slice(&chunk[..take]);
-                if buf.len() >= cap {
-                    truncated = true;
-                    // Keep draining so the child is not blocked on
-                    // a full pipe, but do not accumulate further.
-                }
-            }
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
+        };
+        if truncated {
+            continue;
+        }
+        let take = n.min(cap - captured);
+        captured += take;
+        truncated = captured >= cap;
+
+        let mut buf = buf.lock().unwrap_or_else(|e| e.into_inner());
+        buf.extend_from_slice(&chunk[..take]);
+        if truncated {
+            buf.extend_from_slice(OUTPUT_TRUNCATED_MARKER);
         }
     }
-    if truncated {
-        buf.extend_from_slice(OUTPUT_TRUNCATED_MARKER);
+}
+
+/// A thread emptying one of the child's pipes while the child runs.
+struct Drain {
+    buf: Arc<Mutex<Vec<u8>>>,
+    /// Disconnects when the thread ends.
+    done: mpsc::Receiver<()>,
+}
+
+impl Drain {
+    /// Wait up to `grace` for EOF, then take what was captured.
+    ///
+    /// A drain that misses the grace is abandoned. Its thread ends when the
+    /// last writer closes the pipe, and holds at most `cap` bytes until then.
+    fn finish(self, grace: Duration, label: &str) -> Vec<u8> {
+        if let Err(RecvTimeoutError::Timeout) = self.done.recv_timeout(grace) {
+            tracing::debug!("'{label}' left its output pipe open, using what was read so far");
+        }
+        std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()))
     }
+}
+
+/// Start emptying `pipe` on its own thread.
+fn spawn_drain<R: Read + Send + 'static>(pipe: Option<R>, cap: usize) -> io::Result<Drain> {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done) = mpsc::channel();
+    if let Some(pipe) = pipe {
+        let buf = Arc::clone(&buf);
+        std::thread::Builder::new()
+            .name("all-smi-cmd-drain".to_string())
+            .spawn(move || {
+                // Dropped when the thread ends, which is the signal.
+                let _done = done_tx;
+                read_capped(pipe, &buf, cap);
+            })?;
+    }
+    Ok(Drain { buf, done })
+}
+
+/// Finish both drains within one shared [`DRAIN_GRACE`].
+fn finish_drains(stdout: Drain, stderr: Drain, label: &str) -> (Vec<u8>, Vec<u8>) {
+    let deadline = Instant::now() + DRAIN_GRACE;
+    let stdout = stdout.finish(DRAIN_GRACE, label);
+    let stderr = stderr.finish(deadline.saturating_duration_since(Instant::now()), label);
+    (stdout, stderr)
+}
+
+/// Kill a child that has not been reaped, with everything in its process
+/// group, and reap it.
+///
+/// The group is signalled first: once the child is reaped its PID, and with
+/// it the group ID, may belong to an unrelated process.
+fn kill_tree_and_reap(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: `killpg` takes plain integers. The child leads the group
+        // `pgid` (`process_group(0)` at spawn) and is unreaped, so the ID
+        // cannot have been reused.
+        unsafe {
+            libc::killpg(pgid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Execute a command with a timeout.
 /// Returns Ok(Output) if the command completes within the timeout,
 /// Err if timeout occurs or command fails to start.
 ///
-/// IMPORTANT: This function properly kills the child process on timeout
-/// to prevent process accumulation. stdout and stderr are each capped
-/// at [`COMMAND_OUTPUT_CAP_BYTES`]; output past the cap is truncated
-/// and a marker appended so callers / tests can detect the truncation.
+/// See [`run_prepared_with_timeout`] for how the child is run.
 pub fn run_command_with_timeout(
     command: &str,
     args: &[&str],
     timeout: Duration,
 ) -> io::Result<Output> {
-    // Spawn the child process
-    let mut child = new_command(command)
-        .args(args)
+    let mut cmd = new_command(command);
+    cmd.args(args);
+    run_prepared_with_timeout(cmd, command, timeout)
+}
+
+/// Run a prepared `cmd` (built with [`new_command`]) under a timeout, for
+/// callers that need more than arguments, such as environment variables.
+/// `label` names the command in the timeout error.
+///
+/// - stdin is closed and both output pipes are emptied while the child runs,
+///   so the amount of output never decides whether it finishes. Each stream
+///   is capped at [`COMMAND_OUTPUT_CAP_BYTES`]; what follows is discarded and
+///   [`OUTPUT_TRUNCATED_MARKER`] appended.
+/// - On timeout the child is killed and reaped and the error is `TimedOut`.
+///   On Unix the child leads its own process group and the whole group is
+///   killed. That also takes it out of the terminal's foreground group, so
+///   `cmd` must not be a program that prompts on the terminal.
+/// - A process that outlives the child while holding its output pipe delays
+///   the return by at most [`DRAIN_GRACE`].
+pub fn run_prepared_with_timeout(
+    cmd: Command,
+    label: &str,
+    timeout: Duration,
+) -> io::Result<Output> {
+    run_prepared_capped(cmd, label, timeout, COMMAND_OUTPUT_CAP_BYTES)
+}
+
+/// [`run_prepared_with_timeout`] with the output cap as a parameter, so tests
+/// can use a small one.
+fn run_prepared_capped(
+    mut cmd: Command,
+    label: &str,
+    timeout: Duration,
+    cap: usize,
+) -> io::Result<Output> {
+    const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
+    let mut child = cmd.spawn()?;
     let start = Instant::now();
-    let poll_interval = Duration::from_millis(10);
 
-    // Poll for completion with timeout
+    let drains = spawn_drain(child.stdout.take(), cap)
+        .and_then(|stdout| Ok((stdout, spawn_drain(child.stderr.take(), cap)?)));
+    let (stdout, stderr) = match drains {
+        Ok(drains) => drains,
+        Err(e) => {
+            kill_tree_and_reap(&mut child);
+            return Err(e);
+        }
+    };
+
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                // Process completed - read capped output.
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-
-                if let Some(out) = child.stdout.take() {
-                    read_capped(out, &mut stdout, COMMAND_OUTPUT_CAP_BYTES);
-                }
-                if let Some(err) = child.stderr.take() {
-                    read_capped(err, &mut stderr, COMMAND_OUTPUT_CAP_BYTES);
-                }
-
+                let (stdout, stderr) = finish_drains(stdout, stderr, label);
                 return Ok(Output {
                     status,
                     stdout,
                     stderr,
                 });
             }
-            Ok(None) => {
-                // Process still running - check timeout
-                if start.elapsed() >= timeout {
-                    // Timeout! Kill the process
-                    let _ = child.kill();
-                    let _ = child.wait(); // Reap the zombie process
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("Command '{command}' timed out after {timeout:?}"),
-                    ));
-                }
-                // Sleep briefly before polling again
-                std::thread::sleep(poll_interval);
+            Ok(None) if start.elapsed() >= timeout => {
+                kill_tree_and_reap(&mut child);
+                finish_drains(stdout, stderr, label);
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("Command '{label}' timed out after {timeout:?}"),
+                ));
             }
+            Ok(None) => std::thread::sleep(POLL_INTERVAL),
             Err(e) => {
-                // Error checking process status
+                // The child's state is unknown and it may already have been
+                // reaped, so its process group is not signalled here.
                 let _ = child.kill();
                 let _ = child.wait();
+                finish_drains(stdout, stderr, label);
                 return Err(e);
             }
         }
@@ -163,14 +258,18 @@ pub fn run_command_fast_fail(command: &str, args: &[&str]) -> io::Result<Output>
     run_command_with_timeout(command, args, timeout)
 }
 
-/// Detect if we're running in a container environment
+/// Detect if we're running in a container environment.
+///
+/// The answer cannot change while the process runs, so it is computed once.
 fn is_container_environment() -> bool {
-    // Check for common container indicators
-    std::path::Path::new("/.dockerenv").exists()
-        || std::path::Path::new("/run/.containerenv").exists()
-        || std::env::var("KUBERNETES_SERVICE_HOST").is_ok()
-        || std::env::var("CONTAINER_RUNTIME").is_ok()
-        || check_cgroup_container()
+    static IN_CONTAINER: OnceLock<bool> = OnceLock::new();
+    *IN_CONTAINER.get_or_init(|| {
+        std::path::Path::new("/.dockerenv").exists()
+            || std::path::Path::new("/run/.containerenv").exists()
+            || std::env::var("KUBERNETES_SERVICE_HOST").is_ok()
+            || std::env::var("CONTAINER_RUNTIME").is_ok()
+            || check_cgroup_container()
+    })
 }
 
 /// Check cgroup for container indicators
@@ -185,66 +284,188 @@ fn check_cgroup_container() -> bool {
     }
 }
 
-// Both tests here drive Unix programs (`yes`, `printf`) to exercise the
-// output cap, so the module is gated rather than the import inside it.
-// Gating only `use super::*` would leave
-// `output_cap_leaves_small_outputs_alone` compiled on Windows with its
-// entire body behind `#[cfg(unix)]`, which is a test that reports `ok`
-// while asserting nothing. An empty pass is a worse signal than an
-// absent test.
-//
-// The cap itself is cross-platform product code and now has no Windows
-// coverage. Giving it some needs a Windows program that emits an
-// unbounded stream, which is a test to write rather than a lint to
-// silence, so it is left for its own change.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    #[cfg(unix)]
-    fn output_cap_truncates_hostile_stdout() {
-        // `yes` produces an unbounded stream of lines. Without a cap
-        // this would grow `stdout` until either OOM or EBADF. With
-        // COMMAND_OUTPUT_CAP_BYTES the call must return a bounded
-        // buffer plus the truncation marker.
-        let output = run_command_with_timeout("yes", &["hello"], Duration::from_millis(150));
-        // On systems without `yes` the call returns Err(NotFound);
-        // skip silently in that case.
-        let output = match output {
-            Ok(o) => o,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-            // A timeout is also acceptable here since `yes` never exits;
-            // but we can't inspect the cap when we timed out because the
-            // function returns Err on timeout.
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => return,
-            Err(e) => panic!("unexpected error: {e}"),
-        };
+    // Unix programs are named by absolute path: other tests in this binary
+    // change `PATH` while these run.
 
-        // Buffer must never exceed the cap by more than the marker size.
-        let max_allowed = COMMAND_OUTPUT_CAP_BYTES + OUTPUT_TRUNCATED_MARKER.len() + 4096;
-        assert!(
-            output.stdout.len() <= max_allowed,
-            "stdout uncapped: len={}",
-            output.stdout.len()
-        );
+    const MIB: usize = 1024 * 1024;
+
+    /// A child that writes exactly 1 MiB to stdout and exits.
+    ///
+    /// The returned file, when there is one, must outlive the child.
+    fn one_mib_writer() -> (Command, Option<tempfile::NamedTempFile>) {
+        #[cfg(unix)]
+        {
+            let mut cmd = new_command("/usr/bin/head");
+            cmd.args(["-c", "1048576", "/dev/zero"]);
+            (cmd, None)
+        }
+        #[cfg(windows)]
+        {
+            use std::io::Write;
+            let mut file = tempfile::NamedTempFile::new().expect("temp file");
+            file.write_all(&vec![b'a'; MIB]).expect("fill temp file");
+            file.flush().expect("flush temp file");
+            let mut cmd = new_command("cmd");
+            cmd.args(["/C", "type"]).arg(file.path());
+            (cmd, Some(file))
+        }
+    }
+
+    // A child that writes lines forever. `for /L` with a step of 0 never
+    // reaches its end value.
+    #[cfg(unix)]
+    const ENDLESS: (&str, &[&str]) = ("/usr/bin/yes", &["hello"]);
+    #[cfg(windows)]
+    const ENDLESS: (&str, &[&str]) = (
+        "cmd",
+        &[
+            "/C", "for", "/L", "%i", "in", "(0,0,1)", "do", "@echo", "hello",
+        ],
+    );
+
+    #[cfg(unix)]
+    const SMALL: (&str, &[&str]) = ("/usr/bin/printf", &["hello"]);
+    #[cfg(windows)]
+    const SMALL: (&str, &[&str]) = ("cmd", &["/C", "echo", "hello"]);
+
+    #[test]
+    fn large_output_is_returned_not_timed_out() {
+        let (cmd, _file) = one_mib_writer();
+        let output = run_prepared_with_timeout(cmd, "1 MiB writer", Duration::from_secs(5))
+            .expect("a child that fills the pipe must still finish");
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), MIB);
+    }
+
+    #[test]
+    fn output_past_cap_is_truncated_with_marker() {
+        const CAP: usize = 4096;
+        let (cmd, _file) = one_mib_writer();
+        let output = run_prepared_capped(cmd, "1 MiB writer", Duration::from_secs(5), CAP)
+            .expect("output past the cap is discarded, not left in the pipe");
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), CAP + OUTPUT_TRUNCATED_MARKER.len());
+        assert!(output.stdout.ends_with(OUTPUT_TRUNCATED_MARKER));
+    }
+
+    #[test]
+    fn output_cap_truncates_hostile_stdout() {
+        // The child streams far past the cap and never exits, so the call
+        // must end at the timeout rather than wait for EOF.
+        let (command, args) = ENDLESS;
+        let started = Instant::now();
+        let error = run_command_with_timeout(command, args, Duration::from_millis(150))
+            .expect_err("an endless child must time out");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
     fn output_cap_leaves_small_outputs_alone() {
-        // `printf` on Linux / macOS emits a tiny payload that should
-        // survive the cap unchanged and without the truncation marker.
-        #[cfg(unix)]
-        {
-            let out = run_command_with_timeout("printf", &["hello"], Duration::from_secs(2));
-            if let Ok(out) = out {
-                assert_eq!(out.stdout, b"hello");
-                let marker = String::from_utf8_lossy(OUTPUT_TRUNCATED_MARKER);
-                assert!(
-                    !String::from_utf8_lossy(&out.stdout).contains(marker.as_ref()),
-                    "small output should not carry the truncation marker"
-                );
-            }
+        let (command, args) = SMALL;
+        let output = run_command_with_timeout(command, args, Duration::from_secs(5))
+            .expect("a short command must succeed");
+        assert_eq!(output.stdout.trim_ascii_end(), b"hello");
+        assert!(output.stderr.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stderr_and_stdout_are_drained_together() {
+        let script = "/usr/bin/head -c 204800 /dev/zero >&2; /usr/bin/head -c 204800 /dev/zero";
+        let output = run_command_with_timeout("/bin/sh", &["-c", script], Duration::from_secs(5))
+            .expect("neither pipe may block the child");
+        assert_eq!(output.stderr.len(), 204_800);
+        assert_eq!(output.stdout.len(), 204_800);
+    }
+
+    /// Whether `pid` still runs. A killed process that its new parent has not
+    /// reaped yet (or never reaps, as PID 1 of some containers) counts as gone.
+    #[cfg(unix)]
+    fn is_running(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
         }
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        !stat
+            .rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_returns_when_grandchild_holds_pipe() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pid_file = dir.path().join("pid");
+        let script = format!(
+            "/bin/sleep 30 & echo $! > '{}'; /bin/sleep 30",
+            pid_file.display()
+        );
+
+        // A loaded machine may not get as far as writing the PID in 200 ms;
+        // only then is a longer timeout tried.
+        let grandchild = [200, 1000, 4000]
+            .into_iter()
+            .find_map(|millis| {
+                let timeout = Duration::from_millis(millis);
+                let started = Instant::now();
+                let error = run_command_with_timeout("/bin/sh", &["-c", &script], timeout)
+                    .expect_err("the child sleeps past the timeout");
+                assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                assert!(
+                    started.elapsed() < timeout + Duration::from_millis(1800),
+                    "returned after {:?}",
+                    started.elapsed()
+                );
+                let pid = std::fs::read_to_string(&pid_file).ok()?;
+                pid.trim().parse::<i32>().ok()
+            })
+            .expect("the script never recorded its background process");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while is_running(grandchild) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let survived = is_running(grandchild);
+        if survived {
+            // SAFETY: `grandchild` is the `sleep` this test started.
+            unsafe { libc::kill(grandchild, libc::SIGKILL) };
+        }
+        assert!(
+            !survived,
+            "background process {grandchild} outlived the timeout"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn success_with_a_pipe_held_open_returns_the_captured_bytes() {
+        // The child exits at once; the process it left behind keeps the
+        // write ends open for longer than the drain grace.
+        let started = Instant::now();
+        let output = run_command_with_timeout(
+            "/bin/sh",
+            &["-c", "printf hello; printf oops >&2; /bin/sleep 5 &"],
+            Duration::from_secs(4),
+        )
+        .expect("the child itself exited");
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"hello");
+        assert_eq!(output.stderr, b"oops");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "waited {:?} for a process that was not the child",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn container_check_is_stable() {
+        assert_eq!(is_container_environment(), is_container_environment());
     }
 }

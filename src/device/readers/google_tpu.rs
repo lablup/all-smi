@@ -621,7 +621,11 @@ impl GoogleTpuReader {
     /// Try to get accelerator type from tpu-info CLI (fast, no heavy imports)
     #[cfg(target_os = "linux")]
     fn get_accelerator_type_from_tpu_info() -> Option<String> {
+        use crate::device::common::tool_path::TPU_INFO;
         use crate::utils::command::new_command;
+        use crate::utils::command_timeout::run_prepared_with_timeout;
+        use std::time::Duration;
+
         static ACCELERATOR_TYPE_CACHE: OnceLock<Option<String>> = OnceLock::new();
 
         ACCELERATOR_TYPE_CACHE
@@ -630,7 +634,10 @@ impl GoogleTpuReader {
                 // - tpu-info version: 0.8.0
                 // - libtpu version: 0.0.17
                 // - accelerator type: v6e
-                let output = new_command("tpu-info").arg("-v").output().ok()?;
+                let mut cmd = new_command(TPU_INFO.require().ok()?);
+                cmd.arg("-v");
+                let output =
+                    run_prepared_with_timeout(cmd, "tpu-info", Duration::from_secs(5)).ok()?;
 
                 if !output.status.success() {
                     return None;
