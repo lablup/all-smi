@@ -49,7 +49,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 
 | Key | Type | Default | Env var | Description |
 |-----|------|---------|---------|-------------|
-| `interval_secs` | integer | adaptive | `ALL_SMI_LOCAL_INTERVAL_SECS` | Collection interval in seconds. Omit for adaptive pacing; `0` removes the collection-loop sleep. |
+| `interval_secs` | integer | adaptive | `ALL_SMI_LOCAL_INTERVAL_SECS` | Collection interval in seconds, 1 to 3600. Omit for adaptive pacing. |
 
 **`[view]`** — options for `all-smi view`
 
@@ -57,7 +57,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 |-----|------|---------|---------|-------------|
 | `hostfile` | string | — | `ALL_SMI_VIEW_HOSTFILE` | Path to a CSV/newline file listing remote `http://host:port` endpoints. |
 | `hosts` | array of strings | `[]` | `ALL_SMI_VIEW_HOSTS` (comma-separated) | Inline list of remote endpoints (alternative to `hostfile`). |
-| `interval_secs` | integer | adaptive | `ALL_SMI_VIEW_INTERVAL_SECS` | Scrape interval in seconds. Omit for adaptive (based on host count); `0` removes the collection-loop sleep. |
+| `interval_secs` | integer | adaptive | `ALL_SMI_VIEW_INTERVAL_SECS` | Scrape interval in seconds, 1 to 3600. Omit for adaptive (based on host count). |
 
 **`[api]`** — options for `all-smi api`
 
@@ -68,7 +68,11 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 | `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Export the process list in `/metrics`, `/snapshot`, and `/events`. |
 | `process_scope` | string | `gpu` | `ALL_SMI_API_PROCESS_SCOPE` | Which processes to export when `processes` is on: `gpu` (processes that use an accelerator) or `all` (every process on the host, on readers that list them). See the [compatibility note](#process-export-compatibility). |
 | `process_command` | string | `full` | `ALL_SMI_API_PROCESS_COMMAND` | How much of each command line to export: `full`, `argv0` (the text up to the first whitespace), or `omit` (an empty string). |
-| `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds. |
+| `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds, 1 to 3600. |
+
+In all three sections, an `interval_secs` outside 1 to 3600 is moved to the nearest limit with a warning. On the command line it is an error.
+
+`ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600, environment only) sets how long one section of a collection cycle, such as the GPUs, may take before the API server continues without it. The default is 10 times the interval, at least 30 and at most 300 seconds. See [stalled collection](../API.md#stalled-collection).
 
 An unknown `process_scope` or `process_command` value stops all-smi with an error, in the file and in the environment, instead of falling back to a default that may export more.
 

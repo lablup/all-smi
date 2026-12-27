@@ -137,14 +137,17 @@ impl SnapshotCollector for DefaultSnapshotCollector {
 }
 
 /// Section identifiers, in the fixed order results and errors are applied.
-const SECTIONS: [&str; 6] = ["gpu", "cpu", "memory", "chassis", "process", "storage"];
+pub(crate) const SECTIONS: [&str; 6] = ["gpu", "cpu", "memory", "chassis", "process", "storage"];
+
+/// Every [`SnapshotError::kind`] a collection pass reports.
+pub(crate) const ERROR_KINDS: [&str; 4] = ["timeout", "busy", "panic", "error"];
 
 /// In-flight flags, one per section, owned by a long-lived caller of
 /// [`collect_once_gated`].
 ///
 /// `spawn_blocking` cannot cancel a reader that hangs: after the timeout
 /// the thread keeps running. Without a gate, a caller that collects every
-/// interval (`record`, the `/snapshot` fallback) spawns another task into
+/// interval (`record`, the API loop, the `/snapshot` fallback) spawns another task into
 /// the same hung reader on every tick, each one parking a blocking-pool
 /// thread, until the pool's cap is reached and every `spawn_blocking` user
 /// in the process queues behind them (issue #503). The gate lets a section

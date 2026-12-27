@@ -22,8 +22,9 @@
 //! mounted `/-/ready`.
 //!
 //! No hardware readers are involved: the collection loop is simulated by
-//! flipping `AppState::loading`, which is exactly the transition
-//! `run_collection_loop` performs at the end of its first iteration.
+//! doing what it does at the end of a tick, clearing `AppState::loading`,
+//! storing a body, and recording the tick in `CollectionHealth`. The router is
+//! the one `run_api_mode` serves.
 
 #![cfg(feature = "cli")]
 
@@ -32,11 +33,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use all_smi::api::FrameBus;
-use all_smi::api::handlers::{metrics_handler, ready_handler};
+use all_smi::api::build_router;
+use all_smi::api::collection_health::CollectionHealth;
 use all_smi::api::server_state::ApiState;
 use all_smi::app_state::AppState;
+use all_smi::device::GpuInfo;
 use all_smi::device::process_list::ProcessPolicy;
-use axum::{Router, routing::get};
+use axum::Router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::RwLock;
@@ -47,20 +50,20 @@ use tokio::time::timeout;
 /// than this is hung, not slow.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-type Shared = Arc<RwLock<AppState>>;
+/// The state the collection loop writes, for a test to write instead.
+struct Loop {
+    state: Arc<RwLock<AppState>>,
+    health: Arc<CollectionHealth>,
+}
 
-/// Build the router with the same two routes `server.rs` mounts for this
-/// contract, and hand back the shared state so a test can simulate the
-/// first collection cycle completing.
-fn build_router() -> (Router, Shared) {
-    let shared: Shared = Arc::new(RwLock::new(AppState::default()));
-    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
-    let state = ApiState::new(shared.clone(), bus);
-    let router = Router::new()
-        .route("/metrics", get(metrics_handler))
-        .route("/-/ready", get(ready_handler))
-        .with_state(state);
-    (router, shared)
+/// The router of `run_api_mode` before the first collection cycle.
+fn router_and_loop() -> (Router, Loop) {
+    let interval = Duration::from_secs(3);
+    let state = Arc::new(RwLock::new(AppState::default()));
+    let health = Arc::new(CollectionHealth::new(interval, 10 * interval, false));
+    let bus = FrameBus::new(interval, ProcessPolicy::default());
+    let router = build_router(ApiState::new(state.clone(), bus, health.clone()));
+    (router, Loop { state, health })
 }
 
 async fn spawn_server(router: Router) -> SocketAddr {
@@ -104,13 +107,58 @@ fn split_response(raw: &str) -> (&str, &str) {
         .unwrap_or_else(|| panic!("malformed HTTP response:\n{raw}"))
 }
 
-/// Simulate the collection loop finishing its first iteration.
-async fn complete_first_collection(shared: &Shared) {
-    // The loop clears `loading` and stores the exposition it rendered for
-    // that cycle; `/metrics` serves the stored body (issue #503).
-    let mut state = shared.write().await;
+/// Simulate the collection loop finishing a tick.
+async fn complete_collection(simulated: &Loop) {
+    // `/metrics` serves the stored body (issue #503).
+    let mut state = simulated.state.write().await;
     state.loading = false;
+    simulated.health.record_tick(Duration::from_millis(5), &[]);
     all_smi::api::handlers::refresh_metrics_body(&mut state);
+}
+
+fn test_gpu() -> GpuInfo {
+    GpuInfo {
+        uuid: "GPU-A".to_string(),
+        time: String::new(),
+        name: "Test GPU".to_string(),
+        device_type: "GPU".to_string(),
+        host_id: "node-1".to_string(),
+        hostname: "node-1".to_string(),
+        instance: "node-1".to_string(),
+        utilization: 12.0,
+        ane_utilization: 0.0,
+        dla_utilization: None,
+        tensorcore_utilization: None,
+        temperature: 48,
+        used_memory: 1024,
+        total_memory: 24576,
+        frequency: 500,
+        power_consumption: 60.0,
+        gpu_core_count: None,
+        temperature_threshold_slowdown: None,
+        temperature_threshold_shutdown: None,
+        temperature_threshold_max_operating: None,
+        temperature_threshold_acoustic: None,
+        performance_state: None,
+        fan_speed_rpm: None,
+        numa_node_id: None,
+        gsp_firmware_mode: None,
+        gsp_firmware_version: None,
+        nvlink_remote_devices: Vec::new(),
+        gpm_metrics: None,
+        detail: Default::default(),
+    }
+}
+
+/// The value of the one sample of `family`.
+fn sample<'a>(body: &'a str, family: &str) -> &'a str {
+    let prefix = format!("{family}{{");
+    let mut lines = body.lines().filter(|l| l.starts_with(&prefix));
+    let line = lines
+        .next()
+        .unwrap_or_else(|| panic!("no {family} in:\n{body}"));
+    assert!(lines.next().is_none(), "one {family} sample:\n{body}");
+    line.rsplit(' ').next().unwrap()
 }
 
 // ---------------------------------------------------------------------
@@ -119,7 +167,7 @@ async fn complete_first_collection(shared: &Shared) {
 
 #[tokio::test]
 async fn metrics_is_200_and_non_empty_before_the_first_collection() {
-    let (router, _shared) = build_router();
+    let (router, _loop) = router_and_loop();
     let addr = spawn_server(router).await;
 
     let raw = http_get(addr, "/metrics").await;
@@ -145,7 +193,7 @@ async fn metrics_is_200_and_non_empty_before_the_first_collection() {
 
 #[tokio::test]
 async fn metrics_reports_up_zero_then_one_across_the_transition() {
-    let (router, shared) = build_router();
+    let (router, simulated) = router_and_loop();
     let addr = spawn_server(router).await;
 
     let before = http_get(addr, "/metrics").await;
@@ -159,7 +207,7 @@ async fn metrics_reports_up_zero_then_one_across_the_transition() {
         "expected all_smi_up 0 before the first cycle, got: {up}"
     );
 
-    complete_first_collection(&shared).await;
+    complete_collection(&simulated).await;
 
     let after = http_get(addr, "/metrics").await;
     let (_, body) = split_response(&after);
@@ -178,7 +226,7 @@ async fn metrics_reports_up_zero_then_one_across_the_transition() {
 /// baseline in place the pattern matches from the very first request.
 #[tokio::test]
 async fn an_all_smi_prefixed_line_exists_from_the_first_request() {
-    let (router, _shared) = build_router();
+    let (router, _loop) = router_and_loop();
     let addr = spawn_server(router).await;
 
     let raw = http_get(addr, "/metrics").await;
@@ -195,7 +243,7 @@ async fn an_all_smi_prefixed_line_exists_from_the_first_request() {
 
 #[tokio::test]
 async fn ready_is_503_before_the_first_collection() {
-    let (router, _shared) = build_router();
+    let (router, _loop) = router_and_loop();
     let addr = spawn_server(router).await;
 
     let raw = http_get(addr, "/-/ready").await;
@@ -219,10 +267,10 @@ async fn ready_is_503_before_the_first_collection() {
 
 #[tokio::test]
 async fn ready_is_200_after_the_first_collection() {
-    let (router, shared) = build_router();
+    let (router, simulated) = router_and_loop();
     let addr = spawn_server(router).await;
 
-    complete_first_collection(&shared).await;
+    complete_collection(&simulated).await;
 
     let raw = http_get(addr, "/-/ready").await;
     let (head, body) = split_response(&raw);
@@ -240,12 +288,12 @@ async fn ready_is_200_after_the_first_collection() {
 /// transition rather than only in isolation.
 #[tokio::test]
 async fn ready_endpoint_and_up_gauge_never_disagree() {
-    let (router, shared) = build_router();
+    let (router, simulated) = router_and_loop();
     let addr = spawn_server(router).await;
 
     for expect_ready in [false, true] {
         if expect_ready {
-            complete_first_collection(&shared).await;
+            complete_collection(&simulated).await;
         }
 
         let ready_raw = http_get(addr, "/-/ready").await;
@@ -268,12 +316,100 @@ async fn ready_endpoint_and_up_gauge_never_disagree() {
     }
 }
 
+/// Issue #572: data that nothing updates any more is not served as current.
+/// Prometheus sees the device series end, the timestamp stays for alerts on
+/// its age, and the next tick brings everything back.
+#[tokio::test]
+async fn a_stalled_collection_is_reported_and_recovers() {
+    let (router, simulated) = router_and_loop();
+    let addr = spawn_server(router).await;
+    simulated.state.write().await.gpu_info = vec![test_gpu()];
+
+    complete_collection(&simulated).await;
+    let raw = http_get(addr, "/metrics").await;
+    let (_, body) = split_response(&raw);
+    assert_eq!(sample(body, "all_smi_up"), "1");
+    assert!(body.contains("all_smi_gpu_utilization{"), "{body}");
+
+    // The clock moves, the loop does not.
+    tokio::time::pause();
+    tokio::time::advance(simulated.health.stale_after()).await;
+    tokio::time::resume();
+
+    let raw = http_get(addr, "/metrics").await;
+    let (head, body) = split_response(&raw);
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    assert_eq!(sample(body, "all_smi_up"), "0");
+    let last = simulated.health.stats().last_cycle.expect("one cycle");
+    assert_eq!(
+        sample(body, "all_smi_last_collection_timestamp_seconds"),
+        format!("{:.3}", last.completed_at.as_secs_f64())
+    );
+    for line in body.lines().filter(|l| !l.starts_with('#')) {
+        assert!(
+            [
+                "all_smi_up{",
+                "all_smi_build_info{",
+                "all_smi_last_collection_timestamp_seconds{",
+                "all_smi_collection_duration_seconds{",
+                "all_smi_collection_section_errors_total{",
+            ]
+            .iter()
+            .any(|family| line.starts_with(family)),
+            "a stale body must not carry device series: {line}"
+        );
+    }
+    let raw = http_get(addr, "/-/ready").await;
+    let (head, body) = split_response(&raw);
+    assert!(
+        head.starts_with("HTTP/1.1 503 Service Unavailable"),
+        "{head}"
+    );
+    assert_eq!(
+        body,
+        "all-smi is not ready: the last collection cycle completed more than 36 s ago.\n"
+    );
+
+    complete_collection(&simulated).await;
+    let raw = http_get(addr, "/metrics").await;
+    let (_, body) = split_response(&raw);
+    assert_eq!(sample(body, "all_smi_up"), "1");
+    assert!(body.contains("all_smi_gpu_utilization{"), "{body}");
+    let raw = http_get(addr, "/-/ready").await;
+    assert!(raw.starts_with("HTTP/1.1 200 OK"), "{raw}");
+}
+
+/// Issue #572: requests that arrive while the server drains after the loop
+/// ended learn why.
+#[tokio::test]
+async fn an_ended_loop_is_reported() {
+    let (router, simulated) = router_and_loop();
+    let addr = spawn_server(router).await;
+    complete_collection(&simulated).await;
+    simulated.health.mark_loop_ended();
+
+    let raw = http_get(addr, "/metrics").await;
+    let (head, body) = split_response(&raw);
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    assert_eq!(sample(body, "all_smi_up"), "0");
+    let raw = http_get(addr, "/-/ready").await;
+    let (head, body) = split_response(&raw);
+    assert!(
+        head.starts_with("HTTP/1.1 503 Service Unavailable"),
+        "{head}"
+    );
+    assert_eq!(
+        body,
+        "all-smi is not ready: the collection loop has stopped.\n"
+    );
+}
+
 /// An unmounted neighbour of the readiness path must still 404. This
 /// guards against someone "fixing" the unusual `/-/` prefix by mounting a
 /// wildcard, which would silently answer 200 for typos.
 #[tokio::test]
 async fn unrelated_paths_are_not_captured_by_the_readiness_route() {
-    let (router, _shared) = build_router();
+    let (router, _loop) = router_and_loop();
     let addr = spawn_server(router).await;
 
     let raw = http_get(addr, "/-/healthy").await;

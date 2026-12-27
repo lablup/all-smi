@@ -600,3 +600,56 @@ fn the_socket_setting_fills_only_an_absent_option() {
         assert_eq!(args.socket.as_deref(), Some("/cli.sock"));
     }
 }
+
+/// Issue #572: an interval of 0 or far above an hour is brought into range,
+/// with one warning that names where it came from.
+#[test]
+fn intervals_out_of_range_are_clamped_from_every_source() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let resolved = |settings: &config_file::Settings| {
+        [
+            settings.local.interval_secs,
+            settings.view.interval_secs,
+            Some(settings.api.interval_secs),
+        ]
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (value, expected) in [("0", 1), ("999999", 3600)] {
+        clear_all_env();
+        let sections = ["local", "view", "api"];
+        let toml: String = sections
+            .iter()
+            .map(|section| format!("[{section}]\ninterval_secs = {value}\n"))
+            .collect();
+        std::fs::write(&path, toml).unwrap();
+        let outcome = config_file::load(Some(&path)).expect("must load");
+        assert_eq!(resolved(&outcome.settings), [Some(expected); 3]);
+        for section in sections {
+            let named = format!("{section}.interval_secs: {value} ");
+            let count = outcome.warnings.iter().filter(|w| w.starts_with(&named));
+            assert_eq!(count.count(), 1, "{named}: {:?}", outcome.warnings);
+        }
+        let validated = config_file::validate_file_with_warnings(&path, true).unwrap();
+        assert_eq!(validated.warnings.len(), 3, "{:?}", validated.warnings);
+
+        std::fs::write(&path, "").unwrap();
+        for section in ["LOCAL", "VIEW", "API"] {
+            unsafe {
+                std::env::set_var(format!("ALL_SMI_{section}_INTERVAL_SECS"), value);
+            }
+        }
+        let outcome = config_file::load(Some(&path)).expect("must load");
+        clear_all_env();
+        assert_eq!(resolved(&outcome.settings), [Some(expected); 3]);
+        assert_eq!(outcome.warnings.len(), 3, "{:?}", outcome.warnings);
+        for section in ["LOCAL", "VIEW", "API"] {
+            let named = format!("env ALL_SMI_{section}_INTERVAL_SECS: {value} ");
+            assert!(
+                outcome.warnings.iter().any(|w| w.starts_with(&named)),
+                "{named}: {:?}",
+                outcome.warnings
+            );
+        }
+    }
+}

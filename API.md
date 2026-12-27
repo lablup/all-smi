@@ -62,7 +62,7 @@ r = session.get('http+unix://%2Ftmp%2Fall-smi.sock/metrics')
 
 | Metric | Type | Value | Labels |
 |--------|------|-------|--------|
-| `all_smi_up` | gauge | `0` until the first collection cycle populates the exporter, `1` afterwards | `instance`, `hostname` |
+| `all_smi_up` | gauge | `1` while collection cycles complete, `0` before the first one and when collection has [stalled](#stalled-collection) | `instance`, `hostname` |
 | `all_smi_build_info` | gauge | always `1` | `instance`, `hostname`, `version`, `os`, `arch` |
 
 Without these, a scrape landing in the startup window recorded a *successful* scrape with zero samples, which reads as a silent gap in the series rather than a failed target and therefore does not alert.
@@ -74,7 +74,9 @@ The dedicated readiness gate, for consumers that need a yes/no answer rather tha
 | Condition | Status | Headers | Body |
 |-----------|--------|---------|------|
 | No collection cycle completed yet | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: no collection cycle has completed yet.` |
-| At least one cycle completed | `200 OK` | `Cache-Control: no-store` | `all-smi is ready.` |
+| Collection cycles complete | `200 OK` | `Cache-Control: no-store` | `all-smi is ready.` |
+| The last cycle is older than the staleness threshold | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: the last collection cycle completed more than <N> s ago.` |
+| The collection loop ended and the process is shutting down | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: the collection loop has stopped.` |
 
 ```bash
 # Wait for real data before scraping.
@@ -83,13 +85,37 @@ until curl -sf --max-time 5 localhost:9090/-/ready >/dev/null; do sleep 1; done
 
 Use `/-/ready` for Kubernetes `readinessProbe`s, load-balancer health checks, and service-startup gates. A probe pointed at `/metrics` passes immediately, before there is anything to serve. The path follows the Prometheus-ecosystem convention (`/-/ready` on Prometheus, Alertmanager, and the Pushgateway).
 
-`all_smi_up` and `/-/ready` are two views of one predicate and cannot disagree.
+`all_smi_up` and `/-/ready` are two views of one verdict and cannot disagree. Do not use `/-/ready` as a liveness probe: it is 503 during a slow start too, and all-smi exits by itself when its collection loop ends.
+
+### Stalled collection
+
+From the first completed collection cycle on, `/metrics` also reports on collection itself:
+
+| Metric | Type | Value | Labels |
+|--------|------|-------|--------|
+| `all_smi_last_collection_timestamp_seconds` | gauge | Unix time at which the last cycle completed | `instance`, `hostname` |
+| `all_smi_collection_duration_seconds` | gauge | Duration of the last cycle | `instance`, `hostname` |
+| `all_smi_collection_section_errors_total` | counter | Cycles in which a section produced no data | `instance`, `hostname`, `section`, `kind` |
+
+`section` is `gpu`, `cpu`, `memory`, `chassis`, `process` (only with `--processes`), or `storage`. `kind` is `timeout`, `busy`, `panic`, or `error`, as in the `errors` array of [`/snapshot`](#get-snapshot). Every pair is exported from the first cycle on, at `0`.
+
+**One section hangs.** Each section gets 10 times the collection interval, at least 30 s and at most 300 s, to answer. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600) to change that. The cycle in which a driver call or vendor tool first hangs lasts that long. Later cycles skip the section and count it as `busy` until the call returns. Its series are missing from `/metrics` meanwhile, its energy counters included, and the other sections stay current. `all_smi_up` stays `1`. Energy used during an outage longer than `energy.gap_interpolate_seconds` is not counted.
+
+**No cycle completes.** Once the last cycle is older than the section timeout plus two intervals (36 s by default), `/metrics` still answers `200 OK` but contains only `all_smi_up 0`, `all_smi_build_info`, and the three families above with their last values. Prometheus then ends the device series instead of extending old readings. Everything returns with the next completed cycle.
+
+**The collection loop ends.** all-smi drains open requests, saves the energy totals, and exits with status 1, so that a service manager restarts it.
 
 ### Useful queries
 
 ```promql
-# Exporters that are up but have not produced a collection cycle.
+# Exporters that answer but have no current data.
 all_smi_up == 0
+
+# Age of the data in seconds, also while collection is stalled.
+time() - all_smi_last_collection_timestamp_seconds
+
+# Hosts on which a section produced no data in the last 10 minutes.
+sum by (instance, section) (increase(all_smi_collection_section_errors_total[10m])) > 0
 
 # Attach the running version to any series.
 all_smi_gpu_utilization * on (instance) group_left(version) all_smi_build_info

@@ -19,23 +19,31 @@
 //! (issue #193) without blowing the 500-line soft limit.
 //!
 //! Division of labour (issue #503): every reader call is blocking (driver
-//! ioctls, sysfs, CLI fallbacks, the disk capacity refresh), so the whole
-//! read phase of a tick runs in one `spawn_blocking` task and never on an
-//! async worker. The async side only takes the `AppState` write lock,
-//! integrates energy, renders the `/metrics` body once, and publishes the
-//! frame.
+//! ioctls, sysfs, CLI fallbacks, the disk capacity refresh), so the read
+//! phase of a tick runs on the blocking pool and never on an async worker.
+//! The async side only takes the `AppState` write lock, integrates energy,
+//! renders the `/metrics` body once, and publishes the frame.
+//!
+//! The read phase goes through [`collect_once_gated`] (issue #572): each
+//! section has its own blocking task and a timeout, so a reader that hangs
+//! costs its section and one thread, not the loop. The section is absent from
+//! `/metrics` and the frame until the reader returns. Its last readings are
+//! not repeated, because nothing would tell them from current ones.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
+use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::FrameBus;
+use crate::api::collection_health::CollectionHealth;
 use crate::api::handlers::SharedState;
 use crate::api::handlers::ready::is_ready;
 use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
 use crate::app_state::AppState;
+use crate::cli::SnapshotIncludes;
 use crate::device::process_list::{
     ProcessPolicy, apply_process_policy, collect_process_rows_scoped,
 };
@@ -43,26 +51,55 @@ use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, CpuReader, GpuInfo, GpuReader, MemoryInfo, MemoryReader,
     ProcessInfo, create_chassis_reader, get_cpu_readers, get_gpu_readers, get_memory_readers,
 };
-use crate::snapshot::{SNAPSHOT_SCHEMA_VERSION, Snapshot};
+use crate::metrics::energy::EnergyScope;
+use crate::snapshot::{
+    SectionGate, Snapshot, SnapshotCollector, SnapshotError, collect_once_gated,
+};
 use crate::storage::disk_cache::DiskCache;
 use crate::storage::info::StorageInfo;
 use crate::utils::get_hostname;
 
-/// Everything one tick reads from the host.
-pub(crate) struct Collected {
-    pub gpus: Vec<GpuInfo>,
-    pub cpus: Vec<CpuInfo>,
-    pub memory: Vec<MemoryInfo>,
-    pub processes: Vec<ProcessInfo>,
-    pub chassis: Vec<ChassisInfo>,
-    pub storage: Vec<StorageInfo>,
+/// Overrides how long a section may take before it counts as hung.
+const SECTION_TIMEOUT_ENV: &str = "ALL_SMI_API_SECTION_TIMEOUT_SECS";
+
+/// How long one section of a tick may take.
+///
+/// This detects a hang, not a slow reader, so it is far above the interval:
+/// a first collection on Windows can take more than 10 s.
+pub(crate) fn section_timeout(interval: Duration) -> Duration {
+    let raw = std::env::var_os(SECTION_TIMEOUT_ENV);
+    section_timeout_from(
+        interval,
+        raw.as_ref().map(|v| v.to_string_lossy()).as_deref(),
+    )
+}
+
+fn section_timeout_from(interval: Duration, raw: Option<&str>) -> Duration {
+    let computed = interval
+        .saturating_mul(10)
+        .clamp(Duration::from_secs(30), Duration::from_secs(300));
+    match raw.map(str::trim).filter(|v| !v.is_empty()) {
+        None => computed,
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(secs) if (1..=3600).contains(&secs) => Duration::from_secs(secs),
+            _ => {
+                tracing::warn!(
+                    "{SECTION_TIMEOUT_ENV}: ignoring {raw:?}, expected 1 to 3600 seconds; using \
+                     {} s",
+                    computed.as_secs()
+                );
+                computed
+            }
+        },
+    }
 }
 
 /// The long-lived reader set the loop collects from.
 ///
 /// Shared with the blocking pool through an `Arc`, so construction and
 /// every per-tick read happen off the async workers. `DiskCache` needs
-/// `&mut self`, hence the mutex; only one tick runs at a time, so it is
+/// `&mut self`, hence the mutex. Only the storage section takes it, and the
+/// loop's [`SectionGate`] keeps that section to one call at a time, so it is
 /// never contended.
 pub(crate) struct CollectionReaders {
     gpu_readers: Vec<Box<dyn GpuReader>>,
@@ -99,8 +136,42 @@ impl CollectionReaders {
             process_policy,
         }
     }
+}
 
-    /// The process list for this tick.
+impl SnapshotCollector for CollectionReaders {
+    fn hostname(&self) -> String {
+        self.hostname.clone()
+    }
+
+    fn collect_gpus(&self) -> Vec<GpuInfo> {
+        self.gpu_readers
+            .iter()
+            .flat_map(|reader| reader.get_gpu_info())
+            .collect()
+    }
+
+    fn collect_cpus(&self) -> Vec<CpuInfo> {
+        self.cpu_readers
+            .iter()
+            .flat_map(|reader| reader.get_cpu_info())
+            .collect()
+    }
+
+    fn collect_memory(&self) -> Vec<MemoryInfo> {
+        self.memory_readers
+            .iter()
+            .flat_map(|reader| reader.get_memory_info())
+            .collect()
+    }
+
+    /// Chassis-level info (DMI, thermals, power). `collect_once_gated` fills
+    /// a missing total power from the GPUs.
+    fn collect_chassis(&self) -> Vec<ChassisInfo> {
+        self.chassis_reader.get_chassis_info().into_iter().collect()
+    }
+
+    /// The process list for this tick, under the server's scope and command
+    /// policy (issue #566).
     ///
     /// Deliberately the single place the loop assembles processes, so a
     /// different process source can replace this one call.
@@ -110,75 +181,29 @@ impl CollectionReaders {
         rows
     }
 
-    /// Run the whole read phase of one tick. Blocking.
-    pub(crate) fn collect(&self) -> Collected {
-        let gpus: Vec<GpuInfo> = self
-            .gpu_readers
-            .iter()
-            .flat_map(|reader| reader.get_gpu_info())
-            .collect();
-
-        let cpus: Vec<CpuInfo> = self
-            .cpu_readers
-            .iter()
-            .flat_map(|reader| reader.get_cpu_info())
-            .collect();
-
-        let memory: Vec<MemoryInfo> = self
-            .memory_readers
-            .iter()
-            .flat_map(|reader| reader.get_memory_info())
-            .collect();
-
-        let processes = if self.process_policy.enabled {
-            self.collect_processes()
-        } else {
-            Vec::new()
-        };
-
-        // Collect chassis-level info (DMI, thermals, power).
-        let chassis: Vec<ChassisInfo> = self
-            .chassis_reader
-            .get_chassis_info()
-            .into_iter()
-            .map(|mut ci| {
-                // Aggregate GPU power into chassis total if not already set.
-                let total_gpu_power = crate::metrics::gpu_readings::total_power_watts(&gpus);
-                crate::metrics::gpu_readings::fill_chassis_power(&mut ci, total_gpu_power);
-                ci
-            })
-            .collect();
-
-        let storage = match self.disks.lock() {
+    fn collect_storage(&self) -> Vec<StorageInfo> {
+        match self.disks.lock() {
             Ok(mut disks) => disks.storage_info(&self.hostname),
             // A reader panic on an earlier tick poisoned the cache. Its
             // state is a plain mount list, so keep using it.
             Err(poisoned) => poisoned.into_inner().storage_info(&self.hostname),
-        };
-
-        Collected {
-            gpus,
-            cpus,
-            memory,
-            processes,
-            chassis,
-            storage,
         }
     }
 }
 
-/// Run the collection loop forever. Caller spawns this as a tokio task.
+/// Run the collection loop forever. Caller spawns this as a tokio task and
+/// supervises it with [`supervise_collection_loop`].
 ///
 /// Each tick:
 ///
-/// 1. Reads every device type on the blocking pool.
+/// 1. Reads every section on the blocking pool, each for at most
+///    `section_timeout`.
 /// 2. Integrates power samples into the energy accountant so Prometheus
 ///    counters remain monotonic.
 /// 3. Renders the `/metrics` exposition once and stores it in `AppState`,
 ///    so a scrape is a pointer clone (issue #503).
-/// 4. Moves the collected vectors into a [`Snapshot`] and publishes it
-///    through the [`FrameBus`] so `/events` and `/snapshot` both see the
-///    same frame.
+/// 4. Publishes the [`Snapshot`] through the [`FrameBus`] so `/events` and
+///    `/snapshot` both see the same frame.
 ///
 /// Step 4 deliberately does *not* gate sections on `processes`: the SSE
 /// handler applies a per-client `?include=` filter at emit time, so every
@@ -189,7 +214,9 @@ impl CollectionReaders {
 pub async fn run_collection_loop(
     state: SharedState,
     bus: FrameBus,
-    interval_secs: u64,
+    health: Arc<CollectionHealth>,
+    interval: Duration,
+    section_timeout: Duration,
     process_policy: ProcessPolicy,
 ) {
     let readers =
@@ -200,20 +227,40 @@ pub async fn run_collection_loop(
                 return;
             }
         };
-    let hostname = readers.hostname.clone();
     run_loop_with(
         state,
         bus,
-        Duration::from_secs(interval_secs),
-        hostname,
+        health,
+        interval,
+        section_timeout,
         process_policy.enabled,
-        move || readers.collect(),
+        readers,
     )
     .await;
 }
 
-/// The loop itself, with the read phase injected so tests can drive it
-/// with a fake reader set.
+/// Wait for the collection loop to end, which it never does on its own, and
+/// take the server down with it (issue #572).
+///
+/// `shut_down` starts the ordinary drain and WAL flush; the process then
+/// exits with a failure status and the service manager restarts it. The loop
+/// is not restarted in here, because the readers and the vendor libraries
+/// behind them may be in an unknown state.
+pub(crate) async fn supervise_collection_loop(
+    task: JoinHandle<()>,
+    health: Arc<CollectionHealth>,
+    shut_down: impl FnOnce(),
+) {
+    match task.await {
+        Ok(()) => tracing::error!("the collection loop returned; shutting down"),
+        Err(e) => tracing::error!("the collection loop failed: {e}; shutting down"),
+    }
+    health.mark_loop_ended();
+    shut_down();
+}
+
+/// The loop itself, with the readers injected so tests can drive it with a
+/// fake set.
 ///
 /// Ticks come from a [`tokio::time::interval`], so tick start times are
 /// `interval` apart regardless of how long a collection takes (the old
@@ -221,105 +268,129 @@ pub async fn run_collection_loop(
 /// [`MissedTickBehavior::Delay`], a collection that overruns the interval
 /// makes the ticks run back to back instead of bursting to catch up. The
 /// first tick fires immediately.
-pub(crate) async fn run_loop_with<F>(
+///
+/// The tick in which a section first hangs lasts `section_timeout`. Later
+/// ones skip that section at once and keep the normal period.
+pub(crate) async fn run_loop_with(
     state: SharedState,
     bus: FrameBus,
+    health: Arc<CollectionHealth>,
     interval: Duration,
-    hostname: String,
+    section_timeout: Duration,
     processes_enabled: bool,
-    collect: F,
-) where
-    F: Fn() -> Collected + Send + Sync + 'static,
-{
-    let collect = Arc::new(collect);
+    collector: Arc<dyn SnapshotCollector>,
+) {
     // `tokio::time::interval` panics on a zero period.
     let mut ticker = tokio::time::interval(interval.max(Duration::from_millis(1)));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    let gate = SectionGate::new();
+    let includes = SnapshotIncludes {
+        gpu: true,
+        cpu: true,
+        memory: true,
+        chassis: true,
+        process: processes_enabled,
+        storage: true,
+    };
+    let mut failing = Vec::new();
+
     loop {
         ticker.tick().await;
+        let started = Instant::now();
+        let snapshot =
+            collect_once_gated(collector.clone(), &includes, section_timeout, &gate).await;
+        log_section_changes(&mut failing, &snapshot.errors);
+        publish_tick(&state, &bus, &health, started.elapsed(), snapshot).await;
+    }
+}
 
-        let collect = collect.clone();
-        let collected = match tokio::task::spawn_blocking(move || collect()).await {
-            Ok(collected) => collected,
-            Err(e) => {
-                // A reader panicked (or the runtime is shutting down).
-                // Skip this tick; the previous `/metrics` body and frame
-                // stay in place and the next tick tries again.
-                tracing::warn!("collection loop: skipping a tick, the read phase failed: {e}");
-                continue;
+/// Log a section when it starts failing and when it is back, not on every
+/// tick in between.
+fn log_section_changes(failing: &mut Vec<String>, errors: &[SnapshotError]) {
+    failing.retain(|section| {
+        let still = errors.iter().any(|e| e.section == *section);
+        if !still {
+            tracing::info!("collection loop: section {section} is collected again");
+        }
+        still
+    });
+    for error in errors {
+        if !failing.contains(&error.section) {
+            // `collect_once_gated` logs timeouts itself.
+            if error.kind != "timeout" {
+                tracing::warn!(
+                    "collection loop: section {} has no data ({}): {}",
+                    error.section,
+                    error.kind,
+                    error.message
+                );
             }
-        };
-
-        publish_tick(&state, &bus, &hostname, processes_enabled, collected).await;
+            failing.push(error.section.clone());
+        }
     }
 }
 
 /// The async half of a tick: account energy, render `/metrics`, publish.
+///
+/// `duration` is how long collecting `snapshot` took. A section that failed
+/// is absent from the body and the frame.
 pub(crate) async fn publish_tick(
     state: &SharedState,
     bus: &FrameBus,
-    hostname: &str,
-    processes_enabled: bool,
-    collected: Collected,
+    health: &CollectionHealth,
+    duration: Duration,
+    snapshot: Snapshot,
 ) {
-    let Collected {
-        gpus,
-        cpus,
-        memory,
-        processes,
-        chassis,
-        storage,
-    } = collected;
+    let gpus = snapshot.gpus.as_deref().unwrap_or(&[]);
+    let cpus = snapshot.cpus.as_deref().unwrap_or(&[]);
+    let chassis = snapshot.chassis.as_deref().unwrap_or(&[]);
 
     // Render while holding the write lock, after the energy integration,
     // so the stored body is consistent with the counters it prints. The
-    // device vectors are read from the locals: `/metrics` no longer reads
+    // device vectors are read from the snapshot: `/metrics` no longer reads
     // them out of `AppState`, so nothing here needs a clone.
     {
         let mut guard = state.write().await;
         if guard.loading {
             guard.loading = false;
         }
-        integrate_power_samples(&mut guard, &gpus, &cpus, &chassis);
+        for (failed, scope) in [
+            (snapshot.gpus.is_none(), EnergyScope::Gpu),
+            (snapshot.cpus.is_none(), EnergyScope::Cpu),
+            (snapshot.chassis.is_none(), EnergyScope::Chassis),
+        ] {
+            if failed {
+                let integrator = guard.energy.integrator_mut();
+                integrator.record_scope_absence(scope, Instant::now());
+            }
+        }
+        integrate_power_samples(&mut guard, gpus, cpus, chassis);
+        // Before rendering, so the body reports the tick it belongs to, and
+        // under the lock, so a scrape that sees the new verdict waits for
+        // the new body.
+        health.record_tick(duration, &snapshot.errors);
+        let stats = health.stats();
         let body = render_prometheus_exposition(&MetricsRenderInputs {
-            gpu_info: &gpus,
-            process_info: &processes,
-            cpu_info: &cpus,
-            memory_info: &memory,
-            storage_info: &storage,
+            gpu_info: gpus,
+            process_info: snapshot.processes.as_deref().unwrap_or(&[]),
+            cpu_info: cpus,
+            memory_info: snapshot.memory.as_deref().unwrap_or(&[]),
+            storage_info: snapshot.storage.as_deref().unwrap_or(&[]),
             runtime_environment: &guard.runtime_environment,
-            chassis_info: &chassis,
+            chassis_info: chassis,
             vgpu_info: &guard.vgpu_info,
             mig_info: &guard.mig_info,
             energy_integrator: Some(guard.energy.integrator()),
-            // Same predicate `/-/ready` answers with, read under the same
-            // lock acquisition as the data itself so the gauge cannot
-            // disagree with the samples it is rendered alongside (issue
-            // #324).
             ready: is_ready(&guard),
+            collection: Some(&stats),
         });
         guard.metrics_body = Bytes::from(body);
     }
 
-    let frame = Snapshot {
-        schema: SNAPSHOT_SCHEMA_VERSION,
-        timestamp: jiff::Timestamp::now()
-            .strftime("%Y-%m-%dT%H:%M:%SZ")
-            .to_string(),
-        hostname: hostname.to_string(),
-        gpus: Some(gpus),
-        cpus: Some(cpus),
-        memory: Some(memory),
-        chassis: Some(chassis),
-        processes: processes_enabled.then_some(processes),
-        storage: Some(storage),
-        errors: Vec::new(),
-    };
-
     // `publish` is non-blocking with respect to receivers — a slow
     // SSE client cannot stall this loop (see `FrameBus::publish`).
-    bus.publish(frame).await;
+    bus.publish(snapshot).await;
 }
 
 /// Integrate this tick's power samples into the energy accountant.
@@ -333,8 +404,6 @@ pub(crate) fn integrate_power_samples(
     cpus: &[CpuInfo],
     chassis: &[ChassisInfo],
 ) {
-    use std::time::Instant;
-
     use crate::metrics::energy::EnergyKey;
 
     let now = Instant::now();
