@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use super::DeviceResult;
 use super::command_executor::{CommandOutput, execute_command_default};
-use super::{DeviceResult, validate_command};
+use super::validation::command_problem;
 
 /// How long a failed lookup is remembered. A host can carry a device without
 /// its CLI installed, so the search is not repeated on every call, and a CLI
@@ -35,12 +36,10 @@ const MISS_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 /// System directories searched for a tool without a location of its own.
 const SYSTEM_DIRS: &[&str] = &["/usr/bin", "/usr/local/bin"];
 
-/// The driver installs `nvidia-smi` into System32; older ones used NVSMI.
+/// Where older drivers put `nvidia-smi`. Current ones install it into the
+/// system directory, which `resolve` searches first.
 #[cfg(windows)]
-const NVIDIA_SMI_DIRS: &[&str] = &[
-    r"C:\Windows\System32",
-    r"C:\Program Files\NVIDIA Corporation\NVSMI",
-];
+const NVIDIA_SMI_DIRS: &[&str] = &[r"C:\Program Files\NVIDIA Corporation\NVSMI"];
 #[cfg(not(windows))]
 const NVIDIA_SMI_DIRS: &[&str] = SYSTEM_DIRS;
 
@@ -61,7 +60,7 @@ pub(crate) static TPU_INFO: ToolPath = ToolPath::new(&["tpu-info"], SYSTEM_DIRS)
 /// The outcome of looking for a tool.
 #[derive(Debug, Clone)]
 enum Lookup {
-    /// Absolute path. Final for the process lifetime.
+    /// Absolute path, kept while it can still be executed.
     Found(PathBuf),
     /// Not installed when last looked for; look again at `retry_at`.
     Missing { retry_at: Instant },
@@ -85,12 +84,23 @@ impl ToolPath {
         }
     }
 
-    /// Fixed directories first, then absolute `PATH` entries. A success is
-    /// cached for the process, a miss for [`MISS_RETRY_INTERVAL`].
+    /// Fixed directories first (on Windows the system directory before them),
+    /// then absolute `PATH` entries. A success is cached until the file is
+    /// gone, a miss for [`MISS_RETRY_INTERVAL`].
     pub(crate) fn resolve(&self, now: Instant) -> Option<PathBuf> {
-        cached_lookup(&self.cache, now, || {
-            locate(self.names, self.dirs, std::env::var_os("PATH").as_deref())
+        cached_lookup(&self.cache, now, is_executable, || {
+            let dirs: Vec<PathBuf> = system_directory()
+                .into_iter()
+                .chain(self.dirs.iter().map(PathBuf::from))
+                .collect();
+            locate(self.names, &dirs, std::env::var_os("PATH").as_deref())
         })
+    }
+
+    /// [`Self::resolve`] as text, for the `doctor` checks.
+    #[cfg(feature = "cli")]
+    pub(crate) fn resolve_str(&self) -> Option<String> {
+        self.resolve(Instant::now())?.to_str().map(str::to_string)
     }
 
     /// The resolved path, or the `NotFound` error that spawning a missing
@@ -110,16 +120,37 @@ impl ToolPath {
     }
 }
 
-/// Answer from `cache`, calling `locate` only when nothing is cached or a
-/// `Missing` entry has reached its retry time.
+/// The Windows system directory, wherever Windows is installed.
+#[cfg(windows)]
+fn system_directory() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buffer = [0u16; 260];
+    // SAFETY: the call writes at most `buffer.len()` UTF-16 units into it.
+    let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    // 0 is a failure, and a larger value the size a longer path would need.
+    let path = buffer.get(..length).filter(|path| !path.is_empty())?;
+    Some(std::ffi::OsString::from_wide(path).into())
+}
+
+#[cfg(not(windows))]
+fn system_directory() -> Option<PathBuf> {
+    None
+}
+
+/// Answer from `cache`, calling `locate` only when nothing is cached, the
+/// cached path is no longer `usable`, or a `Missing` entry has reached its
+/// retry time.
 fn cached_lookup(
     cache: &Mutex<Option<Lookup>>,
     now: Instant,
+    usable: impl Fn(&Path) -> bool,
     locate: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     match guard.as_ref() {
-        Some(Lookup::Found(path)) => return Some(path.clone()),
+        Some(Lookup::Found(path)) if usable(path) => return Some(path.clone()),
         Some(Lookup::Missing { retry_at }) if now < *retry_at => return None,
         _ => {}
     }
@@ -140,13 +171,12 @@ fn cached_lookup(
 /// Only absolute directories count. That skips relative and empty `PATH`
 /// entries, and on Windows the Unix directories in the tables above, which
 /// would otherwise name a folder on the current drive.
-fn locate(names: &[&str], dirs: &[&str], path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let fixed: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+fn locate(names: &[&str], dirs: &[PathBuf], path_var: Option<&OsStr>) -> Option<PathBuf> {
     let on_path: Vec<PathBuf> = path_var
         .map(|value| std::env::split_paths(value).collect())
         .unwrap_or_default();
 
-    [fixed, on_path].iter().find_map(|group| {
+    [dirs, &on_path].iter().find_map(|group| {
         names.iter().find_map(|name| {
             group
                 .iter()
@@ -183,10 +213,11 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Whether `execute_command` would run this path; `validate_command` also
-/// rejects `..`.
+/// Whether `execute_command` would run this path. That excludes `..`. Asked
+/// again on every retry, so a rejected path is skipped without a message.
 fn is_acceptable(path: &Path) -> bool {
-    path.to_str().is_some_and(validate_command)
+    path.to_str()
+        .is_some_and(|path| command_problem(path).is_none())
 }
 
 #[cfg(test)]
@@ -216,7 +247,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (fixed, on_path) = (root.path().join("fixed"), root.path().join("path"));
         let var = path_var(&[&on_path]);
-        let dirs = [fixed.to_str().unwrap()];
+        let dirs = [fixed.clone()];
 
         let from_path = install(&on_path, "tool");
         assert_eq!(locate(&["tool"], &dirs, Some(&var)), Some(from_path));
@@ -230,7 +261,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (fixed, on_path) = (root.path().join("fixed"), root.path().join("path"));
         let var = path_var(&[&on_path]);
-        let dirs = [fixed.to_str().unwrap()];
+        let dirs = [fixed.clone()];
         install(&on_path, "new");
         let old = install(&fixed, "old");
         assert_eq!(locate(&["new", "old"], &dirs, Some(&var)), Some(old));
@@ -260,12 +291,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let rejected = root.path().join("Tools (x86)");
         install(&rejected, "tool");
-        let dirs = [rejected.to_str().unwrap()];
+        let dirs = [rejected];
         assert_eq!(locate(&["tool"], &dirs, None), None);
 
         install(&root.path().join("bin"), "tool");
         let traversal = root.path().join("bin").join("..").join("bin");
-        let dirs = [traversal.to_str().unwrap()];
+        let dirs = [traversal];
         assert_eq!(locate(&["tool"], &dirs, None), None);
     }
 
@@ -273,7 +304,7 @@ mod tests {
     fn a_directory_is_not_a_tool() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join(file_name("tool"))).unwrap();
-        let dirs = [root.path().to_str().unwrap()];
+        let dirs = [root.path().to_path_buf()];
         assert_eq!(locate(&["tool"], &dirs, None), None);
     }
 
@@ -284,7 +315,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let tool = install(root.path(), "tool");
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let dirs = [root.path().to_str().unwrap()];
+        let dirs = [root.path().to_path_buf()];
         assert_eq!(locate(&["tool"], &dirs, None), None);
     }
 
@@ -298,8 +329,8 @@ mod tests {
         };
         let t0 = Instant::now();
 
-        assert!(cached_lookup(&cache, t0, not_found).is_none());
-        assert!(cached_lookup(&cache, t0 + Duration::from_secs(59), not_found).is_none());
+        assert!(cached_lookup(&cache, t0, |_| true, not_found).is_none());
+        assert!(cached_lookup(&cache, t0 + Duration::from_secs(59), |_| true, not_found).is_none());
         assert_eq!(lookups.get(), 1);
 
         // After the interval a CLI installed in the meantime is found, and
@@ -309,10 +340,37 @@ mod tests {
             Some(PathBuf::from("/usr/bin/rbln-stat"))
         };
         let later = t0 + MISS_RETRY_INTERVAL;
-        let found = cached_lookup(&cache, later, installed);
+        let found = cached_lookup(&cache, later, |_| true, installed);
         assert_eq!(found, Some(PathBuf::from("/usr/bin/rbln-stat")));
-        assert!(cached_lookup(&cache, later, installed).is_some());
+        assert!(cached_lookup(&cache, later, |_| true, installed).is_some());
         assert_eq!(lookups.get(), 2);
+    }
+
+    #[test]
+    fn a_cached_tool_that_is_removed_is_looked_up_again() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = [root.path().join("first"), root.path().join("second")];
+        let first = install(&dirs[0], "tool");
+        let second = install(&dirs[1], "tool");
+        let cache = Mutex::new(None);
+        let now = Instant::now();
+        let find = || {
+            cached_lookup(&cache, now, is_executable, || {
+                locate(&["tool"], &dirs, None)
+            })
+        };
+
+        assert_eq!(find(), Some(first.clone()));
+        std::fs::remove_file(first).unwrap();
+        assert_eq!(find(), Some(second));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_system_directory_is_found() {
+        let dir = system_directory().expect("system directory");
+        assert!(dir.is_absolute());
+        assert!(dir.join("cmd.exe").is_file());
     }
 
     #[test]

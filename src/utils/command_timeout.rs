@@ -14,7 +14,7 @@
 
 use std::io::{self, Read};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -47,18 +47,27 @@ pub const OUTPUT_TRUNCATED_MARKER: &[u8] = b"\n[truncated by all-smi: output exc
 /// far are used.
 const DRAIN_GRACE: Duration = Duration::from_millis(250);
 
-/// Copy `reader` into `buf` until EOF, keeping at most `cap` bytes.
+/// How long a killed child may take to be reaped. A child inside a driver call
+/// that cannot be interrupted dies only when that call returns, if ever.
+const REAP_GRACE: Duration = Duration::from_millis(250);
+
+/// How many unfinished runs of one command are tolerated before it is no
+/// longer started. Each one holds up to two threads and two descriptors.
+const MAX_UNFINISHED_RUNS: usize = 8;
+
+/// Output captured so far; `None` once nobody wants it any more.
+type Capture = Arc<Mutex<Option<Vec<u8>>>>;
+
+/// Copy `reader` into `capture` until EOF, keeping at most `cap` bytes.
 ///
 /// The truncation marker is appended the moment the cap is reached, so it is
-/// present however the drain ends. Everything after that is read and thrown
-/// away: a child blocked on a full pipe could never exit.
-fn read_capped<R: Read>(mut reader: R, buf: &Mutex<Vec<u8>>, cap: usize) {
+/// present however the drain ends. Everything after that, and everything once
+/// the capture has been taken, is read and thrown away: a process blocked on
+/// a full pipe could never exit.
+fn read_capped<R: Read>(mut reader: R, capture: &Mutex<Option<Vec<u8>>>, cap: usize) {
     const CHUNK: usize = 8 * 1024;
     let mut chunk = [0u8; CHUNK];
-    // Counted here rather than taken from `buf.len()`, because `finish` may
-    // have emptied the buffer of an abandoned drain that is still reading.
-    let mut captured = 0usize;
-    let mut truncated = false;
+    let mut discarding = false;
     loop {
         let n = match reader.read(&mut chunk) {
             Ok(0) => break,
@@ -66,72 +75,129 @@ fn read_capped<R: Read>(mut reader: R, buf: &Mutex<Vec<u8>>, cap: usize) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
-        if truncated {
+        if discarding {
             continue;
         }
-        let take = n.min(cap - captured);
-        captured += take;
-        truncated = captured >= cap;
-
-        let mut buf = buf.lock().unwrap_or_else(|e| e.into_inner());
+        let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(buf) = capture.as_mut() else {
+            discarding = true;
+            continue;
+        };
+        let take = n.min(cap - buf.len());
         buf.extend_from_slice(&chunk[..take]);
-        if truncated {
+        if buf.len() >= cap {
             buf.extend_from_slice(OUTPUT_TRUNCATED_MARKER);
+            discarding = true;
         }
     }
 }
 
 /// A thread emptying one of the child's pipes while the child runs.
 struct Drain {
-    buf: Arc<Mutex<Vec<u8>>>,
+    capture: Capture,
     /// Disconnects when the thread ends.
-    done: mpsc::Receiver<()>,
+    done: Receiver<()>,
 }
 
 impl Drain {
-    /// Wait up to `grace` for EOF, then take what was captured.
-    ///
-    /// A drain that misses the grace is abandoned. Its thread ends when the
-    /// last writer closes the pipe, and holds at most `cap` bytes until then.
-    fn finish(self, grace: Duration, label: &str) -> Vec<u8> {
-        if let Err(RecvTimeoutError::Timeout) = self.done.recv_timeout(grace) {
-            tracing::debug!("'{label}' left its output pipe open, using what was read so far");
-        }
-        std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()))
+    /// Wait up to `grace` for EOF, then take what was captured. The thread
+    /// may still be running afterwards, which the returned receiver tells.
+    fn finish(self, grace: Duration) -> (Vec<u8>, Receiver<()>) {
+        let _ = self.done.recv_timeout(grace);
+        let mut capture = self.capture.lock().unwrap_or_else(|e| e.into_inner());
+        (capture.take().unwrap_or_default(), self.done)
     }
 }
 
 /// Start emptying `pipe` on its own thread.
 fn spawn_drain<R: Read + Send + 'static>(pipe: Option<R>, cap: usize) -> io::Result<Drain> {
-    let buf = Arc::new(Mutex::new(Vec::new()));
+    let capture: Capture = Arc::new(Mutex::new(Some(Vec::new())));
     let (done_tx, done) = mpsc::channel();
     if let Some(pipe) = pipe {
-        let buf = Arc::clone(&buf);
+        let capture = Arc::clone(&capture);
         std::thread::Builder::new()
             .name("all-smi-cmd-drain".to_string())
             .spawn(move || {
                 // Dropped when the thread ends, which is the signal.
                 let _done = done_tx;
-                read_capped(pipe, &buf, cap);
+                read_capped(pipe, &capture, cap);
             })?;
     }
-    Ok(Drain { buf, done })
+    Ok(Drain { capture, done })
 }
 
-/// Finish both drains within one shared [`DRAIN_GRACE`].
-fn finish_drains(stdout: Drain, stderr: Drain, label: &str) -> (Vec<u8>, Vec<u8>) {
+/// What a run left behind: a killed child the kernel has not released, or
+/// drains whose pipe another process still holds open.
+struct UnfinishedRun {
+    label: String,
+    child: Option<Child>,
+    drains: Vec<Receiver<()>>,
+}
+
+impl UnfinishedRun {
+    /// Reap the child and drop the drains that have ended, without waiting.
+    /// Returns whether nothing is left.
+    fn is_over(&mut self) -> bool {
+        self.drains
+            .retain(|done| matches!(done.try_recv(), Err(TryRecvError::Empty)));
+        if let Some(child) = &mut self.child
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            self.child = None;
+        }
+        self.child.is_none() && self.drains.is_empty()
+    }
+}
+
+/// Only non-blocking calls are made while this is locked.
+static UNFINISHED_RUNS: Mutex<Vec<UnfinishedRun>> = Mutex::new(Vec::new());
+
+/// Clear the runs that have ended since, and refuse to start `label` again
+/// when too many of its earlier ones have not.
+///
+/// Callers running the same command at the same time can pass together, so the
+/// limit can be exceeded by the number of concurrent callers.
+fn check_unfinished_runs(label: &str) -> io::Result<()> {
+    let mut runs = UNFINISHED_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    runs.retain_mut(|run| !run.is_over());
+    if runs.iter().filter(|run| run.label == label).count() < MAX_UNFINISHED_RUNS {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("Command '{label}' not started: {MAX_UNFINISHED_RUNS} earlier runs have not ended"),
+    ))
+}
+
+/// Collect the output of a run whose child is gone, giving all drains one
+/// shared [`DRAIN_GRACE`], and remember whatever has not ended by then.
+fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>> {
     let deadline = Instant::now() + DRAIN_GRACE;
-    let stdout = stdout.finish(DRAIN_GRACE, label);
-    let stderr = stderr.finish(deadline.saturating_duration_since(Instant::now()), label);
-    (stdout, stderr)
+    let (outputs, drains) = drains
+        .into_iter()
+        .map(|drain| drain.finish(deadline.saturating_duration_since(Instant::now())))
+        .unzip();
+    let mut run = UnfinishedRun {
+        label: label.to_string(),
+        child,
+        drains,
+    };
+    if !run.is_over() {
+        tracing::debug!("'{label}' left a process or an open output pipe behind");
+        UNFINISHED_RUNS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(run);
+    }
+    outputs
 }
 
 /// Kill a child that has not been reaped, with everything in its process
-/// group, and reap it.
+/// group, and reap it. Returns the child if it has not died in time.
 ///
 /// The group is signalled first: once the child is reaped its PID, and with
 /// it the group ID, may belong to an unrelated process.
-fn kill_tree_and_reap(child: &mut Child) {
+fn kill_tree_and_reap(mut child: Child) -> Option<Child> {
     #[cfg(unix)]
     if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: `killpg` takes plain integers. The child leads the group
@@ -142,7 +208,19 @@ fn kill_tree_and_reap(child: &mut Child) {
         }
     }
     let _ = child.kill();
-    let _ = child.wait();
+    reap_within(child, REAP_GRACE)
+}
+
+/// Reap `child`, or hand it back when it is still there after `grace`.
+fn reap_within(mut child: Child, grace: Duration) -> Option<Child> {
+    let deadline = Instant::now() + grace;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= deadline {
+            return Some(child);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    None
 }
 
 /// Execute a command with a timeout.
@@ -173,7 +251,10 @@ pub fn run_command_with_timeout(
 ///   killed. That also takes it out of the terminal's foreground group, so
 ///   `cmd` must not be a program that prompts on the terminal.
 /// - A process that outlives the child while holding its output pipe delays
-///   the return by at most [`DRAIN_GRACE`].
+///   the return by at most [`DRAIN_GRACE`], and a child that does not die when
+///   killed by [`REAP_GRACE`]. Such runs are remembered, and once
+///   [`MAX_UNFINISHED_RUNS`] of one `label` have not ended, further ones fail
+///   with `TimedOut` without starting the command.
 pub fn run_prepared_with_timeout(
     cmd: Command,
     label: &str,
@@ -201,32 +282,36 @@ fn run_prepared_capped(
         cmd.process_group(0);
     }
 
+    check_unfinished_runs(label)?;
     let mut child = cmd.spawn()?;
     let start = Instant::now();
 
-    let drains = spawn_drain(child.stdout.take(), cap)
-        .and_then(|stdout| Ok((stdout, spawn_drain(child.stderr.take(), cap)?)));
-    let (stdout, stderr) = match drains {
-        Ok(drains) => drains,
-        Err(e) => {
-            kill_tree_and_reap(&mut child);
-            return Err(e);
+    let mut drains = Vec::with_capacity(2);
+    for drain in [
+        spawn_drain(child.stdout.take(), cap),
+        spawn_drain(child.stderr.take(), cap),
+    ] {
+        match drain {
+            Ok(drain) => drains.push(drain),
+            Err(e) => {
+                settle(label, kill_tree_and_reap(child), drains);
+                return Err(e);
+            }
         }
-    };
+    }
 
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let (stdout, stderr) = finish_drains(stdout, stderr, label);
+                let mut outputs = settle(label, None, drains).into_iter();
                 return Ok(Output {
                     status,
-                    stdout,
-                    stderr,
+                    stdout: outputs.next().unwrap_or_default(),
+                    stderr: outputs.next().unwrap_or_default(),
                 });
             }
             Ok(None) if start.elapsed() >= timeout => {
-                kill_tree_and_reap(&mut child);
-                finish_drains(stdout, stderr, label);
+                settle(label, kill_tree_and_reap(child), drains);
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     format!("Command '{label}' timed out after {timeout:?}"),
@@ -234,11 +319,11 @@ fn run_prepared_capped(
             }
             Ok(None) => std::thread::sleep(POLL_INTERVAL),
             Err(e) => {
-                // The child's state is unknown and it may already have been
-                // reaped, so its process group is not signalled here.
+                // On Unix this means the child has been reaped elsewhere, so
+                // its PID may belong to another process and is not signalled.
+                #[cfg(not(unix))]
                 let _ = child.kill();
-                let _ = child.wait();
-                finish_drains(stdout, stderr, label);
+                settle(label, None, drains);
                 return Err(e);
             }
         }
@@ -462,6 +547,89 @@ mod tests {
             "waited {:?} for a process that was not the child",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn a_taken_capture_buffers_nothing_more() {
+        /// Yields one chunk per message and EOF once the sender is gone.
+        struct Chunks(Receiver<&'static [u8]>);
+        impl Read for Chunks {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                let chunk = self.0.recv().unwrap_or_default();
+                out[..chunk.len()].copy_from_slice(chunk);
+                Ok(chunk.len())
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let drain = spawn_drain(Some(Chunks(rx)), 1024).unwrap();
+        let capture = Arc::clone(&drain.capture);
+        tx.send(&b"early"[..]).unwrap();
+        let (output, done) = drain.finish(Duration::from_millis(200));
+        assert_eq!(output, b"early");
+
+        tx.send(&b"late"[..]).unwrap();
+        drop(tx);
+        let ended = done.recv_timeout(Duration::from_secs(5));
+        assert_eq!(ended, Err(mpsc::RecvTimeoutError::Disconnected));
+        assert!(capture.lock().unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reaping_gives_up_on_a_child_that_does_not_die() {
+        let child = new_command("/bin/sleep").arg("30").spawn().unwrap();
+        let started = Instant::now();
+        let survivor = reap_within(child, Duration::from_millis(100));
+        let waited = started.elapsed();
+
+        let mut child = survivor.expect("the child is still running");
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+        child.kill().unwrap();
+        assert!(reap_within(child, Duration::from_secs(5)).is_none());
+    }
+
+    /// Runs whose descendants keep the pipe open until `gate` exists.
+    #[cfg(unix)]
+    fn run_leaving_a_descendant(label: &str, gate: &std::path::Path) -> io::Result<Output> {
+        // Gives up on its own after a minute, should the test die early.
+        let script = format!(
+            "(n=0; while [ ! -e '{}' ] && [ $n -lt 600 ]; do /bin/sleep 0.1; n=$((n+1)); done) &",
+            gate.display()
+        );
+        let mut cmd = new_command("/bin/sh");
+        cmd.args(["-c", &script]);
+        run_prepared_with_timeout(cmd, label, Duration::from_secs(20))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_with_too_many_unfinished_runs_is_refused_until_they_end() {
+        const LABEL: &str = "test: leaves descendants";
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("gate");
+
+        // At the same time, so concurrent bookkeeping is covered as well.
+        std::thread::scope(|scope| {
+            for _ in 0..MAX_UNFINISHED_RUNS {
+                scope.spawn(|| run_leaving_a_descendant(LABEL, &gate).expect("within the limit"));
+            }
+        });
+
+        let refused = run_leaving_a_descendant(LABEL, &gate).expect_err("past the limit");
+        assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
+        assert!(refused.to_string().contains("not started"), "{refused}");
+
+        let (command, args) = SMALL;
+        run_command_with_timeout(command, args, Duration::from_secs(5))
+            .expect("another command is not affected");
+
+        std::fs::write(&gate, "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(error) = run_leaving_a_descendant(LABEL, &gate) {
+            assert!(Instant::now() < deadline, "still refused: {error}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]

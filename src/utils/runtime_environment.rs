@@ -368,72 +368,9 @@ pub fn detect_virtualization() -> VirtualizationInfo {
     // Try systemd-detect-virt first (most reliable if available)
     if let Ok(output) = execute_command_default("systemd-detect-virt", &[])
         && output.status == 0
+        && let Some(info) = virtualization_from_systemd(output.stdout.trim())
     {
-        let virt_type = output.stdout.trim().to_string();
-        match virt_type.as_str() {
-            "kvm" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Kvm,
-                    hypervisor: Some("KVM".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "vmware" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::VMware,
-                    hypervisor: Some("VMware".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "oracle" | "virtualbox" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::VirtualBox,
-                    hypervisor: Some("VirtualBox".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "microsoft" | "hyperv" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::HyperV,
-                    hypervisor: Some("Hyper-V".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "xen" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Xen,
-                    hypervisor: Some("Xen".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "qemu" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Qemu,
-                    hypervisor: Some("QEMU".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "parallels" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Parallels,
-                    hypervisor: Some("Parallels".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "amazon" => return aws_ec2(),
-            "none" => {
-                // Continue with other detection methods
-            }
-            _ if !virt_type.is_empty() => {
-                // Unknown virtualization detected
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::None,
-                    hypervisor: Some(virt_type),
-                    is_virtual: true,
-                };
-            }
-            _ => {}
-        }
+        return info;
     }
 
     // Check DMI/SMBIOS information
@@ -591,6 +528,29 @@ pub fn detect_virtualization() -> VirtualizationInfo {
     }
 }
 
+/// What an answer of `systemd-detect-virt` means. `None` sends detection on to
+/// the DMI and kernel checks.
+fn virtualization_from_systemd(answer: &str) -> Option<VirtualizationInfo> {
+    let (vm_type, hypervisor) = match answer {
+        "" | "none" => return None,
+        "amazon" => return Some(aws_ec2()),
+        "google" => (VirtualizationType::Gcp, "Google Cloud"),
+        "kvm" => (VirtualizationType::Kvm, "KVM"),
+        "vmware" => (VirtualizationType::VMware, "VMware"),
+        "oracle" | "virtualbox" => (VirtualizationType::VirtualBox, "VirtualBox"),
+        "microsoft" | "hyperv" => (VirtualizationType::HyperV, "Hyper-V"),
+        "xen" => (VirtualizationType::Xen, "Xen"),
+        "qemu" => (VirtualizationType::Qemu, "QEMU"),
+        "parallels" => (VirtualizationType::Parallels, "Parallels"),
+        unknown => (VirtualizationType::None, unknown),
+    };
+    Some(VirtualizationInfo {
+        vm_type,
+        hypervisor: Some(hypervisor.to_string()),
+        is_virtual: true,
+    })
+}
+
 /// Recognise an EC2 instance by the vendor strings in its DMI tables.
 fn detect_aws_from_dmi(dmi_root: &Path) -> Option<VirtualizationInfo> {
     ["sys_vendor", "bios_vendor"]
@@ -732,6 +692,21 @@ mod tests {
             namespace: None,
         };
         assert!(!info.is_containerized());
+    }
+
+    #[test]
+    fn systemd_answers_name_the_cloud() {
+        let vm_type = |answer| virtualization_from_systemd(answer).map(|info| info.vm_type);
+        assert_eq!(vm_type("amazon"), Some(VirtualizationType::Aws));
+        assert_eq!(vm_type("google"), Some(VirtualizationType::Gcp));
+        assert_eq!(vm_type("kvm"), Some(VirtualizationType::Kvm));
+        assert_eq!(vm_type("none"), None);
+        assert_eq!(vm_type(""), None);
+
+        let unknown = virtualization_from_systemd("bhyve").expect("still a VM");
+        assert_eq!(unknown.vm_type, VirtualizationType::None);
+        assert_eq!(unknown.hypervisor.as_deref(), Some("bhyve"));
+        assert!(unknown.is_virtual);
     }
 
     #[test]

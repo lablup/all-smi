@@ -20,6 +20,7 @@ use crate::device::macos_native::smc::SmcConnection;
 
 use crate::device::apple_core_layout::{CoreLayout, gpu_core_count_from_ioreg};
 use crate::device::common::command_executor::{CommandOptions, execute_command};
+use crate::device::common::constants::macos_tools;
 use crate::device::cpu_macos_intel::IntelCpuHardware;
 use crate::device::{
     AppleSiliconCpuInfo, CoreType, CoreUtilization, CpuInfo, CpuPlatformType, CpuReader,
@@ -39,8 +40,6 @@ type AppleSiliconHwInfo = (String, CoreLayout, u32);
 /// (issue #501).
 const HARDWARE_PROBE_RETRY: Duration = Duration::from_secs(60);
 
-/// Absolute, because `sudo` on macOS keeps the invoking user's `PATH`.
-const IOREG_BIN: &str = "/usr/sbin/ioreg";
 /// `ioreg` normally answers in about 50 ms. The probe runs under a lock, so a
 /// stuck one must not hold it for long.
 const IOREG_TIMEOUT: Duration = Duration::from_secs(2);
@@ -574,9 +573,13 @@ impl MacOsCpuReader {
             timeout: Some(IOREG_TIMEOUT),
             check_status: false,
         };
-        let output = execute_command(IOREG_BIN, &["-rc", "AGXAccelerator", "-d1"], &options)
-            .map(|output| output.stdout)
-            .unwrap_or_default();
+        let output = execute_command(
+            macos_tools::IOREG,
+            &["-rc", "AGXAccelerator", "-d1"],
+            &options,
+        )
+        .map(|output| output.stdout)
+        .unwrap_or_default();
         gpu_core_count_from_ioreg(&output, cpu_model).unwrap_or(0)
     }
 

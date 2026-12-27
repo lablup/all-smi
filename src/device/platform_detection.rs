@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 #[cfg(target_os = "linux")]
 use crate::device::common::constants::google_tpu::is_libtpu_available;
+use crate::device::common::constants::macos_tools;
 use crate::device::common::execute_command_default;
 #[cfg(target_os = "linux")]
 use crate::device::common::tool_path::TT_SMI;
@@ -46,7 +47,8 @@ fn detect_nvidia() -> bool {
     // On Intel Macs, use system_profiler to check for NVIDIA devices
     if std::env::consts::OS == "macos" {
         // First check system_profiler for NVIDIA PCI devices
-        if let Ok(output) = execute_command_default("system_profiler", &["SPPCIDataType"])
+        if let Ok(output) =
+            execute_command_default(macos_tools::SYSTEM_PROFILER, &["SPPCIDataType"])
             && output.status == 0
         {
             // Look for NVIDIA in the output - could be in Type field or device name
@@ -234,7 +236,7 @@ fn detect_apple_silicon() -> bool {
     // Treat the failure as "not Apple Silicon" instead: every caller of this
     // function already has a working non-Apple-Silicon path, so degrading is
     // strictly better than panicking.
-    match execute_command_default("uname", &["-m"]) {
+    match execute_command_default(macos_tools::UNAME, &["-m"]) {
         Ok(output) => output.stdout.trim() == "arm64",
         Err(_) => false,
     }
@@ -248,7 +250,7 @@ fn detect_apple_silicon() -> bool {
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 fn is_translated_process() -> bool {
     matches!(
-        execute_command_default("sysctl", &["-n", "sysctl.proc_translated"]),
+        execute_command_default(macos_tools::SYSCTL, &["-n", "sysctl.proc_translated"]),
         Ok(output) if output.status == 0 && output.stdout.trim() == "1"
     )
 }
