@@ -25,8 +25,8 @@
 //! integrates energy, renders the `/metrics` body once, and publishes the
 //! frame.
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use tokio::time::MissedTickBehavior;
@@ -39,6 +39,7 @@ use crate::app_state::AppState;
 use crate::device::process_list::{
     ProcessPolicy, apply_process_policy, collect_process_rows_scoped,
 };
+use crate::device::readers::common_cache::RetryGate;
 use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, CpuReader, GpuInfo, GpuReader, MemoryInfo, MemoryReader,
     ProcessInfo, create_chassis_reader, get_cpu_readers, get_gpu_readers, get_memory_readers,
@@ -58,6 +59,46 @@ pub(crate) struct Collected {
     pub storage: Vec<StorageInfo>,
 }
 
+/// A GPU reader left out at startup because its driver was not ready.
+pub(crate) struct LateGpuReader {
+    /// Builds the reader if the device answers now. Blocking.
+    probe: Box<dyn Fn() -> Option<Box<dyn GpuReader>> + Send + Sync>,
+    gate: RetryGate,
+    attached: OnceLock<()>,
+}
+
+impl LateGpuReader {
+    const INITIAL_BACKOFF: Duration = Duration::from_secs(60);
+    const MAX_BACKOFF: Duration = Duration::from_secs(900);
+
+    /// `now` is when the device was last found absent; the first probe is
+    /// [`Self::INITIAL_BACKOFF`] later.
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    fn new(
+        now: Instant,
+        probe: impl Fn() -> Option<Box<dyn GpuReader>> + Send + Sync + 'static,
+    ) -> Self {
+        let gate = RetryGate::new();
+        gate.fail(now, Self::INITIAL_BACKOFF);
+        Self {
+            probe: Box::new(probe),
+            gate,
+            attached: OnceLock::new(),
+        }
+    }
+
+    /// The reader, once, on the first probe that finds the device.
+    fn take(&self, now: Instant) -> Option<Box<dyn GpuReader>> {
+        if self.attached.get().is_some() {
+            return None;
+        }
+        let reader = self
+            .gate
+            .run(now, Self::INITIAL_BACKOFF, Self::MAX_BACKOFF, &self.probe)?;
+        self.attached.set(()).is_ok().then_some(reader)
+    }
+}
+
 /// The long-lived reader set the loop collects from.
 ///
 /// Shared with the blocking pool through an `Arc`, so construction and
@@ -65,7 +106,12 @@ pub(crate) struct Collected {
 /// `&mut self`, hence the mutex; only one tick runs at a time, so it is
 /// never contended.
 pub(crate) struct CollectionReaders {
-    gpu_readers: Vec<Box<dyn GpuReader>>,
+    /// Grows when `late_gpu_reader` finds its device. The lock is held only
+    /// to copy or extend the list, never while a reader or a probe runs.
+    gpu_readers: RwLock<Vec<Arc<dyn GpuReader>>>,
+    /// Windows only, and only when no NVIDIA GPU answered at startup: there
+    /// detection depends on the driver being ready.
+    late_gpu_reader: Option<LateGpuReader>,
     cpu_readers: Vec<Box<dyn CpuReader>>,
     memory_readers: Vec<Box<dyn MemoryReader>>,
     chassis_reader: Box<dyn ChassisReader>,
@@ -83,11 +129,20 @@ impl CollectionReaders {
         // left of the warm-up interval, so building the other readers after
         // it overlaps that wait (issue #414).
         let cpu_readers = get_cpu_readers();
-        let gpu_readers = get_gpu_readers();
+        let gpu_readers = get_gpu_readers().into_iter().map(Arc::from).collect();
+        #[cfg(target_os = "windows")]
+        let late_gpu_reader = {
+            use crate::device::reader_factory::{late_nvidia_reader, nvidia_reader_may_appear};
+            nvidia_reader_may_appear()
+                .then(|| LateGpuReader::new(Instant::now(), late_nvidia_reader))
+        };
+        #[cfg(not(target_os = "windows"))]
+        let late_gpu_reader = None;
         let memory_readers = get_memory_readers();
         let chassis_reader = create_chassis_reader();
         Self {
-            gpu_readers,
+            gpu_readers: RwLock::new(gpu_readers),
+            late_gpu_reader,
             cpu_readers,
             memory_readers,
             chassis_reader,
@@ -104,16 +159,33 @@ impl CollectionReaders {
     ///
     /// Deliberately the single place the loop assembles processes, so a
     /// different process source can replace this one call.
-    fn collect_processes(&self) -> Vec<ProcessInfo> {
-        let mut rows = collect_process_rows_scoped(&self.gpu_readers, self.process_policy.scope);
+    fn collect_processes(&self, gpu_readers: &[Arc<dyn GpuReader>]) -> Vec<ProcessInfo> {
+        let mut rows = collect_process_rows_scoped(gpu_readers, self.process_policy.scope);
         apply_process_policy(&mut rows, &self.process_policy);
         rows
     }
 
+    /// The GPU readers for a tick at `now`, with a late one added if its
+    /// device has appeared.
+    fn gpu_readers_at(&self, now: Instant) -> Vec<Arc<dyn GpuReader>> {
+        let late = self.late_gpu_reader.as_ref().and_then(|l| l.take(now));
+        if let Some(reader) = late {
+            tracing::info!("collection loop: a GPU became available after startup");
+            self.gpu_readers
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Arc::from(reader));
+        }
+        self.gpu_readers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// Run the whole read phase of one tick. Blocking.
     pub(crate) fn collect(&self) -> Collected {
-        let gpus: Vec<GpuInfo> = self
-            .gpu_readers
+        let gpu_readers = self.gpu_readers_at(Instant::now());
+        let gpus: Vec<GpuInfo> = gpu_readers
             .iter()
             .flat_map(|reader| reader.get_gpu_info())
             .collect();
@@ -131,7 +203,7 @@ impl CollectionReaders {
             .collect();
 
         let processes = if self.process_policy.enabled {
-            self.collect_processes()
+            self.collect_processes(&gpu_readers)
         } else {
             Vec::new()
         };
@@ -333,8 +405,6 @@ pub(crate) fn integrate_power_samples(
     cpus: &[CpuInfo],
     chassis: &[ChassisInfo],
 ) {
-    use std::time::Instant;
-
     use crate::metrics::energy::EnergyKey;
 
     let now = Instant::now();

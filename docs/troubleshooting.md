@@ -111,6 +111,19 @@ all-smi shares one NVML handle for the whole process and keeps `libnvidia-ml` lo
 
 After you fix the cause, expect NVML data to return within 5 minutes without restarting all-smi. Restarting the process retries at once. `all-smi doctor` (`nvidia.nvml.loadable`) shows the underlying NVML error and a fix hint.
 
+## GPU metrics after a driver reload or a late driver start
+
+These recover on their own, without a restart of all-smi:
+
+| What was missing | Looked for again |
+|---|---|
+| Intel GPU temperature, power, frequency, and engine readings from Level Zero after the driver was reloaded or reset | every 60 seconds, once a card has returned nothing for 5 collections |
+| The Level Zero runtime, when it could not be loaded | after 60 seconds, doubling to 1 hour |
+| An NVIDIA GPU on Windows in `all-smi api`, when the driver was not ready at startup | after 60 seconds, doubling to 15 minutes |
+| The SMC on an Intel Mac, when it could not be opened, and SMC temperature sensors on any Mac, when none was found | every 60 seconds |
+
+The TUI and `all-smi snapshot` detect an NVIDIA GPU on Windows only at startup. The `level_zero.*` checks of `all-smi doctor` report the first attempt of the doctor process itself.
+
 ## NPU rows disappear or come back late
 
 all-smi stops showing a device when the vendor tool behind it stops answering, and tries the tool again on its own. No restart is needed after you fix the cause.

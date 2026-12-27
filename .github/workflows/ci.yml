@@ -1219,6 +1219,8 @@ jobs:
         run: cargo build --release --bin all-smi
 
       - name: Build AMD runtime plugin
+        env:
+          CARGO_PROFILE_RELEASE_PANIC: unwind
         run: cargo build --release --locked -p all-smi-amd-plugin
 
       - name: Build library-only (no default features)

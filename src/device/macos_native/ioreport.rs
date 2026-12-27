@@ -740,12 +740,13 @@ fn extract_voltage_state_tables(properties: CFMutableDictionaryRef) -> Vec<(Stri
                 continue;
             }
 
-            let data_ref = values[i] as core_foundation::data::CFDataRef;
-            if data_ref.is_null() {
+            // A property of another type must not be read as CFData.
+            let value = values[i];
+            if value.is_null() || CFGetTypeID(value) != CFDataGetTypeID() {
                 continue;
             }
 
-            let frequencies = parse_voltage_states_data(data_ref);
+            let frequencies = parse_voltage_states_data(value as CFDataRef);
             if frequencies.is_empty() {
                 continue;
             }

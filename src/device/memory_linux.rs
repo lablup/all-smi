@@ -44,6 +44,55 @@ impl LinuxMemoryReader {
     }
 }
 
+/// The `/proc/meminfo` fields the reader uses, in bytes.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Meminfo {
+    total_bytes: u64,
+    available_bytes: u64,
+    free_bytes: u64,
+    buffers_bytes: u64,
+    cached_bytes: u64,
+    swap_total_bytes: u64,
+    swap_free_bytes: u64,
+}
+
+impl Meminfo {
+    fn parse(content: &str) -> Self {
+        let mut info = Self::default();
+        for line in content.lines() {
+            let mut parts = line.split_whitespace();
+            let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let Ok(kib) = value.parse::<u64>() else {
+                continue;
+            };
+            let bytes = kib.saturating_mul(1024);
+            match key.trim_end_matches(':') {
+                "MemTotal" => info.total_bytes = bytes,
+                "MemAvailable" => info.available_bytes = bytes,
+                "MemFree" => info.free_bytes = bytes,
+                "Buffers" => info.buffers_bytes = bytes,
+                "Cached" => info.cached_bytes = bytes,
+                "SwapTotal" => info.swap_total_bytes = bytes,
+                "SwapFree" => info.swap_free_bytes = bytes,
+                _ => {}
+            }
+        }
+        info
+    }
+
+    /// Zero when a virtualised `/proc/meminfo` reports more available than
+    /// total, which used to wrap to a huge value.
+    fn used_bytes(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.available_bytes)
+    }
+
+    fn swap_used_bytes(&self) -> u64 {
+        self.swap_total_bytes.saturating_sub(self.swap_free_bytes)
+    }
+}
+
 impl MemoryReader for LinuxMemoryReader {
     fn get_memory_info(&self) -> Vec<MemoryInfo> {
         let mut memory_info = Vec::new();
@@ -81,38 +130,18 @@ impl MemoryReader for LinuxMemoryReader {
 
         // Fall back to reading /proc/meminfo for non-container or when container info is not available
         if let Ok(meminfo_content) = fs::read_to_string("/proc/meminfo") {
-            let mut total_bytes = 0;
-            let mut available_bytes = 0;
-            let mut free_bytes = 0;
-            let mut buffers_bytes = 0;
-            let mut cached_bytes = 0;
-            let mut swap_total_bytes = 0;
-            let mut swap_free_bytes = 0;
-
-            for line in meminfo_content.lines() {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    let key = parts[0].trim_end_matches(':');
-                    if let Ok(value) = parts[1].parse::<u64>() {
-                        let value_bytes = value * 1024; // Convert from kB to bytes
-
-                        match key {
-                            "MemTotal" => total_bytes = value_bytes,
-                            "MemAvailable" => available_bytes = value_bytes,
-                            "MemFree" => free_bytes = value_bytes,
-                            "Buffers" => buffers_bytes = value_bytes,
-                            "Cached" => cached_bytes = value_bytes,
-                            "SwapTotal" => swap_total_bytes = value_bytes,
-                            "SwapFree" => swap_free_bytes = value_bytes,
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
-            // Calculate used memory
-            let used_bytes = total_bytes - available_bytes;
-            let swap_used_bytes = swap_total_bytes - swap_free_bytes;
+            let meminfo = Meminfo::parse(&meminfo_content);
+            let used_bytes = meminfo.used_bytes();
+            let swap_used_bytes = meminfo.swap_used_bytes();
+            let Meminfo {
+                total_bytes,
+                available_bytes,
+                free_bytes,
+                buffers_bytes,
+                cached_bytes,
+                swap_total_bytes,
+                swap_free_bytes,
+            } = meminfo;
 
             // Calculate utilization percentage
             let utilization = if total_bytes > 0 {

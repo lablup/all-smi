@@ -23,7 +23,8 @@
 //! ## Why this is a separate test binary
 //!
 //! `LZ_RUNTIME` is a process-wide `OnceCell`, latched by whichever caller
-//! reaches `ensure_runtime` first, and two unit tests in the library's own
+//! reaches `ensure_runtime` first (a failed load is retried only after a
+//! minute), and two unit tests in the library's own
 //! test binary already latch it. Whoever wins decides which loader the whole
 //! binary sees, so a stub test living beside them would be a race. Cargo
 //! compiles each file under `tests/` into its own binary, hence its own
@@ -50,7 +51,11 @@
 
 use all_smi::device::readers::intel_gpu_level_zero as l0;
 use all_smi::device::types::GpuInfo;
+use all_smi::utils::command::new_command;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Set by CI once the stub is built and `LD_LIBRARY_PATH` points at it.
 const STUB_ENV: &str = "ALL_SMI_LEVEL_ZERO_STUB";
@@ -65,6 +70,58 @@ const BDF_B: &str = "0000:af:00.0";
 
 fn armed() -> bool {
     std::env::var_os(STUB_ENV).is_some()
+}
+
+/// The runtime, its retry gate, and the stub's epoch are process-wide, so the
+/// tests take turns.
+fn take_stub() -> MutexGuard<'static, ()> {
+    static STUB: Mutex<()> = Mutex::new(());
+    STUB.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A start time past every retry an earlier test in this process scheduled.
+fn next_clock() -> Instant {
+    static USED: AtomicU64 = AtomicU64::new(0);
+    let hours = USED.fetch_add(1, Ordering::SeqCst) + 1;
+    Instant::now() + Duration::from_secs(hours * 3600)
+}
+
+/// The stub's own controls. Opening the library again returns the copy the
+/// backend uses.
+struct StubControl(libloading::Library);
+
+impl StubControl {
+    fn open() -> Self {
+        // SAFETY: the stub has no initialiser.
+        Self(unsafe { libloading::Library::new("libze_loader.so.1") }.expect("stub loader"))
+    }
+
+    fn reset_driver(&self) {
+        // SAFETY: the signature is the one in `stub_ze_loader.c`.
+        unsafe {
+            let call: libloading::Symbol<unsafe extern "C" fn()> =
+                self.0.get(b"stub_reset_driver\0").expect("symbol");
+            call();
+        }
+    }
+
+    fn stale_calls(&self) -> i32 {
+        // SAFETY: as above.
+        unsafe {
+            let call: libloading::Symbol<unsafe extern "C" fn() -> i32> =
+                self.0.get(b"stub_stale_calls\0").expect("symbol");
+            call()
+        }
+    }
+
+    fn fail_init(&self, fails: bool) {
+        // SAFETY: as above.
+        unsafe {
+            let call: libloading::Symbol<unsafe extern "C" fn(i32)> =
+                self.0.get(b"stub_fail_init\0").expect("symbol");
+            call(i32::from(fails));
+        }
+    }
 }
 
 fn blank_gpu_info() -> GpuInfo {
@@ -124,6 +181,7 @@ fn the_stub_devices_enumerate_in_sorted_bdf_order() {
     if !armed() {
         return;
     }
+    let _stub = take_stub();
     let bdfs = l0::enumerated_pci_bdfs();
     assert_eq!(
         bdfs,
@@ -143,6 +201,7 @@ fn the_delta_families_produce_the_exact_synthetic_values() {
     if !armed() {
         return;
     }
+    let _stub = take_stub();
     let readout = second_readout(BDF_A);
 
     let engine = readout
@@ -186,6 +245,7 @@ fn the_point_in_time_families_land_in_gpu_info() {
     if !armed() {
         return;
     }
+    let _stub = take_stub();
     let readout = second_readout(BDF_A);
     let mut gpu = blank_gpu_info();
     l0::apply_to_gpu_info(&mut gpu, &readout, l0::ApplyPlatform::Linux);
@@ -218,6 +278,7 @@ fn count_edges_and_a_failing_family_are_isolated() {
     if !armed() {
         return;
     }
+    let _stub = take_stub();
     let mut state = l0::LevelZeroState::empty();
     let first = l0::refresh(&mut state, BDF_B).expect("device B must still bind");
     assert!(
@@ -246,8 +307,122 @@ fn an_unknown_bdf_binds_to_nothing() {
     if !armed() {
         return;
     }
+    let _stub = take_stub();
     let mut state = l0::LevelZeroState::empty();
     assert!(l0::refresh(&mut state, "0000:ff:00.0").is_none());
     assert!(!l0::is_bound(&state));
     println!("{MARKER}");
+}
+
+/// After a driver reset every handle is dead. The cards must bind to the new
+/// ones without a restart, and must not touch an old handle once the new ones
+/// are known.
+#[test]
+fn a_driver_reset_is_recovered_from() {
+    if !armed() {
+        return;
+    }
+    let _stub = take_stub();
+    let control = StubControl::open();
+    let start = next_clock();
+    let tick = |n: u64| start + Duration::from_secs(n);
+    let mut card_a = l0::LevelZeroState::empty();
+    let mut card_b = l0::LevelZeroState::empty();
+    for n in 0..2 {
+        let a = l0::refresh_at(&mut card_a, BDF_A, tick(n)).expect("bound");
+        let b = l0::refresh_at(&mut card_b, BDF_B, tick(n)).expect("bound");
+        assert_eq!((a.has_fresh_data(), b.has_fresh_data()), (true, n > 0));
+    }
+
+    control.reset_driver();
+    let limit = u64::from(l0::REBIND_AFTER_EMPTY) + l0::REENUMERATE_INTERVAL.as_secs() + 2;
+    let recovered = (2..2 + limit).find(|n| {
+        let a = l0::refresh_at(&mut card_a, BDF_A, tick(*n));
+        let b = l0::refresh_at(&mut card_b, BDF_B, tick(*n));
+        a.is_some_and(|r| r.has_fresh_data()) && b.is_some_and(|r| r.has_fresh_data())
+    });
+    let recovered = recovered.expect("both cards must return fresh data again");
+
+    let after = l0::refresh_at(&mut card_a, BDF_A, tick(recovered + 1)).expect("bound");
+    let engine = after.primary_engine_utilization.expect("engine delta");
+    assert!((engine.value - 25.0).abs() < 1e-9, "got {}", engine.value);
+    let power = after.power_watts.expect("power delta");
+    assert!((power.value - 45.0).abs() < 1e-9, "got {}", power.value);
+    assert_eq!(control.stale_calls(), 0, "an outdated handle was used");
+    println!("{MARKER}");
+}
+
+/// Looking again for a card that is not there must not cost the other cards
+/// their delta baselines.
+#[test]
+fn looking_for_a_missing_card_does_not_disturb_the_others() {
+    if !armed() {
+        return;
+    }
+    let _stub = take_stub();
+    let start = next_clock();
+    let mut card = l0::LevelZeroState::empty();
+    let mut missing = l0::LevelZeroState::empty();
+    for n in 0..3 {
+        let now = start + l0::REENUMERATE_INTERVAL * n;
+        let readout = l0::refresh_at(&mut card, BDF_A, now).expect("bound");
+        if n > 0 {
+            let engine = readout.primary_engine_utilization.expect("engine delta");
+            assert!((engine.value - 25.0).abs() < 1e-9, "got {}", engine.value);
+            assert!(readout.power_watts.is_some());
+        }
+        assert!(l0::refresh_at(&mut missing, "0000:ff:00.0", now).is_none());
+    }
+    println!("{MARKER}");
+}
+
+/// Initialisation is retried after it failed, for a service that starts
+/// before the driver. It runs in a process of its own, because this one may
+/// have initialised the runtime already.
+#[test]
+fn a_failed_initialisation_is_retried() {
+    if !armed() {
+        return;
+    }
+    const CHILD_ENV: &str = "ALL_SMI_LEVEL_ZERO_STUB_CHILD";
+    const CHILD_MARKER: &str = "late-driver-assertions-ran";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let output = new_command(std::env::current_exe().expect("test binary"))
+            .args([
+                "a_failed_initialisation_is_retried",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, "1")
+            .output()
+            .expect("run the child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(CHILD_MARKER),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        println!("{MARKER}");
+        return;
+    }
+
+    let control = StubControl::open();
+    control.fail_init(true);
+    let mut state = l0::LevelZeroState::empty();
+    assert!(l0::refresh(&mut state, BDF_A).is_none());
+    let start = Instant::now();
+    let at = |secs: u64| start + Duration::from_secs(secs);
+
+    // One retry after the interval, which fails and doubles the delay.
+    assert!(l0::refresh_at(&mut state, BDF_A, at(60)).is_none());
+    control.fail_init(false);
+    assert!(l0::refresh_at(&mut state, BDF_A, at(61)).is_none());
+    assert!(
+        l0::refresh_at(&mut state, BDF_A, at(62)).is_none(),
+        "no retry inside the back-off"
+    );
+    assert!(l0::refresh_at(&mut state, BDF_A, at(180)).is_none());
+    let readout = l0::refresh_at(&mut state, BDF_A, at(181)).expect("bound after the retry");
+    assert!(readout.has_fresh_data());
+    println!("{CHILD_MARKER}");
 }

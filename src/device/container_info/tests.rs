@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #[cfg(test)]
-use crate::device::container_info::ContainerInfo;
+use crate::device::container_info::{ContainerInfo, parse_cpu_stat_with_container_limits};
 
 #[test]
 fn test_parse_cpuset_range() {
@@ -151,4 +151,110 @@ fn test_get_current_memory_usage() {
             println!("Current memory usage: {} MB", usage_bytes / 1024 / 1024);
         }
     }
+}
+
+/// A range wider than any machine is dropped instead of being expanded.
+#[test]
+fn an_oversized_cpuset_range_is_not_expanded() {
+    assert_eq!(ContainerInfo::parse_cpuset_range("0-100000"), None);
+    assert_eq!(ContainerInfo::parse_cpuset_range("0-4294967295"), None);
+    assert_eq!(
+        ContainerInfo::parse_cpuset_range("0-4294967295,3"),
+        Some(vec![3])
+    );
+}
+
+#[test]
+fn an_extreme_cpu_weight_saturates() {
+    assert_eq!(ContainerInfo::shares_from_weight(100), 1024);
+    assert_eq!(ContainerInfo::shares_from_weight(u64::MAX), u64::MAX / 100);
+}
+
+/// With no allowed CPU there is nothing to scale by: the reading stays the
+/// host's instead of becoming 100% through a division by zero.
+#[test]
+fn an_empty_allowed_set_leaves_the_utilization_unscaled() {
+    let info = ContainerInfo {
+        is_container: true,
+        cpu_quota: None,
+        cpu_period: None,
+        cpu_shares: None,
+        cpuset_cpus: Some(Vec::new()),
+        effective_cpu_count: 0.0,
+        memory_limit_bytes: None,
+        memory_soft_limit_bytes: None,
+        memory_swap_limit_bytes: None,
+    };
+    let (utilization, cores) =
+        parse_cpu_stat_with_container_limits("cpu  20 0 5 75 0 0 0 0 0 0\n", &info);
+    assert_eq!(utilization, 25.0);
+    assert!(cores.is_empty());
+}
+
+/// A root directory holding the files detection reads, for a process in the
+/// cgroup v2 path `cgroup`.
+fn cgroup_v2_root(cgroup: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("temp dir");
+    let write = |path: &str, content: &str| {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        std::fs::write(path, content).expect("write fixture");
+    };
+    write("proc/self/cgroup", &format!("0::{cgroup}\n"));
+    write(
+        "proc/self/mountinfo",
+        "40 30 0:34 / /sys/fs/cgroup rw,nosuid shared:10 - cgroup2 cgroup2 rw\n",
+    );
+    for (path, content) in files {
+        write(path, content);
+    }
+    root
+}
+
+/// Every service and login shell of a systemd host runs in a cgroup below
+/// the root, so the path alone does not make it a container.
+#[test]
+fn a_systemd_slice_without_limits_is_not_a_container() {
+    for cgroup in [
+        "/system.slice/all-smi.service",
+        "/user.slice/user-1000.slice/session-3.scope",
+    ] {
+        let dir = format!("sys/fs/cgroup{cgroup}");
+        let root = cgroup_v2_root(
+            cgroup,
+            &[
+                (&format!("{dir}/cpu.max"), "max 100000\n"),
+                (&format!("{dir}/memory.max"), "max\n"),
+                (&format!("{dir}/cpuset.cpus"), "\n"),
+            ],
+        );
+        assert!(!ContainerInfo::is_in_container_at(root.path()), "{cgroup}");
+    }
+    let bare = cgroup_v2_root("/system.slice/all-smi.service", &[]);
+    assert!(!ContainerInfo::is_in_container_at(bare.path()));
+}
+
+#[test]
+fn a_cgroup_with_a_finite_limit_is_a_container() {
+    for (file, limit) in [
+        // The cgroup's own directory, and the mount root, which is the
+        // container's own cgroup when only that part is mounted.
+        ("sys/fs/cgroup/pod/app/memory.max", "1073741824\n"),
+        ("sys/fs/cgroup/pod/app/cpu.max", "200000 100000\n"),
+        ("sys/fs/cgroup/pod/app/cpuset.cpus", "0-3\n"),
+        ("sys/fs/cgroup/memory.max", "1073741824\n"),
+    ] {
+        let root = cgroup_v2_root("/pod/app", &[(file, limit)]);
+        assert!(ContainerInfo::is_in_container_at(root.path()), "{file}");
+    }
+}
+
+#[test]
+fn container_markers_need_no_limit() {
+    let docker = cgroup_v2_root("/system.slice/docker-abc.scope", &[]);
+    assert!(ContainerInfo::is_in_container_at(docker.path()));
+    let dockerenv = cgroup_v2_root("/", &[(".dockerenv", "")]);
+    assert!(ContainerInfo::is_in_container_at(dockerenv.path()));
+    let root_cgroup = cgroup_v2_root("/", &[]);
+    assert!(!ContainerInfo::is_in_container_at(root_cgroup.path()));
 }

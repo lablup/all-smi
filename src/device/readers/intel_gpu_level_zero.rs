@@ -52,6 +52,8 @@ mod loader;
 mod point;
 mod refresh;
 
+use std::time::{Duration, Instant};
+
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +61,9 @@ pub use apply::{ApplyPlatform, apply_to_gpu_info};
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))] // Only the Linux reader uses it.
 pub use loader::normalise_pci_bdf;
 pub use loader::prepare_sysman_env_for_legacy_runtime;
+#[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
+// Only the Windows reader uses it.
+pub(crate) use loader::reenumerate;
 pub(crate) use loader::with_runtime;
 pub use loader::{LevelZeroInit, LevelZeroProbe, SysmanRoute, probe};
 pub(crate) use point::{
@@ -70,16 +75,27 @@ pub(crate) use refresh::{
     refresh_power,
 };
 
+/// Consecutive refreshes without a single reading after which a bound card is
+/// taken to have lost its handles.
+pub const REBIND_AFTER_EMPTY: u32 = 5;
+
+/// How often the devices are enumerated again while a card has no handle or
+/// its handles return nothing.
+pub const REENUMERATE_INTERVAL: Duration = Duration::from_secs(60);
+
 /// Per-card mutable state held inside a `Mutex` next to the existing
 /// `EngineState`. Captures the L0 device handle (resolved on the first
 /// successful refresh keyed by PCI BDF) and the previous-tick samples
 /// needed for delta-based engine activity and power readings.
 #[derive(Debug, Default)]
 pub struct LevelZeroState {
-    /// `true` once we have at least attempted to bind this card to an
-    /// L0 device handle. Avoids re-running the PCI lookup on every
-    /// refresh once we've discovered the card is invisible to L0.
-    pub(crate) bind_attempted: bool,
+    /// The runtime generation this state was bound under, 0 before the
+    /// first attempt. A different one means the handles below are outdated.
+    /// An unchanged one avoids re-running the PCI lookup on every refresh
+    /// once we've discovered the card is invisible to L0.
+    pub(crate) bound_generation: u64,
+    /// Consecutive refreshes of a bound card without a single reading.
+    pub(crate) empty_refreshes: u32,
     /// Resolved L0 device handle for the card, when binding succeeded.
     pub(crate) device: Option<loader::zes_device_handle_t_send>,
     /// Per-engine running samples (handle + active_time + timestamp).
@@ -100,6 +116,47 @@ pub struct LevelZeroState {
 impl LevelZeroState {
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// Bind to the card's handles in `runtime`, dropping the current ones.
+    ///
+    /// The devices are also enumerated again when only another card has lost
+    /// its handles. A driver then returns the same handles for this one, and
+    /// their delta baselines are kept so that the card does not lose a tick.
+    fn bind(&mut self, runtime: &loader::LzRuntime, pci_bdf: &str) {
+        let previous = std::mem::take(self);
+        self.bound_generation = runtime.generation;
+        self.device = runtime.devices_by_pci.get(pci_bdf).copied();
+        let Some(device) = self.device else {
+            return;
+        };
+        // Failures here flip the state into "no L0 data for this card";
+        // `refresh_at` counts that and asks for another enumeration.
+        populate_engine_samples(&runtime.api, self);
+        populate_power_samples(&runtime.api, self);
+        populate_point_samples(&runtime.api, self);
+
+        let same_device = previous.device.is_some_and(|d| d.0 == device.0);
+        if same_device && previous.empty_refreshes == 0 {
+            for sample in &mut self.engine_samples {
+                let old = previous
+                    .engine_samples
+                    .iter()
+                    .find(|old| old.handle.0 == sample.handle.0 && old.group == sample.group);
+                if let Some(old) = old {
+                    *sample = *old;
+                }
+            }
+            for sample in &mut self.power_samples {
+                let old = previous
+                    .power_samples
+                    .iter()
+                    .find(|old| old.handle.0 == sample.handle.0);
+                if let Some(old) = old {
+                    *sample = *old;
+                }
+            }
+        }
     }
 }
 
@@ -188,28 +245,38 @@ impl LevelZeroReadout {
             || self.frequency_mhz.is_some()
             || self.fan.is_some()
     }
+
+    /// Whether a delta family was read and waits for its second sample.
+    fn has_seeded_family(&self) -> bool {
+        [self.diagnostics.engine, self.diagnostics.power].contains(&MetricStatus::Seeded)
+    }
 }
 
 /// Drive one refresh for a card. Returns `None` when L0 is unavailable
 /// or this card is not visible to L0, in which case the caller leaves
 /// the existing sysfs / WMI metrics untouched.
 ///
+/// A card without a handle, or whose handles stopped returning anything (a
+/// driver reload or a display-driver reset), makes the devices be enumerated
+/// again, at most once per [`REENUMERATE_INTERVAL`].
+///
 /// `pci_bdf` must be the canonical lowercase string per
 /// [`normalise_pci_bdf`].
 pub fn refresh(state: &mut LevelZeroState, pci_bdf: &str) -> Option<LevelZeroReadout> {
-    with_runtime(|runtime| {
-        // On first use for this card, look up its L0 handle by PCI BDF.
-        if !state.bind_attempted {
-            state.bind_attempted = true;
-            state.device = runtime.devices_by_pci.get(pci_bdf).copied();
-            if state.device.is_some() {
-                // Enumerate engine handles + power domains lazily on
-                // bind success. Failures here flip the state into "no
-                // L0 data for this card" without retrying.
-                populate_engine_samples(&runtime.api, state);
-                populate_power_samples(&runtime.api, state);
-                populate_point_samples(&runtime.api, state);
-            }
+    refresh_at(state, pci_bdf, Instant::now())
+}
+
+/// [`refresh`] with the clock supplied by the caller, so tests cross the
+/// retry intervals without sleeping.
+#[doc(hidden)]
+pub fn refresh_at(
+    state: &mut LevelZeroState,
+    pci_bdf: &str,
+    now: Instant,
+) -> Option<LevelZeroReadout> {
+    let readout = with_runtime(|runtime| {
+        if runtime.generation != state.bound_generation {
+            state.bind(runtime, pci_bdf);
         }
         state.device?;
 
@@ -230,11 +297,14 @@ pub fn refresh(state: &mut LevelZeroState, pci_bdf: &str) -> Option<LevelZeroRea
             out.engines = engines.entries;
         }
 
-        if let Some(watts) = refresh_power(&runtime.api, state) {
+        let power = refresh_power(&runtime.api, state);
+        if let Some(watts) = power.watts {
             out.power_watts = Some(FreshValue::level_zero(watts));
             out.diagnostics.power = MetricStatus::Fresh;
-        } else if !state.power_samples.is_empty() {
+        } else if power.seeded {
             out.diagnostics.power = MetricStatus::Seeded;
+        } else if !state.power_samples.is_empty() {
+            out.diagnostics.power = MetricStatus::Unavailable;
         }
 
         if let Some(temp) = refresh_temperature(&runtime.api, state) {
@@ -270,9 +340,20 @@ pub fn refresh(state: &mut LevelZeroState, pci_bdf: &str) -> Option<LevelZeroRea
             out.diagnostics.fan = MetricStatus::Unavailable;
         }
 
+        state.empty_refreshes = if out.has_fresh_data() || out.has_seeded_family() {
+            0
+        } else {
+            state.empty_refreshes.saturating_add(1)
+        };
         Some(out)
     })
-    .flatten()
+    .flatten();
+
+    // Outside `with_runtime`, which holds the lock this needs.
+    if readout.is_none() || state.empty_refreshes >= REBIND_AFTER_EMPTY {
+        loader::reenumerate(now);
+    }
+    readout
 }
 
 /// Map a `zes_engine_group_t` value to the short, stable label we
@@ -350,15 +431,11 @@ pub fn engine_count(state: &LevelZeroState) -> usize {
 /// (`Win32_VideoController.PNPDeviceID` does not expose the BDF in a
 /// stable, parseable form across driver versions).
 ///
+/// A card keeps its place in the list while an enumeration does not find it.
 /// Returns an empty list when the L0 runtime is unavailable.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))] // Only the Windows reader uses it.
 pub fn enumerated_pci_bdfs() -> Vec<String> {
-    with_runtime(|runtime| {
-        let mut keys: Vec<String> = runtime.devices_by_pci.keys().cloned().collect();
-        keys.sort();
-        keys
-    })
-    .unwrap_or_default()
+    with_runtime(|runtime| runtime.known_bdfs.iter().cloned().collect()).unwrap_or_default()
 }
 
 /// Convenience for diagnostics: number of power domains the L0 layer

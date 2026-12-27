@@ -235,11 +235,19 @@ fn active_vgpus_ffi(nvml: &Nvml, device: &nvml_wrapper::Device) -> Vec<u32> {
     }
 }
 
+/// The text NVML wrote into `buf`, without trusting it to have terminated it:
+/// the last byte is overwritten with a NUL. `None` when it is not UTF-8.
+fn nvml_string(buf: &mut [u8]) -> Option<String> {
+    *buf.last_mut()? = 0;
+    let text = CStr::from_bytes_until_nul(buf).ok()?;
+    text.to_str().ok().map(str::to_string)
+}
+
 /// Safely query the UUID of a vGPU instance via the raw NVML FFI.
 fn vgpu_uuid(nvml: &Nvml, instance_id: u32) -> Option<String> {
     let sym = nvml.lib().nvmlVgpuInstanceGetUUID.as_ref().ok()?;
 
-    let mut buf = vec![0_i8; VGPU_STRING_BUFFER];
+    let mut buf = vec![0_u8; VGPU_STRING_BUFFER];
     // SAFETY: `buf` is valid for writes of at most `VGPU_STRING_BUFFER`
     // bytes; we pass the correct length to NVML. The call is #[cfg(unix)]
     // safe because we only compile this reader on platforms where NVML
@@ -253,9 +261,7 @@ fn vgpu_uuid(nvml: &Nvml, instance_id: u32) -> Option<String> {
     };
     nvml_try(result).ok()?;
 
-    // SAFETY: NVML wrote a NUL-terminated C string into the buffer.
-    let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const _) };
-    cstr.to_str().ok().map(|s| s.to_string())
+    nvml_string(&mut buf)
 }
 
 /// Query the VM id for a vGPU instance. NVML reports VM id type via the
@@ -263,7 +269,7 @@ fn vgpu_uuid(nvml: &Nvml, instance_id: u32) -> Option<String> {
 fn vgpu_vm_id(nvml: &Nvml, instance_id: u32) -> Option<String> {
     let sym = nvml.lib().nvmlVgpuInstanceGetVmID.as_ref().ok()?;
 
-    let mut buf = vec![0_i8; VGPU_STRING_BUFFER];
+    let mut buf = vec![0_u8; VGPU_STRING_BUFFER];
     let mut vm_id_type: c_uint = 0;
     // SAFETY: we pass correctly-sized pointers; NVML writes a NUL-terminated C
     // string and a u32 value.
@@ -277,9 +283,7 @@ fn vgpu_vm_id(nvml: &Nvml, instance_id: u32) -> Option<String> {
     };
     nvml_try(result).ok()?;
 
-    // SAFETY: NVML populated a NUL-terminated C string.
-    let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const _) };
-    cstr.to_str().ok().map(|s| s.to_string())
+    nvml_string(&mut buf)
 }
 
 /// Query the framebuffer usage in bytes for a vGPU instance.
@@ -305,16 +309,12 @@ fn vgpu_type_info(nvml: &Nvml, instance_id: u32) -> Option<(String, u64)> {
 
     // Step 2: resolve the type name (char buffer).
     let name_sym = nvml.lib().nvmlVgpuTypeGetName.as_ref().ok()?;
-    let mut buf = vec![0_i8; VGPU_STRING_BUFFER];
+    let mut buf = vec![0_u8; VGPU_STRING_BUFFER];
     let mut size: c_uint = VGPU_STRING_BUFFER as c_uint;
     // SAFETY: same invariants as other NVML string queries above.
     let result = unsafe { name_sym(type_id, buf.as_mut_ptr() as *mut _, &mut size) };
     let name = if nvml_try(result).is_ok() {
-        // SAFETY: NVML populated a NUL-terminated C string.
-        unsafe { CStr::from_ptr(buf.as_ptr() as *const _) }
-            .to_str()
-            .unwrap_or("")
-            .to_string()
+        nvml_string(&mut buf).unwrap_or_default()
     } else {
         String::new()
     };
@@ -337,5 +337,20 @@ mod tests {
     fn host_mode_label_maps_known_variants() {
         assert_eq!(host_mode_label(HostVgpuMode::NonSriov), "NonSriov");
         assert_eq!(host_mode_label(HostVgpuMode::Sriov), "Sriov");
+    }
+
+    #[test]
+    fn a_buffer_without_a_terminator_stays_inside_the_buffer() {
+        let mut full = vec![b'a'; VGPU_STRING_BUFFER];
+        let text = nvml_string(&mut full).expect("ASCII is valid UTF-8");
+        assert_eq!(text.len(), VGPU_STRING_BUFFER - 1);
+
+        let mut terminated = vec![0_u8; VGPU_STRING_BUFFER];
+        terminated[..4].copy_from_slice(b"vm-1");
+        assert_eq!(nvml_string(&mut terminated).as_deref(), Some("vm-1"));
+
+        assert_eq!(nvml_string(&mut []), None);
+        let mut invalid = [0xff_u8, 0xfe, 0];
+        assert_eq!(nvml_string(&mut invalid), None);
     }
 }

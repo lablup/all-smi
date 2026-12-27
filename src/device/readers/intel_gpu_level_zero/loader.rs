@@ -19,11 +19,13 @@
 
 use super::api::{LoadedLibrary, LzApi};
 use super::ffi;
+use crate::device::readers::common_cache::RetryGate;
 use libloading::Library;
 use once_cell::sync::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 pub use super::api::try_load_library;
@@ -130,11 +132,18 @@ pub unsafe fn prepare_sysman_env_for_legacy_runtime() {
     });
 }
 
-/// Process-wide initialisation latch. First caller pays the dlopen +
+/// The process-wide runtime. First caller pays the dlopen +
 /// `zeInit` + driver/device enumeration cost; later callers reuse the
-/// cached [`LzRuntime`]. Returns `None` when the runtime cannot be
-/// loaded — the typical case on a host without the Intel L0 loader.
+/// cached [`LzRuntime`]. Holds `None` while the runtime cannot be
+/// loaded, the typical case on a host without the Intel L0 loader.
+/// [`reenumerate`] refreshes the content.
 static LZ_RUNTIME: OnceCell<Mutex<Option<LzRuntime>>> = OnceCell::new();
+
+/// Spaces the enumerations, the first one included.
+static REENUMERATE_GATE: RetryGate = RetryGate::new();
+
+/// Longest delay between attempts to load a runtime that is not there.
+const INIT_MAX_BACKOFF: Duration = Duration::from_secs(3600);
 
 /// Which stage of [`initialize_runtime`] the process actually reached.
 ///
@@ -183,19 +192,19 @@ pub struct LevelZeroProbe {
     pub device_bdfs: Vec<String>,
 }
 
-/// Stages recorded during the one initialisation this process performs.
+/// Stages recorded during the first initialisation this process performs.
 ///
-/// Written exactly once, from inside [`initialize_runtime`], because
-/// `LZ_RUNTIME` is a `OnceCell`: a diagnostic that ran its own `dlopen`
+/// Written exactly once, from inside [`initialize_runtime`]; a retry by
+/// [`reenumerate`] does not change it. A diagnostic that ran its own `dlopen`
 /// and `zeInit` would be a second code path, free to drift from the one
 /// that actually decides whether metrics appear.
 static LZ_INIT_RECORD: OnceCell<(Option<&'static str>, LevelZeroInit, Option<SysmanRoute>)> =
     OnceCell::new();
 
 fn record_init(loaded_path: Option<&'static str>, init: LevelZeroInit, route: Option<SysmanRoute>) {
-    // `set` fails only if something already recorded, which cannot happen
-    // twice for one `OnceCell`-guarded initialisation. Ignoring the error
-    // keeps this a pure side-channel that cannot alter the caller.
+    // `set` fails when an earlier initialisation already recorded; the first
+    // outcome stands. Ignoring the error keeps this a pure side-channel that
+    // cannot alter the caller.
     let _ = LZ_INIT_RECORD.set((loaded_path, init, route));
 }
 
@@ -230,9 +239,16 @@ pub(crate) struct LzRuntime {
     /// Function-pointer table, populated once and reused per call.
     pub(crate) api: LzApi,
     /// Map from canonical PCI BDF string (`"DDDD:BB:DD.F"`) to the L0
-    /// device handle for that card. Built at init time. Lookups during
-    /// refresh are O(1).
+    /// device handle for that card, from the last enumeration. Lookups
+    /// during refresh are O(1).
     pub(crate) devices_by_pci: HashMap<String, zes_device_handle_t_send>,
+    /// Every BDF any enumeration has reported, sorted. The Windows reader
+    /// pairs cards by position in this list, so a card that is missing from
+    /// one enumeration must not shift the ones after it.
+    pub(crate) known_bdfs: BTreeSet<String>,
+    /// Counts the enumerations from 1. A handle resolved under an earlier
+    /// generation must not be used again.
+    pub(crate) generation: u64,
 }
 
 unsafe impl Send for LzRuntime {}
@@ -260,7 +276,58 @@ impl std::fmt::Debug for zes_device_handle_t_send {
 /// of dlopen + `zeInit` + driver/device enumeration; later callers
 /// reuse the cached [`LzRuntime`]. Returns `None` on init failure.
 pub(crate) fn ensure_runtime() -> Option<&'static Mutex<Option<LzRuntime>>> {
-    Some(LZ_RUNTIME.get_or_init(|| Mutex::new(initialize_runtime())))
+    Some(LZ_RUNTIME.get_or_init(|| {
+        let runtime = initialize_runtime();
+        schedule_next(Instant::now(), runtime.is_some());
+        Mutex::new(runtime)
+    }))
+}
+
+/// Block [`reenumerate`] after an attempt at `now`: for a fixed interval once
+/// the runtime is loaded, and with a growing delay while it is not.
+fn schedule_next(now: Instant, loaded: bool) {
+    if loaded {
+        REENUMERATE_GATE.clear();
+        REENUMERATE_GATE.fail(now, super::REENUMERATE_INTERVAL);
+    } else {
+        REENUMERATE_GATE.fail_with_backoff(now, super::REENUMERATE_INTERVAL, INIT_MAX_BACKOFF);
+    }
+}
+
+/// Look for the devices again, unless that was done too recently.
+///
+/// A loaded runtime is enumerated again without another `dlopen` or
+/// `zeInit`; one that is not loaded is initialised from the start. Every
+/// card binds anew at its next refresh, because the generation changes.
+///
+/// Takes the runtime lock, so it must not be called from inside
+/// [`with_runtime`].
+pub(crate) fn reenumerate(now: Instant) {
+    if REENUMERATE_GATE.is_blocked(now) {
+        return;
+    }
+    let Some(Ok(mut guard)) = ensure_runtime().map(Mutex::lock) else {
+        return;
+    };
+    // Another card may have done it while this one waited for the lock.
+    if REENUMERATE_GATE.is_blocked(now) {
+        return;
+    }
+    match guard.as_mut() {
+        Some(runtime) => {
+            runtime.devices_by_pci = enumerate_devices(&runtime.api);
+            runtime
+                .known_bdfs
+                .extend(runtime.devices_by_pci.keys().cloned());
+            runtime.generation += 1;
+            debug!(
+                "Level Zero: enumerated again, {} device(s)",
+                runtime.devices_by_pci.len()
+            );
+        }
+        None => *guard = initialize_runtime(),
+    }
+    schedule_next(now, guard.is_some());
 }
 
 /// Convenience wrapper used by callers that just want to run a closure
@@ -346,7 +413,9 @@ fn initialize_runtime() -> Option<LzRuntime> {
     Some(LzRuntime {
         _library: loaded.library,
         api,
+        known_bdfs: devices_by_pci.keys().cloned().collect(),
         devices_by_pci,
+        generation: 1,
     })
 }
 

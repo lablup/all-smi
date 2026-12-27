@@ -23,7 +23,10 @@ use std::time::{Duration, Instant};
 use axum::extract::State;
 use tokio::sync::RwLock;
 
-use super::{Collected, CollectionReaders, integrate_power_samples, publish_tick, run_loop_with};
+use super::{
+    Collected, CollectionReaders, LateGpuReader, integrate_power_samples, publish_tick,
+    run_loop_with,
+};
 use crate::api::FrameBus;
 use crate::api::handlers::{SharedState, metrics_handler};
 use crate::api::metrics::render::{
@@ -359,7 +362,8 @@ impl GpuReader for OwnProcess {
 fn the_loop_collects_the_configured_process_scope() {
     for (scope, others_expected) in [(ProcessScope::Gpu, false), (ProcessScope::All, true)] {
         let readers = CollectionReaders {
-            gpu_readers: vec![Box::new(OwnProcess)],
+            gpu_readers: std::sync::RwLock::new(vec![Arc::new(OwnProcess)]),
+            late_gpu_reader: None,
             cpu_readers: Vec::new(),
             memory_readers: Vec::new(),
             chassis_reader: Box::new(NoChassis),
@@ -400,7 +404,8 @@ async fn the_command_policy_applies_to_metrics_and_frames_alike() {
             command,
         };
         let readers = CollectionReaders {
-            gpu_readers: vec![Box::new(OneProcess)],
+            gpu_readers: std::sync::RwLock::new(vec![Arc::new(OneProcess)]),
+            late_gpu_reader: None,
             cpu_readers: Vec::new(),
             memory_readers: Vec::new(),
             chassis_reader: Box::new(NoChassis),
@@ -474,4 +479,82 @@ fn refused_devices_are_reported_once() {
         .record_sample(refused, now, 1.0);
     state.finish_energy_cycle(now);
     assert!(!state.notifications.has_notification());
+}
+
+/// A device whose driver becomes ready after startup is picked up, with the
+/// probes spaced by the back-off and none after the reader is attached.
+#[test]
+fn a_late_gpu_reader_is_attached_once_and_probed_with_back_off() {
+    let start = Instant::now();
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let probes = Arc::new(AtomicUsize::new(0));
+    let late = {
+        let (ready, probes) = (ready.clone(), probes.clone());
+        LateGpuReader::new(start, move || {
+            probes.fetch_add(1, Ordering::SeqCst);
+            ready
+                .load(Ordering::SeqCst)
+                .then(|| Box::new(OneProcess) as Box<dyn GpuReader>)
+        })
+    };
+    let readers = Arc::new(CollectionReaders {
+        gpu_readers: std::sync::RwLock::new(vec![Arc::new(OwnProcess)]),
+        late_gpu_reader: Some(late),
+        cpu_readers: Vec::new(),
+        memory_readers: Vec::new(),
+        chassis_reader: Box::new(NoChassis),
+        disks: std::sync::Mutex::new(DiskCache::new()),
+        hostname: "node-1".to_string(),
+        process_policy: ProcessPolicy::default(),
+    });
+    let at = |secs: u64| {
+        let count = readers
+            .gpu_readers_at(start + Duration::from_secs(secs))
+            .len();
+        (count, probes.load(Ordering::SeqCst))
+    };
+
+    assert_eq!(at(0), (1, 0), "startup has just probed");
+    assert_eq!(at(59), (1, 0));
+    assert_eq!(at(60), (1, 1));
+    assert_eq!(at(119), (1, 1), "inside the back-off");
+    assert_eq!(at(120), (1, 2));
+
+    ready.store(true, Ordering::SeqCst);
+    assert_eq!(at(239), (1, 2), "the delay has doubled");
+    assert_eq!(at(240), (2, 3));
+    assert_eq!(at(100_000), (2, 3), "attached: no more probes");
+}
+
+/// A probe runs an external command, so the reader list must stay usable
+/// while it does.
+#[test]
+fn the_reader_list_is_not_locked_during_a_late_probe() {
+    let start = Instant::now();
+    let slot: Arc<std::sync::OnceLock<std::sync::Weak<CollectionReaders>>> = Arc::default();
+    let seen = Arc::new(AtomicUsize::new(0));
+    let late = {
+        let (slot, seen) = (slot.clone(), seen.clone());
+        LateGpuReader::new(start, move || {
+            let readers = slot.get()?.upgrade()?;
+            if readers.gpu_readers.try_write().is_ok() {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }
+            None
+        })
+    };
+    let readers = Arc::new(CollectionReaders {
+        gpu_readers: std::sync::RwLock::new(Vec::new()),
+        late_gpu_reader: Some(late),
+        cpu_readers: Vec::new(),
+        memory_readers: Vec::new(),
+        chassis_reader: Box::new(NoChassis),
+        disks: std::sync::Mutex::new(DiskCache::new()),
+        hostname: "node-1".to_string(),
+        process_policy: ProcessPolicy::default(),
+    });
+    assert!(slot.set(Arc::downgrade(&readers)).is_ok());
+
+    readers.gpu_readers_at(start + LateGpuReader::INITIAL_BACKOFF);
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
 }

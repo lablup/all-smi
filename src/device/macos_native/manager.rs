@@ -172,10 +172,9 @@
 //! `tests/perf_tick_stages.rs` can average the sampled ticks alone next to
 //! the per-tick average.
 
-use super::energy::package_power;
 use super::ioreport::{IOReport, IOReportMetrics};
 use super::metrics::NativeMetricsData;
-use super::smc::{SMCMetrics, SmcSampler};
+use super::smc::SmcSampler;
 use super::thermal::get_thermal_state;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -250,9 +249,9 @@ struct IOReportWindow {
 pub struct NativeMetricsConfig {
     /// Sample interval in milliseconds for IOReport
     pub sample_interval_ms: u64,
-    /// Number of samples to average (smooths out transient variations)
+    /// Unused: a collection takes one sample over the whole interval
     pub sample_count: usize,
-    /// Enable SMC temperature collection
+    /// Unused: the SMC is always read
     pub enable_smc: bool,
 }
 
@@ -314,8 +313,6 @@ pub struct NativeMetricsManager {
     last_collection_time: RwLock<Option<std::time::Instant>>,
     /// Mutex to prevent concurrent collections (only one collection at a time)
     collection_lock: Mutex<()>,
-    is_running: AtomicBool,
-    collector_handle: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl NativeMetricsManager {
@@ -353,164 +350,7 @@ impl NativeMetricsManager {
             latest_data: RwLock::new(None),
             last_collection_time: RwLock::new(None),
             collection_lock: Mutex::new(()),
-            is_running: AtomicBool::new(false),
-            collector_handle: Mutex::new(None),
         })
-    }
-
-    /// Start background collection
-    pub fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.is_running.load(Ordering::Acquire) {
-            return Ok(());
-        }
-
-        self.is_running.store(true, Ordering::Release);
-
-        // Take ownership of IOReport for the collector thread
-        let mut ioreport_guard = self.ioreport.lock().unwrap();
-        let ioreport = ioreport_guard.take().ok_or("IOReport already taken")?;
-
-        let config = self.config.clone();
-        let is_running = Arc::new(AtomicBool::new(true));
-        let is_running_clone = is_running.clone();
-
-        // Create a channel to send data back
-        let (tx, rx) = std::sync::mpsc::channel::<NativeMetricsData>();
-
-        // Spawn collector thread
-        let handle = thread::spawn(move || {
-            Self::collector_loop(ioreport, config, is_running_clone, tx);
-        });
-
-        // Store the handle
-        *self.collector_handle.lock().unwrap() = Some(handle);
-
-        // Spawn a thread to receive data and update latest_data
-        // This is a simplified approach - in a full implementation, we'd
-        // use a proper async mechanism
-        let latest_data = Arc::new(RwLock::new(None::<NativeMetricsData>));
-        let latest_data_clone = latest_data.clone();
-
-        thread::spawn(move || {
-            while let Ok(data) = rx.recv() {
-                if let Ok(mut guard) = latest_data_clone.write() {
-                    *guard = Some(data);
-                    FIRST_DATA_RECEIVED.store(true, Ordering::Relaxed);
-                }
-            }
-        });
-
-        Ok(())
-    }
-
-    /// Background collection loop
-    fn collector_loop(
-        mut ioreport: IOReport,
-        config: NativeMetricsConfig,
-        is_running: Arc<AtomicBool>,
-        tx: std::sync::mpsc::Sender<NativeMetricsData>,
-    ) {
-        let mut smc = SmcSampler::default();
-        while is_running.load(Ordering::Relaxed) {
-            // Collect multiple samples and average them
-            let mut samples: Vec<IOReportMetrics> = Vec::with_capacity(config.sample_count);
-
-            for _ in 0..config.sample_count {
-                if !is_running.load(Ordering::Relaxed) {
-                    return;
-                }
-
-                match ioreport.get_sample(config.sample_interval_ms) {
-                    Ok(iterator) => {
-                        let metrics =
-                            IOReportMetrics::from_sample(iterator, ioreport.energy_readings());
-                        samples.push(metrics);
-                    }
-                    Err(_e) => {
-                        #[cfg(debug_assertions)]
-                        eprintln!("IOReport sample failed: {_e}");
-                    }
-                }
-            }
-
-            if samples.is_empty() {
-                thread::sleep(Duration::from_millis(config.sample_interval_ms));
-                continue;
-            }
-
-            // Average the samples
-            let avg_metrics = Self::average_samples(&samples);
-
-            // Collect SMC metrics
-            let smc_metrics = if config.enable_smc {
-                smc.collect()
-            } else {
-                SMCMetrics::default()
-            };
-
-            // Get thermal state
-            let thermal_state = get_thermal_state();
-
-            // Combine into unified metrics
-            let native_data =
-                NativeMetricsData::from_components(avg_metrics, smc_metrics, thermal_state);
-
-            // Send to receiver
-            if tx.send(native_data).is_err() {
-                // Receiver dropped, stop collecting
-                break;
-            }
-        }
-    }
-
-    /// Average multiple IOReport samples
-    fn average_samples(samples: &[IOReportMetrics]) -> IOReportMetrics {
-        if samples.is_empty() {
-            return IOReportMetrics::default();
-        }
-
-        let count = samples.len() as f64;
-        let mut avg = IOReportMetrics::default();
-
-        for sample in samples {
-            avg.s_cluster_freq += sample.s_cluster_freq;
-            avg.e_cluster_freq += sample.e_cluster_freq;
-            avg.p_cluster_freq += sample.p_cluster_freq;
-            avg.s_cluster_residency += sample.s_cluster_residency;
-            avg.e_cluster_residency += sample.e_cluster_residency;
-            avg.p_cluster_residency += sample.p_cluster_residency;
-            avg.gpu_freq += sample.gpu_freq;
-            avg.gpu_residency += sample.gpu_residency;
-        }
-
-        // A sample without a reading for a rail does not count towards that
-        // rail's mean; 0 W would.
-        let mean = |pick: fn(&IOReportMetrics) -> Option<f64>| {
-            let known: Vec<f64> = samples.iter().filter_map(pick).collect();
-            (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
-        };
-        avg.cpu_power = mean(|s| s.cpu_power);
-        avg.gpu_power = mean(|s| s.gpu_power);
-        avg.ane_power = mean(|s| s.ane_power);
-        avg.dram_power = mean(|s| s.dram_power);
-        avg.package_power = package_power(avg.cpu_power, avg.gpu_power, avg.ane_power);
-        avg.s_cluster_freq = (avg.s_cluster_freq as f64 / count) as u32;
-        avg.e_cluster_freq = (avg.e_cluster_freq as f64 / count) as u32;
-        avg.p_cluster_freq = (avg.p_cluster_freq as f64 / count) as u32;
-        avg.s_cluster_residency /= count;
-        avg.e_cluster_residency /= count;
-        avg.p_cluster_residency /= count;
-        avg.gpu_freq = (avg.gpu_freq as f64 / count) as u32;
-        avg.gpu_residency /= count;
-
-        // Use cluster data from last sample for detail
-        if let Some(last) = samples.last() {
-            avg.s_cluster_data = last.s_cluster_data.clone();
-            avg.e_cluster_data = last.e_cluster_data.clone();
-            avg.p_cluster_data = last.p_cluster_data.clone();
-        }
-
-        avg
     }
 
     /// Get the latest collected metrics
@@ -721,16 +561,10 @@ impl NativeMetricsManager {
     }
 
     /// Shutdown the manager
+    ///
+    /// Collections run on the caller's thread, so there is nothing to stop;
+    /// this only forgets that data has been received.
     pub fn shutdown(&self) {
-        self.is_running.store(false, Ordering::Release);
-
-        // Wait for collector thread to finish
-        if let Ok(mut guard) = self.collector_handle.lock()
-            && let Some(handle) = guard.take()
-        {
-            let _ = handle.join();
-        }
-
         FIRST_DATA_RECEIVED.store(false, Ordering::Relaxed);
     }
 }
@@ -740,10 +574,6 @@ impl Drop for NativeMetricsManager {
         self.shutdown();
     }
 }
-
-// Safety: NativeMetricsManager uses thread-safe primitives
-unsafe impl Send for NativeMetricsManager {}
-unsafe impl Sync for NativeMetricsManager {}
 
 /// Initialize the global native metrics manager
 ///
@@ -824,9 +654,8 @@ fn ensure_manager(
     // The first reader to call `collect_once` waits for this collection on
     // `collection_lock` and is then served from the cache.
     //
-    // The thread holds its own `Arc`, and nothing joins it: if it ends up
-    // holding the last reference, `Drop` runs on it, and a join from
-    // `shutdown` would then wait on itself. It calls `collect_once` on that
+    // The thread holds its own `Arc`, and nothing joins it. It calls
+    // `collect_once` on that
     // handle directly rather than through `get_native_metrics_manager`,
     // whose lock this function's caller is holding.
     let warm_up = Arc::clone(&manager);
@@ -865,9 +694,6 @@ pub fn shutdown_native_metrics_manager() {
 }
 
 /// Stop `manager`, if there is one, with the singleton lock already released.
-///
-/// [`NativeMetricsManager::shutdown`] joins the collector thread, so it must
-/// not run under the lock that thread's collaborators may need.
 fn finish_shutdown(manager: Option<Arc<NativeMetricsManager>>) {
     if let Some(manager) = manager {
         manager.shutdown();
@@ -964,58 +790,5 @@ mod tests {
         assert_eq!(timings.ioreport_sample, Duration::ZERO);
         assert!(!timings.ioreport_sampled);
         assert!(!timings.smc_temperatures_read);
-    }
-
-    #[test]
-    fn test_average_samples_empty() {
-        let result = NativeMetricsManager::average_samples(&[]);
-        assert_eq!(result.cpu_power, None);
-        assert_eq!(result.package_power, None);
-    }
-
-    #[test]
-    fn test_average_samples() {
-        let samples = vec![
-            IOReportMetrics {
-                cpu_power: Some(2.0),
-                gpu_power: Some(1.0),
-                ..Default::default()
-            },
-            IOReportMetrics {
-                cpu_power: Some(4.0),
-                gpu_power: Some(3.0),
-                ..Default::default()
-            },
-        ];
-
-        let avg = NativeMetricsManager::average_samples(&samples);
-        assert_eq!(avg.cpu_power, Some(3.0));
-        assert_eq!(avg.gpu_power, Some(2.0));
-        assert_eq!(avg.ane_power, None);
-        assert_eq!(avg.package_power, Some(5.0));
-    }
-
-    /// A rail is averaged over the samples that read it. Counting a missing
-    /// reading as 0 W would halve it here.
-    #[test]
-    fn averaging_skips_samples_without_a_reading() {
-        let sample = |cpu, ane| IOReportMetrics {
-            cpu_power: cpu,
-            gpu_power: Some(1.0),
-            ane_power: ane,
-            ..Default::default()
-        };
-        let avg = NativeMetricsManager::average_samples(&[
-            sample(None, None),
-            sample(Some(8.0), None),
-            sample(Some(10.0), Some(0.0)),
-        ]);
-        assert_eq!(avg.cpu_power, Some(9.0));
-        assert_eq!(avg.ane_power, Some(0.0));
-        assert_eq!(avg.package_power, Some(10.0));
-
-        let unread = NativeMetricsManager::average_samples(&[sample(None, None)]);
-        assert_eq!(unread.cpu_power, None);
-        assert_eq!(unread.package_power, None, "no total without the CPU");
     }
 }

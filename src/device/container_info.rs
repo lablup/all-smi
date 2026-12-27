@@ -23,6 +23,7 @@ use cgroups_rs::fs::hierarchies;
 #[cfg(target_os = "linux")]
 use cgroups_rs::fs::memory::MemController;
 
+use crate::device::cpu_topology::parse_cpumask_list;
 use once_cell::sync::Lazy;
 use std::fs;
 use std::path::Path;
@@ -159,18 +160,23 @@ impl ContainerInfo {
     }
 
     fn is_in_container() -> bool {
+        Self::is_in_container_at(Path::new("/"))
+    }
+
+    /// `root` is `/` in production and a fixture directory in tests.
+    fn is_in_container_at(root: &Path) -> bool {
         // Check common container indicators
-        if Path::new("/.dockerenv").exists() {
+        if root.join(".dockerenv").exists() {
             return true;
         }
 
         // Check for Kubernetes service account
-        if Path::new("/var/run/secrets/kubernetes.io").exists() {
+        if root.join("var/run/secrets/kubernetes.io").exists() {
             return true;
         }
 
         // Check /proc/self/cgroup for container indicators
-        if let Ok(cgroup_content) = fs::read_to_string("/proc/self/cgroup") {
+        if let Ok(cgroup_content) = fs::read_to_string(root.join("proc/self/cgroup")) {
             for line in cgroup_content.lines() {
                 if line.contains("/docker/")
                     || line.contains("/lxc/")
@@ -186,17 +192,22 @@ impl ContainerInfo {
         }
 
         // Check for cgroups v2 unified hierarchy
-        if let Ok(cgroup_content) = fs::read_to_string("/proc/self/mountinfo") {
+        if let Ok(cgroup_content) = fs::read_to_string(root.join("proc/self/mountinfo")) {
             for line in cgroup_content.lines() {
                 if line.contains("/sys/fs/cgroup") && line.contains("cgroup2") {
                     // In cgroups v2, check if we're in a non-root cgroup
-                    if let Ok(cgroup_path) = fs::read_to_string("/proc/self/cgroup") {
+                    if let Ok(cgroup_path) = fs::read_to_string(root.join("proc/self/cgroup")) {
                         // In cgroups v2, format is "0::/path"
                         if let Some(line) = cgroup_path.lines().find(|l| l.starts_with("0::"))
                             && let Some(path) = line.strip_prefix("0::")
                         {
-                            // If path is not "/" we're in a container
-                            if path != "/" && !path.is_empty() {
+                            // Every systemd service and login session is
+                            // in a non-root cgroup too, so the path alone
+                            // says nothing; a limit has to apply.
+                            if path != "/"
+                                && !path.is_empty()
+                                && Self::has_cgroup_v2_limit(root, path)
+                            {
                                 return true;
                             }
                         }
@@ -206,6 +217,25 @@ impl ContainerInfo {
         }
 
         false
+    }
+
+    /// Whether a CPU, memory, or cpuset limit is set on the cgroup v2 path
+    /// `cgroup`, or on the mount root, which is the container's own cgroup
+    /// when only that part of the tree is mounted. The root cgroup of a host
+    /// has none of these files.
+    fn has_cgroup_v2_limit(root: &Path, cgroup: &str) -> bool {
+        let mount = root.join("sys/fs/cgroup");
+        [mount.join(cgroup.trim_start_matches('/')), mount]
+            .iter()
+            .any(|dir| {
+                let first_word = |file: &str| {
+                    let content = fs::read_to_string(dir.join(file)).ok()?;
+                    content.split_whitespace().next().map(str::to_string)
+                };
+                let finite =
+                    |file: &str| first_word(file).is_some_and(|v| v.parse::<u64>().is_ok());
+                finite("cpu.max") || finite("memory.max") || first_word("cpuset.cpus").is_some()
+            })
     }
 
     #[cfg(target_os = "linux")]
@@ -283,7 +313,7 @@ impl ContainerInfo {
         if let Ok(content) = fs::read_to_string("/sys/fs/cgroup/cpu.weight") {
             // cgroups v2 uses weight (1-10000), convert to shares
             if let Ok(weight) = content.trim().parse::<u64>() {
-                cpu_shares = Some((weight * 1024) / 100);
+                cpu_shares = Some(Self::shares_from_weight(weight));
             }
         } else if let Ok(content) = fs::read_to_string("/sys/fs/cgroup/cpu/cpu.shares") {
             // cgroups v1 uses shares directly
@@ -291,6 +321,12 @@ impl ContainerInfo {
         }
 
         (cpu_quota, cpu_period, cpu_shares)
+    }
+
+    /// cgroup v2 `cpu.weight` (default 100) on the v1 `cpu.shares` scale
+    /// (default 1024).
+    fn shares_from_weight(weight: u64) -> u64 {
+        weight.saturating_mul(1024) / 100
     }
 
     #[cfg(target_os = "linux")]
@@ -337,31 +373,11 @@ impl ContainerInfo {
         }
     }
 
+    /// `None` when the list names no CPU. [`parse_cpumask_list`] bounds the
+    /// ranges, so a malformed one is not expanded.
     fn parse_cpuset_range(cpuset_str: &str) -> Option<Vec<u32>> {
-        let mut cpus = Vec::new();
-
-        for part in cpuset_str.split(',') {
-            let part = part.trim();
-            if part.contains('-') {
-                // Range like "0-3"
-                let range_parts: Vec<&str> = part.split('-').collect();
-                if range_parts.len() == 2
-                    && let (Ok(start), Ok(end)) =
-                        (range_parts[0].parse::<u32>(), range_parts[1].parse::<u32>())
-                {
-                    for cpu in start..=end {
-                        cpus.push(cpu);
-                    }
-                }
-            } else {
-                // Single CPU like "0"
-                if let Ok(cpu) = part.parse::<u32>() {
-                    cpus.push(cpu);
-                }
-            }
-        }
-
-        if cpus.is_empty() { None } else { Some(cpus) }
+        let cpus = parse_cpumask_list(cpuset_str);
+        (!cpus.is_empty()).then_some(cpus)
     }
 
     fn calculate_effective_cpus(
@@ -585,7 +601,7 @@ pub fn parse_cpu_stat_with_container_limits(
                 let raw_utilization = (active_time as f64 / total_time as f64) * 100.0;
 
                 // Scale utilization based on container's effective CPU count
-                if container_info.is_container {
+                if container_info.is_container && !allowed_cpus.is_empty() {
                     let scale_factor =
                         container_info.effective_cpu_count / allowed_cpus.len() as f64;
                     overall_utilization = (raw_utilization * scale_factor).min(100.0);

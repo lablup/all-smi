@@ -52,6 +52,14 @@
 - Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
 - On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It waits up to 6 seconds for the first one to shut down, then logs a warning and starts from the recorded totals (#568).
 - Moving the energy WAL from `~/.cache` to a newly configured cache directory is skipped while a running all-smi on Unix uses the file (#568).
+- A panic in the AMD driver library no longer ends all-smi. The shipped `liball_smi_amd.so` is now built so that its panic guards work, and one reading is lost instead (#571).
+- Building the AMD companion in release mode now needs `CARGO_PROFILE_RELEASE_PANIC=unwind` and stops with an error without it. `cargo build --release --workspace` is affected as well (#571).
+- Fixed Intel GPU readings from Level Zero staying empty until restart after a driver reload or a display-driver reset, or when the runtime could not be loaded at startup (#571).
+- On Windows, `all-smi api` now finds an NVIDIA GPU whose driver became ready after it started. It looks again after 1 minute, doubling to 15 minutes (#571).
+- Fixed Mac temperatures staying absent until restart when the first search for SMC sensors failed. On Intel Macs, an SMC that could not be opened is tried again every minute (#571).
+- Fixed Linux hosts being treated as containers when all-smi runs in a systemd service or login session, which reported one CPU socket on multi-socket machines. A cgroup without a CPU, memory, or cpuset limit no longer counts as a container (#571).
+- Fixed used memory wrapping to a huge value when `/proc/meminfo` reports more available than total memory, and a malformed cpuset range using gigabytes of memory (#571).
+- Library: removed `NativeMetricsManager::start` on macOS, which never delivered data and made `shutdown` hang. Use `collect_once` (#571).
 
 ## v0.31.3 (2026/12/27)
 

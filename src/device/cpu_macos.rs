@@ -16,7 +16,7 @@
 use crate::device::macos_native::get_native_metrics_manager;
 // Intel Macs read temperature and package power straight from the SMC: the
 // native metrics manager is IOReport-backed and therefore Apple Silicon only.
-use crate::device::macos_native::smc::SmcConnection;
+use crate::device::macos_native::smc::{RetryingSmc, SMC};
 
 use crate::device::apple_core_layout::{CoreLayout, gpu_core_count_from_ioreg};
 use crate::device::common::command_executor::{CommandOptions, execute_command};
@@ -139,7 +139,7 @@ pub struct MacOsCpuReader {
     // Cached hardware info for Intel
     cached_intel_info: Mutex<Option<IntelCpuHardware>>,
     // Cached SMC connection, used by the Intel path only
-    smc: Mutex<SmcConnection>,
+    smc: Mutex<RetryingSmc>,
 }
 
 impl Default for MacOsCpuReader {
@@ -168,7 +168,7 @@ impl MacOsCpuReader {
             p_core_l2_cache_mb: OnceLock::new(),
             e_core_l2_cache_mb: OnceLock::new(),
             cached_intel_info: Mutex::new(None),
-            smc: Mutex::new(SmcConnection::default()),
+            smc: Mutex::new(RetryingSmc::default()),
         }
     }
 
@@ -505,17 +505,25 @@ impl MacOsCpuReader {
     /// Both readings share one cached connection so a poll costs two key reads
     /// rather than a fresh IOKit handshake.
     fn read_intel_smc_metrics(&self) -> (Option<u32>, Option<f64>) {
-        let Ok(mut guard) = self.smc.lock() else {
+        self.read_intel_smc_metrics_with(Instant::now(), SMC::new)
+    }
+
+    /// [`Self::read_intel_smc_metrics`] with the clock and the open call
+    /// supplied by the caller.
+    fn read_intel_smc_metrics_with(
+        &self,
+        now: Instant,
+        open: impl FnOnce() -> Result<SMC, &'static str>,
+    ) -> (Option<u32>, Option<f64>) {
+        let Ok(mut connection) = self.smc.lock() else {
             return (None, None);
         };
-        let Some(smc) = guard.get() else {
-            return (None, None);
-        };
-
-        let temperature = smc.get_cpu_temperature().map(|t| t.round() as u32);
-        let power = smc.get_cpu_package_power();
-
-        (temperature, power)
+        connection
+            .read_with(now, open, |smc| {
+                let temperature = smc.get_cpu_temperature().map(|t| t.round() as u32);
+                (temperature, smc.get_cpu_package_power())
+            })
+            .unwrap_or_default()
     }
 
     /// Collect the immutable Intel CPU hardware description, caching it.
@@ -880,5 +888,33 @@ mod tests {
     fn sysctl_u64_missing_key_is_none() {
         assert_eq!(sysctl_u64("hw.perflevel9.no_such_key"), None);
         assert_eq!(sysctl_u64("bad\0name"), None);
+    }
+
+    /// The SMC can become reachable after all-smi started, and an open
+    /// connection can go bad. Neither is final.
+    #[test]
+    fn an_unavailable_smc_is_retried_after_the_interval() {
+        let reader = MacOsCpuReader::new();
+        let start = Instant::now();
+        let opens = std::cell::Cell::new(0);
+        let read_at = |secs: u64, reachable: bool| {
+            reader.read_intel_smc_metrics_with(start + Duration::from_secs(secs), || {
+                opens.set(opens.get() + 1);
+                if reachable {
+                    // A null connection: it opens, and every read fails.
+                    Ok(SMC::from_conn(0))
+                } else {
+                    Err("unreachable")
+                }
+            })
+        };
+
+        assert_eq!(read_at(0, false), (None, None));
+        read_at(59, true);
+        assert_eq!(opens.get(), 1, "no retry inside the interval");
+        read_at(60, true);
+        assert_eq!(opens.get(), 2, "retried after the interval");
+        read_at(61, true);
+        assert_eq!(opens.get(), 3, "a connection whose reads fail is replaced");
     }
 }

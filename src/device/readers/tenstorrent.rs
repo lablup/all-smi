@@ -159,6 +159,7 @@ impl TenstorrentReader {
             local_only: true,
             ..Default::default()
         };
+        // Effective only in builds that unwind: the release binary aborts on panic.
         let detect_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             detect_chips_silent(options)
         }));

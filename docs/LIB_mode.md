@@ -89,8 +89,11 @@ To activate AMD monitoring, deploy a companion from the same all-smi version in 
 The repository workspace builds both artifacts with:
 
 ```bash
-cargo build --release -p all-smi -p all-smi-amd-plugin
+cargo build --release -p all-smi
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin
 ```
+
+The two builds are separate because the companion has to unwind on a panic. The release profile sets `panic = "abort"`, which disables the `catch_unwind` guards that keep a panic in the AMD driver library from ending the process, and Cargo has no per-package panic setting. A release build of the companion without `CARGO_PROFILE_RELEASE_PANIC=unwind` therefore stops with an error, and so does `cargo build --release --workspace`.
 
 Copy `target/release/liball_smi_amd.so` beside the embedding executable or into one of the fixed library directories above. Release archives, Homebrew, and Debian/PPA packages already do this. `cargo install all-smi` cannot install a `cdylib`, so it intentionally degrades without Linux AMD support unless you install the companion separately.
 
