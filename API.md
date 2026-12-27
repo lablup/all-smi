@@ -99,7 +99,9 @@ From the first completed collection cycle on, `/metrics` also reports on collect
 
 `section` is `gpu`, `cpu`, `memory`, `chassis`, `process` (only with `--processes`), or `storage`. `kind` is `timeout`, `busy`, `panic`, or `error`, as in the `errors` array of [`/snapshot`](#get-snapshot). Every pair is exported from the first cycle on, at `0`.
 
-**One section hangs.** Each section gets 10 times the collection interval, at least 30 s and at most 300 s, to answer. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600) to change that. The cycle in which a driver call or vendor tool first hangs lasts that long. Later cycles skip the section and count it as `busy` until the call returns. Its series are missing from `/metrics` meanwhile, its energy counters included, and the other sections stay current. `all_smi_up` stays `1`. Energy used during an outage longer than `energy.gap_interpolate_seconds` is not counted.
+**One section hangs.** Each section gets 10 times the collection interval, at least 30 s and at most 300 s, to answer. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600) to change that. The cycle in which a driver call or vendor tool hangs lasts that long, and the other sections keep their previous values during it. Later cycles skip the section and count it as `busy` until the call returns, so the others are current again. The section's series are missing from `/metrics` meanwhile, its energy counters included. Chassis power that is only the sum of the GPUs goes with the GPU section. `all_smi_up` stays `1`. Energy used during an outage longer than `energy.gap_interpolate_seconds` is not counted.
+
+**One section is slow.** A reader that takes longer than the timeout but does return is called again in a later cycle, which then waits for the whole timeout again. The other sections can therefore repeatedly be as old as the section timeout while `all_smi_up` is `1`. `all_smi_last_collection_timestamp_seconds` shows it. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` to a lower value to shorten these waits.
 
 **No cycle completes.** Once the last cycle is older than the section timeout plus two intervals (36 s by default), `/metrics` still answers `200 OK` but contains only `all_smi_up 0`, `all_smi_build_info`, and the three families above with their last values. Prometheus then ends the device series instead of extending old readings. Everything returns with the next completed cycle.
 
@@ -127,7 +129,8 @@ count by (version) (all_smi_build_info)
 ## JSON Endpoints (Streaming + One-Shot)
 
 Alongside `/metrics`, API mode exposes two JSON endpoints that share the
-same schema as the `snapshot` subcommand (`schema: 1`).
+same schema as the `snapshot` subcommand (`schema: 1`). `timestamp` is
+when the collection of the frame started.
 
 ### `GET /snapshot`
 

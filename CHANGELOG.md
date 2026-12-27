@@ -52,10 +52,11 @@
 - Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
 - On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It waits up to 6 seconds for the first one to shut down, then logs a warning and starts from the recorded totals (#568).
 - Moving the energy WAL from `~/.cache` to a newly configured cache directory is skipped while a running all-smi on Unix uses the file (#568).
-- Fixed `all-smi api` serving frozen readings with `all_smi_up 1` when a driver call or vendor tool hangs. Each section now has a timeout, the hung one is left out of `/metrics`, `/snapshot`, and `/events` until the call returns, and the others stay current. `ALL_SMI_API_SECTION_TIMEOUT_SECS` changes the timeout (#572).
+- Fixed `all-smi api` serving frozen readings with `all_smi_up 1` when a driver call or vendor tool hangs. Each section now has a timeout, 30 seconds by default. The collection cycle that meets the hang waits for it, then the section is left out of `/metrics`, `/snapshot`, and `/events` until the call returns and the others are current again. A reader that is slower than the timeout but returns causes that wait repeatedly; `ALL_SMI_API_SECTION_TIMEOUT_SECS` shortens it (#572).
 - `all_smi_up` is `0` and `/-/ready` answers 503 when no collection cycle completes any more, not only before the first one. `/metrics` then carries no device series (#572).
 - Added `all_smi_last_collection_timestamp_seconds`, `all_smi_collection_duration_seconds`, and `all_smi_collection_section_errors_total` to `/metrics` (#572).
 - `all-smi api` exits with status 1 when its collection loop ends, so that the service manager restarts it (#572).
+- Fixed `/snapshot` requests waiting without limit, and each starting another probe of the devices, when a driver hangs before the first collection cycle. They now get 503 after about 5 seconds plus one interval (#572).
 - Fixed `all-smi api` not exiting after a shutdown signal while a driver call hangs (#572).
 - Energy used while a section gives no answer for longer than `gap_interpolate_seconds` is no longer charged at the last power reading in API mode (#572).
 - The interval of `api`, `local`, and `view` must be 1 to 3600 seconds. `--interval` rejects other values. In the config file and the environment they are moved to the nearest limit with a warning, which includes the `0` that `config init` described as adaptive: omit the key for that (#572).

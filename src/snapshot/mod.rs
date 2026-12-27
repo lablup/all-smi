@@ -48,7 +48,6 @@ pub mod serializers;
 pub use collector::{
     DefaultSnapshotCollector, SectionGate, SnapshotCollector, collect_once, collect_once_gated,
 };
-#[cfg(feature = "cli")]
 pub(crate) use collector::{ERROR_KINDS, SECTIONS};
 // Re-exports that form the public library surface (src/lib.rs re-exports them).
 pub use options::{

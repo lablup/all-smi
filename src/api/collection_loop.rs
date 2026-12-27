@@ -25,10 +25,14 @@
 //! renders the `/metrics` body once, and publishes the frame.
 //!
 //! The read phase goes through [`collect_once_gated`] (issue #572): each
-//! section has its own blocking task and a timeout, so a reader that hangs
-//! costs its section and one thread, not the loop. The section is absent from
-//! `/metrics` and the frame until the reader returns. Its last readings are
-//! not repeated, because nothing would tell them from current ones.
+//! section has its own blocking task and a timeout. A call that never returns
+//! delays one tick by that timeout and then costs its section and one thread.
+//! The section is absent from `/metrics` and the frame until the call
+//! returns. Its last readings are not repeated, because nothing would tell
+//! them from current ones.
+//!
+//! A reader that is slower than the timeout but does return delays a tick
+//! each time it is called again, and with it every other section.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -52,6 +56,7 @@ use crate::device::{
     ProcessInfo, create_chassis_reader, get_cpu_readers, get_gpu_readers, get_memory_readers,
 };
 use crate::metrics::energy::EnergyScope;
+use crate::metrics::gpu_readings::no_chassis_power;
 use crate::snapshot::{
     SectionGate, Snapshot, SnapshotCollector, SnapshotError, collect_once_gated,
 };
@@ -64,8 +69,9 @@ const SECTION_TIMEOUT_ENV: &str = "ALL_SMI_API_SECTION_TIMEOUT_SECS";
 
 /// How long one section of a tick may take.
 ///
-/// This detects a hang, not a slow reader, so it is far above the interval:
-/// a first collection on Windows can take more than 10 s.
+/// Far above the interval, because it is meant for a hang: a first collection
+/// on Windows can take more than 10 s. It is also how old the other sections
+/// can get while one is waited for.
 pub(crate) fn section_timeout(interval: Duration) -> Duration {
     let raw = std::env::var_os(SECTION_TIMEOUT_ENV);
     section_timeout_from(
@@ -219,14 +225,25 @@ pub async fn run_collection_loop(
     section_timeout: Duration,
     process_policy: ProcessPolicy,
 ) {
-    let readers =
-        match tokio::task::spawn_blocking(move || CollectionReaders::new(process_policy)).await {
-            Ok(readers) => Arc::new(readers),
-            Err(e) => {
-                tracing::error!("collection loop: building the device readers failed: {e}");
-                return;
-            }
-        };
+    let mut build = tokio::task::spawn_blocking(move || CollectionReaders::new(process_policy));
+    let built = match tokio::time::timeout(section_timeout, &mut build).await {
+        Ok(built) => built,
+        Err(_) => {
+            tracing::warn!(
+                "collection loop: building the device readers has taken more than {} s; no data \
+                 until it is done",
+                section_timeout.as_secs()
+            );
+            build.await
+        }
+    };
+    let readers = match built {
+        Ok(readers) => Arc::new(readers),
+        Err(e) => {
+            tracing::error!("collection loop: building the device readers failed: {e}");
+            return;
+        }
+    };
     run_loop_with(
         state,
         bus,
@@ -269,8 +286,8 @@ pub(crate) async fn supervise_collection_loop(
 /// makes the ticks run back to back instead of bursting to catch up. The
 /// first tick fires immediately.
 ///
-/// The tick in which a section first hangs lasts `section_timeout`. Later
-/// ones skip that section at once and keep the normal period.
+/// A tick that waits for a hung section lasts `section_timeout`. Later ones
+/// skip that section at once until the call returns.
 pub(crate) async fn run_loop_with(
     state: SharedState,
     bus: FrameBus,
@@ -284,7 +301,7 @@ pub(crate) async fn run_loop_with(
     let mut ticker = tokio::time::interval(interval.max(Duration::from_millis(1)));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-    let gate = SectionGate::new();
+    let gate = SectionGate::with_caller_logging();
     let includes = SnapshotIncludes {
         gpu: true,
         cpu: true,
@@ -300,48 +317,59 @@ pub(crate) async fn run_loop_with(
         let started = Instant::now();
         let snapshot =
             collect_once_gated(collector.clone(), &includes, section_timeout, &gate).await;
-        log_section_changes(&mut failing, &snapshot.errors);
-        publish_tick(&state, &bus, &health, started.elapsed(), snapshot).await;
+        let changes = section_changes(&mut failing, &snapshot.errors);
+        changes.recovered.iter().for_each(|c| tracing::info!("{c}"));
+        changes.failed.iter().for_each(|c| tracing::warn!("{c}"));
+        publish_tick(&state, &bus, &health, started, snapshot).await;
     }
 }
 
-/// Log a section when it starts failing and when it is back, not on every
-/// tick in between.
-fn log_section_changes(failing: &mut Vec<String>, errors: &[SnapshotError]) {
+/// Log lines for the sections that started to fail or came back since
+/// the previous tick, not one per tick in between.
+struct SectionChanges {
+    failed: Vec<String>,
+    recovered: Vec<String>,
+}
+
+/// Compare `errors` with the sections in `failing`, and update those.
+fn section_changes(failing: &mut Vec<String>, errors: &[SnapshotError]) -> SectionChanges {
+    let mut changes = SectionChanges {
+        failed: Vec::new(),
+        recovered: Vec::new(),
+    };
     failing.retain(|section| {
         let still = errors.iter().any(|e| e.section == *section);
         if !still {
-            tracing::info!("collection loop: section {section} is collected again");
+            changes.recovered.push(format!(
+                "collection loop: section {section} is collected again"
+            ));
         }
         still
     });
     for error in errors {
         if !failing.contains(&error.section) {
-            // `collect_once_gated` logs timeouts itself.
-            if error.kind != "timeout" {
-                tracing::warn!(
-                    "collection loop: section {} has no data ({}): {}",
-                    error.section,
-                    error.kind,
-                    error.message
-                );
-            }
+            changes.failed.push(format!(
+                "collection loop: section {} has no data ({}): {}",
+                error.section, error.kind, error.message
+            ));
             failing.push(error.section.clone());
         }
     }
+    changes
 }
 
 /// The async half of a tick: account energy, render `/metrics`, publish.
 ///
-/// `duration` is how long collecting `snapshot` took. A section that failed
-/// is absent from the body and the frame.
+/// `started` is when collecting `snapshot` began. A section that failed is
+/// absent from the body and the frame.
 pub(crate) async fn publish_tick(
     state: &SharedState,
     bus: &FrameBus,
     health: &CollectionHealth,
-    duration: Duration,
+    started: Instant,
     snapshot: Snapshot,
 ) {
+    let duration = started.elapsed();
     let gpus = snapshot.gpus.as_deref().unwrap_or(&[]);
     let cpus = snapshot.cpus.as_deref().unwrap_or(&[]);
     let chassis = snapshot.chassis.as_deref().unwrap_or(&[]);
@@ -355,16 +383,7 @@ pub(crate) async fn publish_tick(
         if guard.loading {
             guard.loading = false;
         }
-        for (failed, scope) in [
-            (snapshot.gpus.is_none(), EnergyScope::Gpu),
-            (snapshot.cpus.is_none(), EnergyScope::Cpu),
-            (snapshot.chassis.is_none(), EnergyScope::Chassis),
-        ] {
-            if failed {
-                let integrator = guard.energy.integrator_mut();
-                integrator.record_scope_absence(scope, Instant::now());
-            }
-        }
+        note_failed_sections(&mut guard, started, &snapshot);
         integrate_power_samples(&mut guard, gpus, cpus, chassis);
         // Before rendering, so the body reports the tick it belongs to, and
         // under the lock, so a scrape that sees the new verdict waits for
@@ -391,6 +410,34 @@ pub(crate) async fn publish_tick(
     // `publish` is non-blocking with respect to receivers — a slow
     // SSE client cannot stall this loop (see `FrameBus::publish`).
     bus.publish(snapshot).await;
+}
+
+/// Tell the energy integrator which devices gave no answer in this tick.
+///
+/// A section that timed out has been silent since the tick started, so its
+/// absence begins there. Otherwise an outage would be charged for up to the
+/// section timeout before it counts as one.
+fn note_failed_sections(state: &mut AppState, started: Instant, snapshot: &Snapshot) {
+    let now = Instant::now();
+    let integrator = state.energy.integrator_mut();
+    for error in &snapshot.errors {
+        let scopes: &[EnergyScope] = match error.section.as_str() {
+            // Chassis power is the GPU total on hosts that do not measure it.
+            "gpu" if no_chassis_power(snapshot.chassis.as_deref().unwrap_or(&[])) => {
+                &[EnergyScope::Gpu, EnergyScope::Chassis]
+            }
+            "gpu" => &[EnergyScope::Gpu],
+            "cpu" => &[EnergyScope::Cpu],
+            "chassis" => &[EnergyScope::Chassis],
+            _ => &[],
+        };
+        for scope in scopes {
+            if error.kind == "timeout" {
+                integrator.record_scope_absence(*scope, started);
+            }
+            integrator.record_scope_absence(*scope, now);
+        }
+    }
 }
 
 /// Integrate this tick's power samples into the energy accountant.

@@ -304,3 +304,50 @@ async fn the_fallback_returns_processes_under_the_server_policy() {
         assert_eq!(counters.process_collects.load(Ordering::SeqCst), 1);
     }
 }
+
+/// Issue #572: a build of the readers that hangs is not started again by the
+/// next request, holds no request longer than its limit, and is used once it
+/// is done.
+#[tokio::test]
+async fn a_hanging_collector_build_is_shared_and_bounded() {
+    let builds = Arc::new(AtomicUsize::new(0));
+    // Building blocks until `release` is dropped.
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let blocked = std::sync::Mutex::new(blocked);
+    let started = builds.clone();
+    let interval = Duration::from_millis(50);
+    let bus = FrameBus::with_collector_factory(
+        interval,
+        Arc::new(move || {
+            started.fetch_add(1, Ordering::SeqCst);
+            let _ = blocked.lock().unwrap().recv();
+            Arc::new(CountingCollector(Arc::default())) as Arc<dyn SnapshotCollector>
+        }),
+        ProcessPolicy::default(),
+    );
+    let waits = (0..3).map(|_| bus.fallback().collector(Duration::from_millis(100)));
+    for waited in futures_util::future::join_all(waits).await {
+        let err = waited.err().expect("the build is still running");
+        assert!(err.contains("taking longer than 100 ms"), "{err}");
+    }
+
+    // A dropped request leaves the build alone.
+    let filter = SectionFilter::default_http();
+    let dropped = tokio::time::timeout(4 * interval, resolve_snapshot(&bus, &filter)).await;
+    assert!(dropped.is_err(), "the request waits for the build");
+
+    // A frame that arrives during the wait is served.
+    let resolver = {
+        let bus = bus.clone();
+        tokio::spawn(async move { resolve_snapshot(&bus, &SectionFilter::default_http()).await })
+    };
+    tokio::time::sleep(4 * interval).await;
+    bus.publish(published("from-the-loop")).await;
+    let resolved = resolver.await.expect("task").expect("resolved");
+    assert!(matches!(resolved, Resolved::Frame(_)));
+
+    drop(release);
+    let built = bus.fallback().collector(Duration::from_secs(20)).await;
+    assert_eq!(built.expect("built").hostname(), "fallback");
+    assert_eq!(builds.load(Ordering::SeqCst), 1, "one build for all");
+}

@@ -158,12 +158,23 @@ pub(crate) const ERROR_KINDS: [&str; 4] = ["timeout", "busy", "panic", "error"];
 #[derive(Clone, Debug, Default)]
 pub struct SectionGate {
     in_flight: [Arc<AtomicBool>; 6],
+    /// The caller logs failed sections from the returned errors.
+    caller_logs: bool,
 }
 
 impl SectionGate {
     /// A gate with no section in flight.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A gate for a caller that logs when a section starts and stops
+    /// failing. [`collect_once_gated`] then does not log each timeout.
+    pub(crate) fn with_caller_logging() -> Self {
+        Self {
+            caller_logs: true,
+            ..Self::default()
+        }
     }
 }
 
@@ -275,12 +286,14 @@ pub async fn collect_once_gated<C: SnapshotCollector + ?Sized + 'static>(
                     // one-shot CLI entrypoint in `src/main.rs` bounds the
                     // blast radius with a dedicated runtime with
                     // `max_blocking_threads(32)`.
-                    tracing::warn!(
-                        section = *name,
-                        timeout_ms = per_reader_timeout.as_millis() as u64,
-                        "snapshot reader timed out; the blocking worker cannot be cancelled \
-                         and will continue until the reader returns"
-                    );
+                    if !gate.caller_logs {
+                        tracing::warn!(
+                            section = *name,
+                            timeout_ms = per_reader_timeout.as_millis() as u64,
+                            "snapshot reader timed out; the blocking worker cannot be cancelled \
+                             and will continue until the reader returns"
+                        );
+                    }
                     SectionOutcome::Timeout
                 }
             }

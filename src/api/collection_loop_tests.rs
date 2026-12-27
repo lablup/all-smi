@@ -25,8 +25,8 @@ use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 
 use super::{
-    CollectionReaders, integrate_power_samples, publish_tick, run_loop_with, section_timeout_from,
-    supervise_collection_loop,
+    CollectionReaders, integrate_power_samples, publish_tick, run_loop_with, section_changes,
+    section_timeout_from, supervise_collection_loop,
 };
 use crate::api::FrameBus;
 use crate::api::collection_health::{CollectionHealth, Readiness};
@@ -42,7 +42,7 @@ use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, GpuInfo, GpuReader, MemoryInfo, ProcessInfo,
 };
 use crate::metrics::energy::{EnergyAccountant, EnergyKey};
-use crate::snapshot::{Snapshot, SnapshotCollector};
+use crate::snapshot::{Snapshot, SnapshotCollector, SnapshotError};
 use crate::storage::disk_cache::DiskCache;
 use crate::storage::info::StorageInfo;
 
@@ -457,7 +457,7 @@ fn the_section_timeout_follows_the_interval_unless_it_is_set() {
 fn without_gpus() -> Snapshot {
     Snapshot {
         gpus: None,
-        errors: vec![crate::snapshot::SnapshotError {
+        errors: vec![SnapshotError {
             section: "gpu".to_string(),
             kind: "busy".to_string(),
             message: String::new(),
@@ -480,12 +480,26 @@ async fn a_failed_section_does_not_advance_energy() {
             .energy
             .integrator_mut()
             .seed_lifetime(key.clone(), 500.0);
-        let cpu = EnergyKey::cpu("node-1");
-        state.energy.integrator_mut().seed_lifetime(cpu, 70.0);
+        for key in [EnergyKey::cpu("node-1"), EnergyKey::chassis("node-1")] {
+            state.energy.integrator_mut().seed_lifetime(key, 500.0);
+        }
     }
+    // A chassis whose power is the GPU total, as the collection fills it.
+    let chassis = |total_power_watts| {
+        Some(vec![ChassisInfo {
+            hostname: "node-1".to_string(),
+            total_power_watts,
+            ..Default::default()
+        }])
+    };
     let with_gpu = || Snapshot {
         gpus: Some(vec![gpu(60.0)]),
+        chassis: chassis(Some(60.0)),
         ..collected()
+    };
+    let without_gpus = || Snapshot {
+        chassis: chassis(None),
+        ..without_gpus()
     };
     // Two ticks without an answer, further apart than the gap threshold.
     for (snapshot, exported) in [
@@ -494,14 +508,92 @@ async fn a_failed_section_does_not_advance_energy() {
         (without_gpus(), false),
         (with_gpu(), true),
     ] {
-        publish_tick(&state, &bus, &health, Duration::ZERO, snapshot).await;
-        let joules = state.read().await.energy.integrator().lifetime_joules(&key);
-        assert_eq!(joules, 500.0);
+        publish_tick(&state, &bus, &health, Instant::now(), snapshot).await;
+        for key in [&key, &EnergyKey::chassis("node-1")] {
+            let joules = state.read().await.energy.integrator().lifetime_joules(key);
+            assert_eq!(joules, 500.0, "{key:?}");
+        }
         let body = body_text(&state, &health).await;
         assert_eq!(body.contains("scope=\"gpu\""), exported, "{body}");
+        assert_eq!(body.contains("scope=\"chassis\""), exported, "{body}");
         assert!(body.contains("scope=\"cpu\""), "{body}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// Issue #572: a section that timed out was silent for the whole tick, so an
+/// outage that only that tick saw is not charged either.
+#[tokio::test]
+async fn the_tick_that_timed_out_is_part_of_the_outage() {
+    let state = shared_state();
+    state.write().await.energy = EnergyAccountant::new(Duration::from_millis(1));
+    let (health, bus) = (
+        health(),
+        FrameBus::new(Duration::from_secs(3), ProcessPolicy::default()),
+    );
+    let chassis = |total_power_watts| {
+        Some(vec![ChassisInfo {
+            hostname: "node-1".to_string(),
+            total_power_watts,
+            ..Default::default()
+        }])
+    };
+    let good = || Snapshot {
+        gpus: Some(vec![gpu(60.0)]),
+        chassis: chassis(Some(60.0)),
+        ..collected()
+    };
+    let mut timed_out = Snapshot {
+        chassis: chassis(None),
+        ..without_gpus()
+    };
+    timed_out.errors[0].kind = "timeout".to_string();
+
+    publish_tick(&state, &bus, &health, Instant::now(), good()).await;
+    let started = Instant::now();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    publish_tick(&state, &bus, &health, started, timed_out).await;
+    publish_tick(&state, &bus, &health, Instant::now(), good()).await;
+    let state = state.read().await;
+    for key in [
+        EnergyKey::gpu("node-1", "GPU-A"),
+        EnergyKey::chassis("node-1"),
+    ] {
+        assert!(state.energy.integrator().has_samples(&key));
+        assert_eq!(
+            state.energy.integrator().lifetime_joules(&key),
+            0.0,
+            "{key:?}"
+        );
+    }
+}
+
+/// Issue #572: a reader that times out again and again is logged when that
+/// starts and when it ends.
+#[test]
+fn a_failing_section_is_logged_when_it_starts_and_ends() {
+    let failed = |kind: &str| SnapshotError {
+        section: "gpu".to_string(),
+        kind: kind.to_string(),
+        message: "why".to_string(),
+    };
+    let mut failing = Vec::new();
+    let first = section_changes(&mut failing, &[failed("timeout")]);
+    assert_eq!(
+        first.failed,
+        ["collection loop: section gpu has no data (timeout): why"]
+    );
+    assert!(first.recovered.is_empty());
+    for kind in ["busy", "timeout", "timeout"] {
+        let next = section_changes(&mut failing, &[failed(kind)]);
+        assert!(next.failed.is_empty() && next.recovered.is_empty());
+    }
+    let last = section_changes(&mut failing, &[]);
+    assert!(last.failed.is_empty());
+    assert_eq!(
+        last.recovered,
+        ["collection loop: section gpu is collected again"]
+    );
 }
 
 /// Issue #572: devices of a section that gives no answer are not idle.
@@ -514,7 +606,7 @@ async fn a_failed_section_does_not_evict_its_devices() {
     for (snapshot, left) in [(without_gpus(), EVICT_PRESSURE), (collected(), 0)] {
         let state = shared_state();
         state.write().await.fill_energy_with_idle_devices();
-        publish_tick(&state, &bus, &health(), Duration::ZERO, snapshot).await;
+        publish_tick(&state, &bus, &health(), Instant::now(), snapshot).await;
         let state = state.read().await;
         assert_eq!(state.energy.integrator().iter_stats().count(), left);
     }
@@ -539,7 +631,7 @@ async fn metrics_body_is_rendered_once_per_tick_not_per_scrape() {
     );
 
     let renders_before = RENDER_COUNT.with(|count| count.get());
-    publish_tick(&state, &bus, &health, Duration::ZERO, collected()).await;
+    publish_tick(&state, &bus, &health, Instant::now(), collected()).await;
     let first = body_of(&state, &health).await;
     let second = body_of(&state, &health).await;
     let renders = RENDER_COUNT.with(|count| count.get()) - renders_before;

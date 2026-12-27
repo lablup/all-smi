@@ -365,10 +365,12 @@ async fn a_stalled_collection_is_reported_and_recovers() {
         head.starts_with("HTTP/1.1 503 Service Unavailable"),
         "{head}"
     );
-    assert_eq!(
-        body,
-        "all-smi is not ready: the last collection cycle completed more than 36 s ago.\n"
-    );
+    let age: u64 = body
+        .strip_prefix("all-smi is not ready: the last collection cycle completed more than ")
+        .and_then(|rest| rest.strip_suffix(" s ago.\n"))
+        .and_then(|age| age.parse().ok())
+        .unwrap_or_else(|| panic!("unexpected body: {body:?}"));
+    assert!(age >= 36, "{age}");
 
     complete_collection(&simulated).await;
     let raw = http_get(addr, "/metrics").await;

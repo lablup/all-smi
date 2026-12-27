@@ -37,6 +37,7 @@ use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
 use crate::metrics::energy::{EnergyScope, PowerIntegrator};
+use crate::metrics::gpu_readings::no_chassis_power;
 use crate::storage::info::StorageInfo;
 use crate::utils::RuntimeEnvironment;
 
@@ -191,14 +192,18 @@ pub fn render_prometheus_exposition(inputs: &MetricsRenderInputs<'_>) -> String 
     if let Some(integrator) = inputs.energy_integrator {
         // A counter that stands still because its section failed would read
         // as "no power drawn", so it goes with the section's other series.
+        // Chassis power that is the GPU total goes with the GPUs.
+        let failed = |section| inputs.collection.is_some_and(|c| c.section_failed(section));
         let failed = [
-            ("gpu", EnergyScope::Gpu),
-            ("cpu", EnergyScope::Cpu),
-            ("chassis", EnergyScope::Chassis),
+            (EnergyScope::Gpu, failed("gpu")),
+            (EnergyScope::Cpu, failed("cpu")),
+            (
+                EnergyScope::Chassis,
+                failed("chassis") || (failed("gpu") && no_chassis_power(inputs.chassis_info)),
+            ),
         ]
         .into_iter()
-        .filter(|(section, _)| inputs.collection.is_some_and(|c| c.section_failed(section)))
-        .map(|(_, scope)| scope)
+        .filter_map(|(scope, failed)| failed.then_some(scope))
         .collect();
         let energy_exporter =
             EnergyMetricExporter::new(integrator, inputs.gpu_info).without_scopes(failed);
