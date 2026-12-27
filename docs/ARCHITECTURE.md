@@ -895,6 +895,7 @@ See the [service guide](services.md) for installation and operating procedures. 
 
 ### TUI input and export safeguards
 
+- External strings are sanitized once, where they enter all-smi, by `src/parsing/sanitize.rs`: local process and storage rows in `LocalCollector::update_state`, SSH device rows in `exec_and_parse`, replay frames and header hosts in `Replayer::classify_line`, connection errors in `ConnectionStatus::mark_failure`, and Prometheus labels in the label parser. The differential renderer passes escape sequences through for the renderers' own colors, so a new ingest path must call the sanitizer itself.
 - Webhook clients do not follow redirects. This prevents redirect-based pivots, not direct requests to a configured internal address; the operator still controls the destination.
 - The interactive filter buffer is capped at 512 characters and the lexer at 16 KiB. These bounds limit parse work on pasted or programmatically supplied input.
 - Users-tab exports reject symlinks at the cache-directory and output-file paths. Unix files are owner-only (`0600`); Windows uses exclusive sharing.

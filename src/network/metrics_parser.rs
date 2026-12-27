@@ -26,6 +26,9 @@ use crate::storage::info::StorageInfo;
 
 use super::prometheus_labels::Labels;
 use crate::parsing::prometheus::split_prometheus_line;
+use crate::parsing::sanitize::{
+    MAX_CPU_CORES, MAX_CPU_TIERS, MAX_NVLINK_PER_GPU, is_terminal_unsafe,
+};
 
 #[path = "metrics_parse_accumulator.rs"]
 mod accumulator;
@@ -578,7 +581,7 @@ impl MetricsParser {
                     let trimmed = version.trim();
                     if !trimmed.is_empty()
                         && trimmed.len() <= MAX_GSP_VERSION_LEN
-                        && trimmed.chars().all(|c| !c.is_control())
+                        && !trimmed.chars().any(is_terminal_unsafe)
                     {
                         gpu_info.gsp_firmware_version = Some(trimmed.to_string());
                     }
@@ -1100,16 +1103,6 @@ fn saturating_i32(value: f64) -> Option<i32> {
     Some(value as i32)
 }
 
-/// Maximum CPU core_id accepted from a remote scrape. No real system
-/// exposes more than a few hundred cores; 1024 provides generous headroom
-/// while preventing OOM from a malicious upstream sending core_id=4294967295.
-const MAX_CPU_CORES: usize = 1024;
-
-/// Maximum CPU tiers accepted per CPU from a remote scrape. The canonical
-/// vocabulary has few entries; 64 is far beyond any real machine and safely
-/// inside `u8`, so the resolved `tier_index` can never overflow.
-const MAX_CPU_TIERS: usize = 64;
-
 /// Per-scrape accumulator for the tier families and the per-core `cpu_tier`
 /// label (issue #473).
 ///
@@ -1266,11 +1259,6 @@ impl CpuTierParseState {
         }
     }
 }
-
-/// Maximum NvLinks per GPU accepted from a remote scrape. Current NVIDIA
-/// hardware caps at 18 physical links; 32 leaves headroom for future
-/// generations while still rejecting absurd input.
-pub(crate) const MAX_NVLINK_PER_GPU: u32 = 32;
 
 /// Maximum per-link bandwidth in MB/s accepted from a remote scrape.
 /// NvLink 5 is ~900 GB/s per direction on H200/B200 boards (≈900 000

@@ -898,4 +898,53 @@ mod tests {
             "write_memory_size throughput too slow: {elapsed:?}"
         );
     }
+
+    // -----------------------------------------------------------------------
+    // External strings (issue #564)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn sanitized_rows_render_one_line_each_without_foreign_escapes() {
+        use crate::parsing::sanitize::sanitize_process;
+        use crate::snapshot::options::sanitize_tests::{populated_snapshot, tainted_snapshot_json};
+        use crate::ui::text::assert_only_renderer_escapes;
+
+        let render = |processes: &[ProcessInfo]| {
+            let mut out = Vec::new();
+            print_process_info(
+                &mut out,
+                processes,
+                0,
+                0,
+                20,
+                200,
+                0,
+                "alice",
+                &crate::app_state::SortCriteria::Pid,
+                &crate::app_state::SortDirection::Ascending,
+            );
+            String::from_utf8(out).unwrap()
+        };
+
+        // Row 0 is drawn as the selected row and row 1 column by column.
+        let clean = populated_snapshot().processes.unwrap().remove(0);
+        let tainted: crate::snapshot::Snapshot =
+            serde_json::from_value(tainted_snapshot_json()).unwrap();
+        let mut rows = vec![tainted.processes.unwrap().remove(0); 2];
+        let raw = render(&rows);
+        assert!(std::panic::catch_unwind(|| assert_only_renderer_escapes(&raw)).is_err());
+
+        rows.iter_mut().for_each(sanitize_process);
+        let frame = render(&rows);
+        assert_only_renderer_escapes(&frame);
+        assert_eq!(frame.matches("4242").count(), 2);
+        // Same line and escape counts as rows that were clean to begin with,
+        // so every escape in the frame is the renderer's own.
+        let expected = render(&[clean.clone(), clean]);
+        assert_eq!(frame.lines().count(), expected.lines().count());
+        assert_eq!(
+            frame.matches('\x1b').count(),
+            expected.matches('\x1b').count()
+        );
+    }
 }

@@ -1,0 +1,7 @@
+# Paths that decide what a release contains and how it is signed.
+/.github/                   @inureyes
+/debian/                    @inureyes
+/scripts/sign-windows.ps1   @inureyes
+/build.rs                   @inureyes
+/Cargo.toml                 @inureyes
+/Cargo.lock                 @inureyes

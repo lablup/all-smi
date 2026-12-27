@@ -137,9 +137,9 @@ jobs:
           echo "RUSTUP_HOME=C:\.rustup" >> $env:GITHUB_ENV
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
 
       # What this host actually is, recorded once per run. Issues #370,
       # #377 and #378 all need specific hardware (two or more AMD GPUs, an

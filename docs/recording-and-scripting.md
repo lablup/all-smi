@@ -128,7 +128,9 @@ operator can filter the visible GPUs mid-playback.
 
 Playback follows the recorded frame timestamps divided by the speed setting, so a recording made at `--interval 5` advances one frame every 5 seconds at `1.0x`. At the end of the recording playback pauses on the last frame, or restarts from the first frame when loop is on. The elapsed time in the status bar counts from the first frame and stays correct after seeks.
 
-For the complete option list, run `all-smi record --help` and `all-smi view --help`. Compression follows `--compress`, then `record.compress` (default `zstd`), not just the output suffix. Match the suffix to the selected codec because replay detects compression from the filename. Rotation limits count uncompressed bytes.
+For the complete option list, run `all-smi record --help` and `all-smi view --help`. Compression follows `--compress`, then `record.compress` (default `zstd`), not just the output suffix. Match the suffix to the selected codec because replay detects compression from the filename. Rotation limits count uncompressed bytes. With `--max-files 1` a rollover removes the active file and starts it again, so only the frames since the last rollover are kept.
+
+`record` flushes the output about every 5 seconds, whenever a frame is written. If the process is killed, the file keeps everything up to the last flush, and `view --replay` plays a compressed recording that was cut off this way up to its last complete frame, then shows a notice. The flush does not force the data to disk, so a power loss can cost more.
 
 The default output is `<cache>/all-smi/records/all-smi-record.ndjson.zst`; override it with `record.output_dir` or `--output`. See [cache paths](configuration.md#cache-paths). Local recording and snapshots use the snapshot collection path; available fields can differ from live local mode. Replay cannot reconstruct fields that were not captured.
 
@@ -152,3 +154,9 @@ disabled:
 - **Replay — hosts list cap.** A replay header advertising more than 1024 host
   entries is truncated to 1024 at parse time so the TUI tab row cannot be
   overwhelmed by a hostile recording.
+- **Replay: row caps.** Each frame keeps at most 50,000 processes and 65,536
+  rows of each other type.
+- **Replay: text cleanup.** Terminal control characters, bidirectional
+  overrides, and zero-width characters are removed from recorded strings (tabs
+  and line breaks become spaces). Command lines are cut at 4096 bytes and other
+  strings at 1024. The recording itself is not changed.

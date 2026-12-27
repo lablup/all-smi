@@ -1,0 +1,10 @@
+# The toolchain CI and release builds use. An exact version, so clippy and the
+# compiler change only when this file does. See "Updating the Rust toolchain"
+# in DEVELOPERS.md for how to bump it.
+#
+# Launchpad builders use the distribution's cargo and ignore this file, and
+# launchpad_ppa.yml overrides it with RUSTUP_TOOLCHAIN while vendoring.
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
