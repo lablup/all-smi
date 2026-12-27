@@ -172,3 +172,37 @@ async fn recorded_strings_reach_the_terminal_without_control_characters() {
         assert_only_renderer_escapes(&frame);
     }
 }
+
+/// A recording whose recorder was killed ends like any other, and the
+/// operator is told that it is incomplete.
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_cut_off_recording_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("three.ndjson");
+    write_fixture(&plain);
+    let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 3).unwrap();
+    encoder.write_all(&std::fs::read(&plain).unwrap()).unwrap();
+    encoder.flush().unwrap();
+    let cut_off = encoder.get_ref().clone();
+    let complete = encoder.finish().unwrap();
+
+    for (bytes, reported) in [(cut_off, true), (complete, false)] {
+        let path = dir.path().join("three.ndjson.zst");
+        std::fs::write(&path, bytes).unwrap();
+        let mut app = AppState::new();
+        app.replay = Some(initial_replay_state(1.0, false));
+        let state = Arc::new(Mutex::new(app));
+        let mut driver = ReplayDriver::open(path).unwrap();
+        for _ in 0..60 {
+            driver.tick(state.clone()).await.unwrap();
+            tokio::time::advance(TICK).await;
+        }
+
+        let state = state.lock().await;
+        let replay = state.replay.as_ref().unwrap();
+        assert!(replay.at_eof && replay.paused);
+        assert_eq!(replay.current_seq, 2);
+        let message = state.notifications.get_current_message();
+        assert_eq!(message.is_some_and(|m| m.contains("cut off")), reported);
+    }
+}

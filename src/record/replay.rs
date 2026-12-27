@@ -38,12 +38,15 @@
 //! Schema mismatches (`schema != 1`) raise [`ReplayError::UnsupportedSchema`]
 //! exactly once per file; partial/corrupted tail lines are logged and
 //! skipped so an operator who killed `record` mid-frame still gets the
-//! usable portion of the stream.
+//! usable portion of the stream. The same holds for a `.zst` or `.gz` file
+//! that ends without its trailer.
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use flate2::read::GzDecoder;
@@ -167,6 +170,8 @@ pub struct Replayer {
     path: PathBuf,
     header: Option<ReplayHeader>,
     reader: BufReader<Box<dyn Read + Send>>,
+    /// Set once a reader has found that the compressed stream has no trailer.
+    cut_off: Arc<AtomicBool>,
     /// Ring buffer of the most-recently-read data frames. `VecDeque` gives
     /// us O(1) `pop_front` for eviction instead of the O(N) `Vec::remove(0)`
     /// it replaced — which mattered because the eviction fires on *every*
@@ -214,8 +219,13 @@ impl Replayer {
     /// Open `path`, detect compression from the extension, parse the
     /// header (if any), and return a fresh cursor positioned before the
     /// first data frame. Call `next()` once to materialise frame 0.
+    ///
+    /// Fails with [`ReplayError::Empty`] when the file has neither a header
+    /// nor a data frame, such as one whose recorder was killed before its
+    /// first flush.
     pub fn open(path: &Path) -> Result<Self, ReplayError> {
-        let reader = open_reader(path).map_err(|e| ReplayError::Open {
+        let cut_off = Arc::new(AtomicBool::new(false));
+        let reader = open_reader(path, &cut_off).map_err(|e| ReplayError::Open {
             path: path.to_path_buf(),
             source: e,
         })?;
@@ -223,6 +233,7 @@ impl Replayer {
             path: path.to_path_buf(),
             header: None,
             reader,
+            cut_off,
             cache: VecDeque::new(),
             cursor: None,
             first_ts: None,
@@ -234,6 +245,9 @@ impl Replayer {
         // Peek first line for a possible header. We do this lazily: if the
         // first line is a data frame we push it into the cache instead.
         this.prime()?;
+        if this.header.is_none() && this.current().is_none() {
+            return Err(ReplayError::Empty(path.to_path_buf()));
+        }
         Ok(this)
     }
 
@@ -786,6 +800,13 @@ impl Replayer {
         self.eof
     }
 
+    /// Whether the recording was found to stop without the end of its
+    /// compressed stream, because the recorder was killed or the file was not
+    /// copied completely. Known once the end has been read.
+    pub fn is_cut_off(&self) -> bool {
+        self.cut_off.load(Ordering::Relaxed)
+    }
+
     /// Duration from frame 0 to the currently-displayed frame.
     pub fn elapsed(&self) -> Option<Duration> {
         let cur = self.current()?;
@@ -799,7 +820,7 @@ impl Replayer {
 
     /// Re-open the file and scan forward until we land on `target_seq`.
     fn rewind_and_seek_to(&mut self, target_seq: u64) -> Result<(), ReplayError> {
-        let reader = open_reader(&self.path).map_err(|e| ReplayError::Open {
+        let reader = open_reader(&self.path, &self.cut_off).map_err(|e| ReplayError::Open {
             path: self.path.clone(),
             source: e,
         })?;
@@ -1041,8 +1062,12 @@ thread_local! {
     pub(crate) static FILE_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Pick the right decoder for a file based on its extension.
-fn open_reader(path: &Path) -> io::Result<BufReader<Box<dyn Read + Send>>> {
+/// Pick the right decoder for a file based on its extension. The reader sets
+/// `cut_off` if the compressed stream turns out to have no trailer.
+fn open_reader(
+    path: &Path,
+    cut_off: &Arc<AtomicBool>,
+) -> io::Result<BufReader<Box<dyn Read + Send>>> {
     #[cfg(test)]
     FILE_OPENS.with(|count| count.set(count.get() + 1));
     let file = File::open(path)?;
@@ -1059,12 +1084,50 @@ fn open_reader(path: &Path) -> io::Result<BufReader<Box<dyn Read + Send>>> {
             // file with a clean error instead of attempting to honour an
             // unreasonable memory request.
             dec.window_log_max(ZSTD_WINDOW_LOG_MAX)?;
-            Box::new(dec)
+            Box::new(CutOffTailAsEof::new(dec, cut_off))
         }
-        Some("gz") => Box::new(GzDecoder::new(file)),
+        Some("gz") => Box::new(CutOffTailAsEof::new(GzDecoder::new(file), cut_off)),
         _ => Box::new(file),
     };
     Ok(BufReader::with_capacity(64 * 1024, boxed))
+}
+
+/// A decoder whose stream may stop without its trailer.
+///
+/// A recorder that was killed never writes the end of the zstd frame or gzip
+/// member, and the decoder reports that as `UnexpectedEof` after it has
+/// returned everything before it. That is the end of such a recording, not a
+/// read error. Other errors, such as corrupt data, are passed on.
+struct CutOffTailAsEof<R> {
+    decoder: R,
+    ended: bool,
+    cut_off: Arc<AtomicBool>,
+}
+
+impl<R> CutOffTailAsEof<R> {
+    fn new(decoder: R, cut_off: &Arc<AtomicBool>) -> Self {
+        Self {
+            decoder,
+            ended: false,
+            cut_off: Arc::clone(cut_off),
+        }
+    }
+}
+
+impl<R: Read> Read for CutOffTailAsEof<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ended {
+            return Ok(0);
+        }
+        match self.decoder.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                self.ended = true;
+                self.cut_off.store(true, Ordering::Relaxed);
+                Ok(0)
+            }
+            result => result,
+        }
+    }
 }
 
 /// Consume one line from `reader`, bounded by [`MAX_LINE_BYTES`].
@@ -1304,6 +1367,91 @@ mod tests {
         }
         let r = Replayer::open(&path).unwrap();
         assert!(r.current().is_some(), "zstd stream primes frame 0");
+    }
+
+    /// A recorder that was killed leaves a compressed stream without its
+    /// trailer. Every frame it flushed plays, then the recording ends.
+    /// Unix only: the file is copied while the writer still holds it.
+    #[cfg(unix)]
+    #[test]
+    fn replayer_plays_frames_before_an_unterminated_compressed_tail() {
+        use crate::record::writer::{Codec, RotatingWriter};
+        for (codec, name) in [(Codec::Zstd, "live.zst"), (Codec::Gzip, "live.gz")] {
+            let dir = tempfile::tempdir().unwrap();
+            let live = dir.path().join(name);
+            let copy = dir.path().join(format!("killed-{name}"));
+            let mut w = RotatingWriter::new(&live, codec, 0, 1)
+                .unwrap()
+                .with_flush_interval(Duration::ZERO);
+            for i in 0..5 {
+                let line = format!(
+                    "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:00:{i:02}Z\",\"hostname\":\"a\",\"gpus\":[]}}\n"
+                );
+                w.write_line(line.as_bytes()).unwrap();
+            }
+            std::fs::copy(&live, &copy).unwrap();
+            assert_eq!(playable_frames(&copy), 5, "{codec:?}");
+
+            // Wherever the file stops, what is before that point plays.
+            let bytes = std::fs::read(&copy).unwrap();
+            let mut last = 0;
+            for len in 0..=bytes.len() {
+                std::fs::write(&copy, &bytes[..len]).unwrap();
+                let frames = playable_frames(&copy);
+                assert!(frames >= last, "{codec:?} cut at {len}");
+                last = frames;
+            }
+            assert_eq!(last, 5, "{codec:?}");
+        }
+    }
+
+    /// Play `path` to its end and count the data frames.
+    #[cfg(unix)]
+    fn playable_frames(path: &Path) -> usize {
+        let mut r = match Replayer::open(path) {
+            Err(ReplayError::Empty(_)) => return 0,
+            result => result.expect("a cut-off recording opens"),
+        };
+        let mut frames = usize::from(r.current().is_some());
+        while r.next().expect("a cut-off tail is not an error").is_some() {
+            frames += 1;
+        }
+        assert!(r.at_eof());
+        assert!(r.is_cut_off());
+        frames
+    }
+
+    #[test]
+    fn replayer_rejects_a_recording_without_header_and_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["empty.ndjson", "empty.ndjson.zst", "empty.ndjson.gz"] {
+            let path = dir.path().join(name);
+            File::create(&path).unwrap();
+            assert!(
+                matches!(Replayer::open(&path), Err(ReplayError::Empty(_))),
+                "{name}"
+            );
+        }
+
+        // A header alone is a recording: a remote one may have no frames.
+        let path = dir.path().join("header.ndjson");
+        std::fs::write(&path, "{\"schema\":1,\"header\":true,\"hosts\":[\"a\"]}\n").unwrap();
+        let r = Replayer::open(&path).unwrap();
+        assert!(r.header().is_some() && r.current().is_none());
+        assert!(!r.is_cut_off());
+    }
+
+    #[test]
+    fn replayer_still_reports_corrupt_compressed_data() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["bad.ndjson.zst", "bad.ndjson.gz"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [b'x'; 64]).unwrap();
+            assert!(
+                matches!(Replayer::open(&path), Err(ReplayError::Io(_))),
+                "{name}"
+            );
+        }
     }
 
     /// Regression guard for the index-frame fast-path off-by-one: when the
