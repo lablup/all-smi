@@ -8,6 +8,7 @@
 - `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
 - Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
+- `known_hosts` host names now match without regard to case, `--ssh-known-hosts` expands a leading `~`, and a dangling symlink at that path is refused on every platform (#561).
 
 ## v0.31.3 (2026/12/27)
 

@@ -129,10 +129,13 @@ Security notes:
 
 `yes` and `accept-new` read the `known_hosts` file as follows:
 
-- Plain, `[host]:port`, comma-separated, and hashed (`HashKnownHosts yes`) entries are matched against the target. Plain host names must match the target exactly, including case. New entries are written in plain form.
-- A key on an `@revoked` line is rejected even if another line trusts it. A revocation whose host field contains a wildcard or a negation (`*`, `?`, `!`), or a hash all-smi cannot read, applies to every host.
-- `@cert-authority` lines, and wildcard or negated host patterns on other lines, are not evaluated. A host covered only by such a line counts as unknown.
+- Plain, `[host]:port`, comma-separated, and hashed (`HashKnownHosts yes`) entries are matched against the target. Host names are compared without regard to case. New entries are written in plain form.
+- A key on an `@revoked` line is rejected even if another line trusts it. An `@revoked` line whose key cannot be parsed only blocks first use, so correct it. A revocation whose host field contains a wildcard or a negation (`*`, `?`, `!`), or a hash all-smi cannot read, applies to every host.
+- `@cert-authority` lines, and wildcard or negated host patterns on other lines, are not evaluated. A host covered only by such a line counts as unknown. Only the one file is read, not the system-wide `/etc/ssh/ssh_known_hosts`.
 - `accept-new` refuses to add a host while the file has entries that might cover it but cannot be evaluated: a malformed or unknown host hash, or a matching line whose key cannot be parsed. Correct or remove the entry, or add the host with `ssh`.
+- The server's Ed25519 key is preferred, whatever types the file holds. A host saved only with another key type is therefore rejected as changed if it also has an Ed25519 key: add that key to the file.
+
+A rejected host shows `host-key-rejected`. The message is the same for an unknown, changed, or revoked key and for entries that cannot be evaluated.
 
 ## Interactive UI
 - **Enhanced Controls:**

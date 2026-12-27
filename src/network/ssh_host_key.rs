@@ -151,6 +151,9 @@ impl HostKeyVerifier for StrictVerifier {
 pub struct AcceptNewVerifier {
     pub known_hosts_path: PathBuf,
     memory_cache: Mutex<HashSet<MemoryCacheKey>>,
+    /// Held while a first sighting is decided and recorded, so that
+    /// concurrent connects to one host cannot each accept a different key.
+    first_sighting: Mutex<()>,
 }
 
 /// `(host, port, openssh-fingerprint)`. Comparing by fingerprint rather
@@ -163,12 +166,40 @@ impl AcceptNewVerifier {
         Self {
             known_hosts_path,
             memory_cache: Mutex::new(HashSet::new()),
+            first_sighting: Mutex::new(()),
+        }
+    }
+
+    /// The file's verdict on `key`, or `None` when it says nothing about
+    /// the host. An unreadable file rejects.
+    fn decide_from_file(
+        &self,
+        host: &str,
+        port: u16,
+        key: &ssh_key::PublicKey,
+    ) -> Result<Option<bool>, SshClientError> {
+        let known = match known_hosts_lookup(&self.known_hosts_path, host, port) {
+            Ok(k) => k,
+            Err(e) => {
+                tracing::warn!(
+                    host = host,
+                    port = port,
+                    error = %e,
+                    "accept-new: could not read known_hosts, refusing"
+                );
+                return Ok(Some(false));
+            }
+        };
+        match judge(&known, key) {
+            Judgement::Trusted => Ok(Some(true)),
+            Judgement::Rejected(reason) => reject(host, port, reason).map(Some),
+            Judgement::UnknownHost => Ok(None),
         }
     }
 
     fn memory_cache_key(host: &str, port: u16, key: &ssh_key::PublicKey) -> MemoryCacheKey {
         (
-            host.to_string(),
+            host.to_ascii_lowercase(),
             port,
             key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
         )
@@ -184,11 +215,13 @@ impl AcceptNewVerifier {
 
     fn memory_cache_any_for(&self, host: &str, port: u16) -> bool {
         match self.memory_cache.lock() {
-            Ok(guard) => guard.iter().any(|(h, p, _)| h == host && *p == port),
+            Ok(guard) => guard
+                .iter()
+                .any(|(h, p, _)| h.eq_ignore_ascii_case(host) && *p == port),
             Err(poisoned) => poisoned
                 .into_inner()
                 .iter()
-                .any(|(h, p, _)| h == host && *p == port),
+                .any(|(h, p, _)| h.eq_ignore_ascii_case(host) && *p == port),
         }
     }
 
@@ -213,26 +246,20 @@ impl HostKeyVerifier for AcceptNewVerifier {
         port: u16,
         key: &ssh_key::PublicKey,
     ) -> Result<bool, SshClientError> {
-        let known = match known_hosts_lookup(&self.known_hosts_path, host, port) {
-            Ok(k) => k,
-            Err(e) => {
-                tracing::warn!(
-                    host = host,
-                    port = port,
-                    error = %e,
-                    "accept-new: could not read known_hosts, refusing"
-                );
-                return Ok(false);
-            }
-        };
-        match judge(&known, key) {
-            Judgement::Trusted => return Ok(true),
-            Judgement::Rejected(reason) => return reject(host, port, reason),
-            Judgement::UnknownHost => {}
+        if let Some(accepted) = self.decide_from_file(host, port, key)? {
+            return Ok(accepted);
         }
-        // The file does not know the host. A previous connect in this
-        // process may have accepted a key it could not persist: only that
-        // key is accepted then.
+        // The file does not know the host. Another connect to it may be at
+        // this point too, so read the file again under the lock.
+        let _guard = self
+            .first_sighting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(accepted) = self.decide_from_file(host, port, key)? {
+            return Ok(accepted);
+        }
+        // A previous connect in this process may have accepted a key it
+        // could not persist: only that key is accepted then.
         if self.memory_cache_any_for(host, port) {
             if self.memory_cache_contains(host, port, key) {
                 return Ok(true);
@@ -262,12 +289,21 @@ pub fn build_verifier(
     policy: StrictHostKey,
     known_hosts: Option<PathBuf>,
 ) -> Arc<dyn HostKeyVerifier> {
-    let known_hosts_path = known_hosts.unwrap_or_else(default_known_hosts);
+    let known_hosts_path = resolve_known_hosts(known_hosts);
     match policy {
         StrictHostKey::No => Arc::new(PermissiveVerifier),
         StrictHostKey::Yes => Arc::new(StrictVerifier { known_hosts_path }),
         StrictHostKey::AcceptNew => Arc::new(AcceptNewVerifier::new(known_hosts_path)),
     }
+}
+
+/// A `~` from the config file, or from `--ssh-known-hosts=~/...` where the
+/// shell leaves it alone, is expanded. Taken literally it would name a file
+/// that does not exist, and every host would look unknown.
+fn resolve_known_hosts(explicit: Option<PathBuf>) -> PathBuf {
+    explicit
+        .map(crate::common::paths::expand_tilde)
+        .unwrap_or_else(default_known_hosts)
 }
 
 fn default_known_hosts() -> PathBuf {
@@ -279,178 +315,5 @@ fn default_known_hosts() -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::network::known_hosts::tests::{
-        HASHED_HOST, TEST_KEY_A, UNEVALUABLE_HOSTS, test_public_key, test_public_key_pair,
-    };
-
-    #[test]
-    fn build_verifier_picks_correct_type() {
-        // We can't easily sniff `Arc<dyn HostKeyVerifier>`'s concrete
-        // type, but we can smoke-test the factory on every policy.
-        let _ = build_verifier(StrictHostKey::No, None);
-        let _ = build_verifier(StrictHostKey::Yes, None);
-        let _ = build_verifier(
-            StrictHostKey::AcceptNew,
-            Some(PathBuf::from("/nonexistent-test-path")),
-        );
-    }
-
-    /// Run both verifiers against a file with `content`, assert that
-    /// neither changes it, and return `(strict, accept_new)`.
-    async fn verify_both(content: &str, key: &ssh_key::PublicKey) -> (bool, bool) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        std::fs::write(&path, content).unwrap();
-        let strict = build_verifier(StrictHostKey::Yes, Some(path.clone()));
-        let strict = strict.verify("example.com", 22, key).await.unwrap();
-        let accept_new = build_verifier(StrictHostKey::AcceptNew, Some(path.clone()));
-        let accept_new = accept_new.verify("example.com", 22, key).await.unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
-        (strict, accept_new)
-    }
-
-    /// Files that trust key A for `example.com` and also revoke it.
-    fn revoked_fixtures() -> [String; 3] {
-        ["example.com", "*", "|2|unknown|scheme"]
-            .map(|hosts| format!("example.com {TEST_KEY_A}\n@revoked {hosts} {TEST_KEY_A}\n"))
-    }
-
-    #[tokio::test]
-    async fn accept_new_rejects_changed_key_for_hashed_host() {
-        let (key_a, key_b) = test_public_key_pair();
-        let content = format!("{HASHED_HOST} {TEST_KEY_A}\n");
-        assert!(!verify_both(&content, &key_b).await.1);
-        assert!(verify_both(&content, &key_a).await.1);
-    }
-
-    #[tokio::test]
-    async fn strict_accepts_key_from_hashed_entry() {
-        let (key_a, key_b) = test_public_key_pair();
-        let content = format!("{HASHED_HOST} {TEST_KEY_A}\n");
-        assert!(verify_both(&content, &key_a).await.0);
-        assert!(!verify_both(&content, &key_b).await.0);
-    }
-
-    #[tokio::test]
-    async fn strict_rejects_revoked_key() {
-        for content in revoked_fixtures() {
-            let accepted = verify_both(&content, &test_public_key()).await.0;
-            assert!(!accepted, "{content}");
-        }
-    }
-
-    #[tokio::test]
-    async fn accept_new_rejects_revoked_key() {
-        for content in revoked_fixtures() {
-            let accepted = verify_both(&content, &test_public_key()).await.1;
-            assert!(!accepted, "{content}");
-        }
-    }
-
-    #[tokio::test]
-    async fn verifiers_ignore_key_comments() {
-        // The key a server presents has no comment; a saved line may.
-        let mut presented = test_public_key();
-        presented.set_comment("");
-        let trusted = format!("example.com {TEST_KEY_A}\n");
-        assert_eq!(verify_both(&trusted, &presented).await, (true, true));
-        let revoked = format!("{trusted}@revoked * {TEST_KEY_A}\n");
-        assert_eq!(verify_both(&revoked, &presented).await, (false, false));
-    }
-
-    #[tokio::test]
-    async fn accept_new_refuses_when_entries_unevaluable() {
-        let garbage_key = ["example.com ssh-ed25519 AAAAgarbage\n".to_string()];
-        let hosts = UNEVALUABLE_HOSTS.map(|host| format!("{host} {TEST_KEY_A}\n"));
-        for content in hosts.into_iter().chain(garbage_key) {
-            let accepted = verify_both(&content, &test_public_key()).await;
-            assert_eq!(accepted, (false, false), "{content}");
-        }
-    }
-
-    #[tokio::test]
-    async fn accept_new_checks_revocation_before_memory_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        let key = test_public_key();
-        let verifier = AcceptNewVerifier::new(path.clone());
-        verifier.memory_cache_insert("example.com", 22, &key);
-        assert!(verifier.verify("example.com", 22, &key).await.unwrap());
-
-        std::fs::write(&path, format!("@revoked * {TEST_KEY_A}\n")).unwrap();
-        assert!(!verifier.verify("example.com", 22, &key).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn accept_new_persists_first_sighting() {
-        // Hashed entries of other hosts do not block first use.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        std::fs::write(&path, format!("{HASHED_HOST} {TEST_KEY_A}\n")).unwrap();
-        let (key_a, key_b) = test_public_key_pair();
-        let verifier = build_verifier(StrictHostKey::AcceptNew, Some(path));
-        assert!(verifier.verify("new-host", 22, &key_a).await.unwrap());
-        assert!(verifier.verify("new-host", 22, &key_a).await.unwrap());
-        assert!(!verifier.verify("new-host", 22, &key_b).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn accept_new_falls_back_to_memory_on_persist_failure() {
-        // M4 regression: when the known_hosts path cannot be written
-        // (here: points at a non-creatable location), the verifier
-        // must still detect a key change on the NEXT connection of
-        // the same process by consulting its in-memory cache.
-        let dir = tempfile::tempdir().unwrap();
-        // Create a read-only directory so append() fails deterministically
-        // without relying on OS-level restricted paths.
-        let ro_dir = dir.path().join("ro");
-        std::fs::create_dir(&ro_dir).unwrap();
-        let kh_path = ro_dir.join("known_hosts");
-        // Create the file then make it a symlink to itself would be
-        // too convoluted; easier: make the parent read-only so
-        // create() fails.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perm = std::fs::metadata(&ro_dir).unwrap().permissions();
-            perm.set_mode(0o500);
-            std::fs::set_permissions(&ro_dir, perm).unwrap();
-        }
-
-        let verifier = AcceptNewVerifier::new(kh_path);
-        let (key_a, key_b) = test_public_key_pair();
-
-        // First contact: unknown. Persistence fails silently, but the
-        // connection is still accepted.
-        let first = verifier.verify("host.example", 22, &key_a).await.unwrap();
-        assert!(first, "first contact must be accepted (TOFU)");
-
-        // Second contact with same key: must still be accepted via
-        // the in-memory cache.
-        let second = verifier.verify("host.example", 22, &key_a).await.unwrap();
-        assert!(
-            second,
-            "repeat with same key must be accepted from memory cache"
-        );
-
-        // Third contact with a DIFFERENT key: must be rejected. This
-        // is the whole point — a persistence failure must not silently
-        // degrade to accept-any.
-        let rejected = verifier.verify("host.example", 22, &key_b).await.unwrap();
-        assert!(
-            !rejected,
-            "key change after persist-failure must still be rejected"
-        );
-
-        // Restore perms so tempdir cleanup can succeed.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perm = std::fs::metadata(&ro_dir).unwrap().permissions();
-            perm.set_mode(0o700);
-            let _ = std::fs::set_permissions(&ro_dir, perm);
-        }
-    }
-}
+#[path = "ssh_host_key_tests.rs"]
+mod tests;

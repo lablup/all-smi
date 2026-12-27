@@ -84,6 +84,29 @@ fn known_hosts_lookup_matches_hashed_bracketed_port() {
 }
 
 #[test]
+fn known_hosts_lookup_matches_plain_names_and_ports() {
+    // The form `ssh` writes: no key comment.
+    let key = TEST_KEY_A.rsplit_once(' ').unwrap().0;
+    let default_port = format!("Example.com {key}\n");
+    assert_eq!(counts(&default_port, "example.com", 22), (1, 0, 0));
+    assert_eq!(counts(&default_port, "EXAMPLE.com", 22), (1, 0, 0));
+    assert_eq!(counts(&default_port, "example.com", 2222), (0, 0, 0));
+    let other_port = format!("[example.com]:2222 {key}\n");
+    assert_eq!(counts(&other_port, "Example.com", 2222), (1, 0, 0));
+    assert_eq!(counts(&other_port, "example.com", 22), (0, 0, 0));
+}
+
+#[test]
+fn known_hosts_lookup_reads_past_other_encodings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kh");
+    let mut content = b"# caf\xe9\n".to_vec();
+    content.extend_from_slice(format!("host {TEST_KEY_A}\n").as_bytes());
+    std::fs::write(&path, content).unwrap();
+    assert_eq!(trusted(&path, "host", 22), [test_public_key()]);
+}
+
+#[test]
 fn known_hosts_lookup_counts_unevaluable_hashes() {
     for host in UNEVALUABLE_HOSTS {
         let content = format!("{host} {TEST_KEY_A}\nplain-host {TEST_KEY_B}\n");
@@ -214,9 +237,13 @@ fn known_hosts_append_refuses_symlink_target() {
 fn known_hosts_append_creates_with_restrictive_mode() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let kh_path = dir.path().join("kh");
+    let ssh_dir = dir.path().join("ssh");
+    let kh_path = ssh_dir.join("kh");
     let key = test_public_key();
     known_hosts_append(&kh_path, "host", 22, &key).expect("clean append must succeed");
+
+    let dir_mode = std::fs::metadata(&ssh_dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700, "a created parent must be mode 0o700");
 
     let md = std::fs::metadata(&kh_path).unwrap();
     let mode = md.permissions().mode() & 0o777;

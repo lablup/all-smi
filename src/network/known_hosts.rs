@@ -77,7 +77,7 @@ impl Candidates {
         for token in host_field.split(',') {
             let token_match = if token.starts_with('|') {
                 self.matches_hashed(token)
-            } else if self.names.iter().any(|name| name == token) {
+            } else if self.matches_plain(token) {
                 HostMatch::Yes
             } else {
                 HostMatch::No
@@ -94,8 +94,7 @@ impl Candidates {
     /// Whether a `@revoked` line applies. Anything this parser cannot
     /// evaluate (a pattern, a malformed or unknown hash, a missing host
     /// field) counts as applying: revoking too much is the safe direction,
-    /// and the usual revocation line has a wildcard host. Names compare
-    /// case-insensitively, as in OpenSSH, for the same reason.
+    /// and the usual revocation line has a wildcard host.
     fn revocation_applies(&self, host_field: &str) -> bool {
         host_field.is_empty()
             || host_field.split(',').any(|token| {
@@ -104,12 +103,18 @@ impl Candidates {
                 } else {
                     token.starts_with('!')
                         || token.contains(['*', '?'])
-                        || self
-                            .names
-                            .iter()
-                            .any(|name| name.eq_ignore_ascii_case(token))
+                        || self.matches_plain(token)
                 }
             })
+    }
+
+    /// Host names are case-insensitive, as in OpenSSH. An exact comparison
+    /// would make a known host look unknown when the target is typed in
+    /// another case.
+    fn matches_plain(&self, token: &str) -> bool {
+        self.names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(token))
     }
 
     fn matches_hashed(&self, token: &str) -> HostMatch {
@@ -168,8 +173,10 @@ pub(crate) fn known_hosts_lookup(
     port: u16,
 ) -> Result<KnownHostsMatch, std::io::Error> {
     let mut found = KnownHostsMatch::default();
-    let content = match std::fs::read_to_string(path) {
-        Ok(s) => s,
+    // OpenSSH does not require UTF-8, so a comment in another encoding must
+    // not make the whole file unreadable. Target hosts are ASCII.
+    let content = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(found),
         Err(e) => return Err(e),
     };
@@ -237,7 +244,15 @@ pub(crate) fn known_hosts_append(
     key: &ssh_key::PublicKey,
 ) -> Result<(), std::io::Error> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            // The mode OpenSSH uses when it creates `~/.ssh`.
+            builder.mode(0o700);
+        }
+        builder.create(parent)?;
     }
     // Reject a pre-existing symlink up-front. This is deliberately
     // checked even on non-Unix platforms so the attack surface is
