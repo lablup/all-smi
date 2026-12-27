@@ -20,7 +20,8 @@ use crate::metrics::gpu_readings;
 use crate::ui::buffer::BufferWriter;
 use crate::ui::led_grid;
 use crate::ui::remote_sparkline_panel;
-use crate::ui::text::{format_ram_value, print_colored_text};
+use crate::ui::text::{fit_to_width, format_ram_value, print_colored_text};
+use crate::ui::totals::saturating_sum;
 use crate::ui::view_state::ViewState;
 
 pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16) {
@@ -60,34 +61,27 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     // - Local non-Apple Silicon: show number of GPUs
     let gpu_cores_display = if !is_local_mode {
         // Remote mode: show total number of GPUs
-        total_gpus
+        total_gpus as u64
     } else if is_apple_silicon {
         // Local Apple Silicon: show actual GPU core count
-        state
-            .gpu_info()
-            .iter()
-            .map(|gpu| gpu.gpu_core_count.unwrap_or(0) as usize)
-            .sum::<usize>()
+        saturating_sum(
+            state
+                .gpu_info()
+                .iter()
+                .map(|gpu| gpu.gpu_core_count.unwrap_or(0)),
+        )
     } else {
         // Local non-Apple Silicon: show number of GPUs
-        total_gpus
+        total_gpus as u64
     };
 
     let total_memory_gb = if is_apple_silicon {
         // Use system RAM for Apple Silicon
-        state
-            .memory_info()
-            .iter()
-            .map(|memory| memory.total_bytes)
-            .sum::<u64>() as f64
+        saturating_sum(state.memory_info().iter().map(|memory| memory.total_bytes)) as f64
             / (1024.0 * 1024.0 * 1024.0)
     } else {
         // Use GPU memory for other platforms
-        state
-            .gpu_info()
-            .iter()
-            .map(|gpu| gpu.total_memory)
-            .sum::<u64>() as f64
+        saturating_sum(state.gpu_info().iter().map(|gpu| gpu.total_memory)) as f64
             / (1024.0 * 1024.0 * 1024.0)
     };
 
@@ -98,34 +92,24 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     let total_power_watts = gpu_readings::view_power_watts(state.gpu_info(), is_local_mode);
 
     // Calculate total CPU cores
-    let total_cpu_cores = state
-        .cpu_info()
-        .iter()
-        .map(|cpu| {
-            if let Some(apple_info) = &cpu.apple_silicon_info {
-                // All three Apple Silicon tiers are physical cores; the old
-                // P+E sum dropped the Super cluster on M5 Pro/Max and base M5.
-                apple_info.total_cores()
-            } else {
-                cpu.total_cores
-            }
-        })
-        .sum::<u32>();
+    let total_cpu_cores = saturating_sum(state.cpu_info().iter().map(|cpu| {
+        if let Some(apple_info) = &cpu.apple_silicon_info {
+            // All three Apple Silicon tiers are physical cores; the old
+            // P+E sum dropped the Super cluster on M5 Pro/Max and base M5.
+            apple_info.total_cores()
+        } else {
+            cpu.total_cores
+        }
+    }));
 
     // Calculate total system memory
-    let total_system_memory_gb = state
-        .memory_info()
-        .iter()
-        .map(|memory| memory.total_bytes)
-        .sum::<u64>() as f64
-        / (1024.0 * 1024.0 * 1024.0);
+    let total_system_memory_gb =
+        saturating_sum(state.memory_info().iter().map(|memory| memory.total_bytes)) as f64
+            / (1024.0 * 1024.0 * 1024.0);
 
-    let used_system_memory_gb = state
-        .memory_info()
-        .iter()
-        .map(|memory| memory.used_bytes)
-        .sum::<u64>() as f64
-        / (1024.0 * 1024.0 * 1024.0);
+    let used_system_memory_gb =
+        saturating_sum(state.memory_info().iter().map(|memory| memory.used_bytes)) as f64
+            / (1024.0 * 1024.0 * 1024.0);
 
     // Calculate averages. These skip devices with no reading rather than
     // folding a sentinel in, and render N/A when nothing reported at all —
@@ -186,19 +170,11 @@ pub fn draw_system_view<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u
     // Calculate used GPU memory in GB
     let used_gpu_memory_gb = if is_apple_silicon {
         // Use system RAM for Apple Silicon
-        state
-            .memory_info()
-            .iter()
-            .map(|memory| memory.used_bytes)
-            .sum::<u64>() as f64
+        saturating_sum(state.memory_info().iter().map(|memory| memory.used_bytes)) as f64
             / (1024.0 * 1024.0 * 1024.0)
     } else {
         // Use GPU memory for other platforms
-        state
-            .gpu_info()
-            .iter()
-            .map(|gpu| gpu.used_memory)
-            .sum::<u64>() as f64
+        saturating_sum(state.gpu_info().iter().map(|gpu| gpu.used_memory)) as f64
             / (1024.0 * 1024.0 * 1024.0)
     };
 
@@ -320,12 +296,7 @@ fn print_dashboard_row<W: Write>(
     for (label, _, color) in items {
         // Truncate label if too long, ensuring it fits in 15 characters minus padding and separator
         let max_label_len = ITEM_WIDTH.saturating_sub(3);
-        let truncated_label = if label.len() > max_label_len {
-            &label[..max_label_len]
-        } else {
-            label
-        };
-        let formatted_label = format!(" {truncated_label:<max_label_len$}");
+        let formatted_label = format!(" {}", fit_to_width(label, max_label_len));
         print_colored_text(stdout, &formatted_label, *color, None, None);
         print_colored_text(stdout, "│", Color::DarkGrey, None, None);
     }
@@ -336,12 +307,7 @@ fn print_dashboard_row<W: Write>(
     for (_, value, _) in items {
         // Truncate value if too long, ensuring it fits in 15 characters minus padding and separator
         let max_value_len = ITEM_WIDTH.saturating_sub(3);
-        let truncated_value = if value.len() > max_value_len {
-            &value[..max_value_len]
-        } else {
-            value
-        };
-        let formatted_value = format!(" {truncated_value:<max_value_len$}");
+        let formatted_value = format!(" {}", fit_to_width(value, max_value_len));
         print_colored_text(stdout, &formatted_value, Color::White, None, None);
         print_colored_text(stdout, "│", Color::DarkGrey, None, None);
     }
@@ -437,6 +403,83 @@ mod tests {
 
         state.cpu_info[0] = make_apple_silicon_cpu(0, 8, 4);
         assert_eq!(cpu_cores_cell(&state), "12");
+    }
+
+    #[test]
+    fn dashboard_cells_cut_multibyte_text_between_characters() {
+        let mut buf = BufferWriter::new();
+        let items = [
+            (
+                "온도 압력 상태 표시",
+                "심각한 상태입니다".to_string(),
+                Color::Red,
+            ),
+            ("↑↓↑↓↑↓", "±±±±±±±±±".to_string(), Color::Red),
+            ("Thermal", "Nominal".to_string(), Color::Red),
+        ];
+        print_dashboard_row(&mut buf, &items, 80);
+        for line in buf.get_buffer().lines() {
+            assert_eq!(crate::ui::text::ansi_display_width(line), 1 + 3 * 14);
+        }
+    }
+
+    #[test]
+    fn extreme_device_values_do_not_overflow_the_totals() {
+        for is_local_mode in [true, false] {
+            let mut state = make_remote_state(2);
+            state.is_local_mode = is_local_mode;
+            for gpu in &mut state.gpu_info {
+                gpu.total_memory = u64::MAX;
+                gpu.used_memory = u64::MAX;
+            }
+            let mut cpu = make_apple_silicon_cpu(4, 0, 6);
+            if let Some(tiers) = &mut cpu.apple_silicon_info {
+                tiers.s_core_count = u32::MAX;
+            }
+            let memory = crate::device::MemoryInfo {
+                total_bytes: u64::MAX,
+                used_bytes: u64::MAX,
+                buffers_bytes: u64::MAX,
+                cached_bytes: u64::MAX,
+                index: 0,
+                host_id: String::new(),
+                hostname: String::new(),
+                instance: String::new(),
+                available_bytes: 0,
+                free_bytes: 0,
+                swap_total_bytes: 0,
+                swap_used_bytes: 0,
+                swap_free_bytes: 0,
+                utilization: 100.0,
+                time: String::new(),
+            };
+            state.cpu_info = vec![cpu.clone(), cpu];
+            state.memory_info = vec![memory.clone(), memory.clone()];
+
+            // 2^64 bytes is 16777216 TB.
+            let rendered = strip_ansi(&render_system_view(&state));
+            assert_eq!(rendered.matches("16777216.00T").count(), 4, "{rendered}");
+            assert_eq!(cpu_cores_cell(&state), "8589934590");
+
+            for cols in [30, 80, 200] {
+                let mut buf = BufferWriter::new();
+                crate::ui::local_header::draw_local_header_bar(&mut buf, &state, cols);
+            }
+            let mut buf = BufferWriter::new();
+            // The second row has parts but a total of zero.
+            let no_total = crate::device::MemoryInfo {
+                total_bytes: 0,
+                used_bytes: 3,
+                buffers_bytes: 1,
+                cached_bytes: 1,
+                ..memory.clone()
+            };
+            for row in [&memory, &no_total] {
+                crate::ui::renderers::memory_renderer::print_memory_info(
+                    &mut buf, 0, row, 80, 0, true,
+                );
+            }
+        }
     }
 
     fn make_local_state() -> AppState {

@@ -36,6 +36,7 @@ pub mod scale;
 pub mod tabs;
 pub mod text;
 pub mod topology;
+pub mod totals;
 pub mod view_state;
 pub mod viewport;
 pub mod widgets;

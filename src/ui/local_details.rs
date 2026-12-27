@@ -25,6 +25,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::{ChassisInfo, CpuInfo, GpuInfo, MemoryInfo};
 use crate::ui::text::{display_width, print_colored_text, truncate_to_width};
+use crate::ui::totals::saturating_sum;
 
 const SEPARATOR: &str = "  ";
 
@@ -193,8 +194,8 @@ pub fn print_chassis_details<W: Write>(stdout: &mut W, info: &ChassisInfo, width
         );
     }
     if !info.fan_speeds.is_empty() {
-        let average = info.fan_speeds.iter().map(|fan| fan.speed_rpm).sum::<u32>()
-            / info.fan_speeds.len() as u32;
+        let average = saturating_sum(info.fan_speeds.iter().map(|fan| fan.speed_rpm))
+            / info.fan_speeds.len() as u64;
         push_field(
             stdout,
             &mut used,

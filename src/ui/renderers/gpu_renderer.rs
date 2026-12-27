@@ -22,8 +22,8 @@ use crate::device::MigGpuInfo;
 use crate::device::VgpuHostInfo;
 use crate::device::readers::detail_keys;
 use crate::device::types::{NvLinkRemoteType, ThermalProximity, ThermalProximityConfig};
-use crate::ui::renderers::utils::SUB_ITEM_INDENT;
-use crate::ui::text::print_colored_text;
+use crate::ui::renderers::utils::{DEVICE_NAME_WIDTH, HOSTNAME_WIDTH, SUB_ITEM_INDENT};
+use crate::ui::text::{marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
 
 #[path = "gpu_pe_row.rs"]
@@ -158,54 +158,6 @@ pub fn build_mig_uuid_lookup(mig_info: &[MigGpuInfo]) -> HashMap<&str, usize> {
     map
 }
 
-/// Helper function to format hostname with scrolling.
-///
-/// For short hostnames (<= 9 chars) this returns a padded view without
-/// allocating an extended scroll string. For long hostnames the scrolling
-/// window is computed with a single allocation.
-///
-/// The byte-level fast path is used only for ASCII hostnames (the common
-/// case per RFC 952). Non-ASCII hostnames fall back to char iteration.
-pub(crate) fn format_hostname_with_scroll(hostname: &str, scroll_offset: usize) -> String {
-    if hostname.len() > 9 {
-        let scroll_len = hostname.len() + 3;
-        let start_pos = scroll_offset % scroll_len;
-
-        if hostname.is_ascii() {
-            // Fast path for ASCII hostnames: byte indexing is safe and
-            // byte length equals character count.
-            let mut result = String::with_capacity(9);
-            let extended_len = hostname.len() * 2 + 3;
-            let mut idx = start_pos;
-            while result.len() < 9 && idx < extended_len {
-                let effective_idx = idx % extended_len;
-                let ch = if effective_idx < hostname.len() {
-                    hostname.as_bytes()[effective_idx] as char
-                } else if effective_idx < hostname.len() + 3 {
-                    ' '
-                } else {
-                    hostname.as_bytes()[effective_idx - hostname.len() - 3] as char
-                };
-                result.push(ch);
-                idx += 1;
-            }
-            result
-        } else {
-            // Safe fallback for non-ASCII hostnames: use char iteration
-            // to avoid splitting multibyte UTF-8 sequences.
-            let extended_hostname = format!("{hostname}   {hostname}");
-            extended_hostname
-                .chars()
-                .skip(start_pos)
-                .take(9)
-                .collect::<String>()
-        }
-    } else {
-        // Always return 9 characters, left-aligned with space padding
-        format!("{hostname:<9}")
-    }
-}
-
 /// Render GPU information including utilization, memory, temperature, and power
 pub fn print_gpu_info<W: Write>(
     stdout: &mut W,
@@ -217,19 +169,7 @@ pub fn print_gpu_info<W: Write>(
     show_hostname: bool,
 ) {
     // Format device name with scrolling if needed
-    let device_name = if info.name.len() > 15 {
-        let scroll_len = info.name.len() + 3;
-        let start_pos = device_name_scroll_offset % scroll_len;
-        let extended_name = format!("{}   {}", info.name, info.name);
-
-        extended_name
-            .chars()
-            .skip(start_pos)
-            .take(15)
-            .collect::<String>()
-    } else {
-        format!("{:<15}", info.name)
-    };
+    let device_name = marquee_window(&info.name, device_name_scroll_offset, DEVICE_NAME_WIDTH);
 
     // Calculate values
     let memory_gb = info.used_memory as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -251,7 +191,8 @@ pub fn print_gpu_info<W: Write>(
     );
     print_colored_text(stdout, &device_name, Color::White, None, None);
     if show_hostname {
-        let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+        let hostname_display =
+            marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
         print_colored_text(stdout, " @ ", Color::DarkGreen, None, None);
         print_colored_text(stdout, &hostname_display, Color::White, None, None);
     }
@@ -840,26 +781,35 @@ mod tests {
     }
 
     #[test]
-    fn test_format_hostname_with_scroll() {
+    fn test_hostname_marquee() {
         // Test short hostname (no scrolling needed)
-        assert_eq!(format_hostname_with_scroll("host", 0), "host     ");
-        assert_eq!(format_hostname_with_scroll("host", 5), "host     ");
+        assert_eq!(marquee_window("host", 0, HOSTNAME_WIDTH), "host     ");
+        assert_eq!(marquee_window("host", 5, HOSTNAME_WIDTH), "host     ");
 
         // Test exact 9 characters
-        assert_eq!(format_hostname_with_scroll("localhost", 0), "localhost");
+        assert_eq!(marquee_window("localhost", 0, HOSTNAME_WIDTH), "localhost");
 
         // Test long hostname with scrolling
         let long_hostname = "very-long-hostname";
-        assert_eq!(format_hostname_with_scroll(long_hostname, 0).len(), 9);
-        assert_eq!(format_hostname_with_scroll(long_hostname, 0), "very-long");
-        assert_eq!(format_hostname_with_scroll(long_hostname, 5), "long-host");
-        assert_eq!(format_hostname_with_scroll(long_hostname, 10), "hostname ");
+        assert_eq!(marquee_window(long_hostname, 0, HOSTNAME_WIDTH).len(), 9);
+        assert_eq!(
+            marquee_window(long_hostname, 0, HOSTNAME_WIDTH),
+            "very-long"
+        );
+        assert_eq!(
+            marquee_window(long_hostname, 5, HOSTNAME_WIDTH),
+            "long-host"
+        );
+        assert_eq!(
+            marquee_window(long_hostname, 10, HOSTNAME_WIDTH),
+            "hostname "
+        );
 
         // Test scrolling wraps around
         let scroll_len = long_hostname.len() + 3;
         assert_eq!(
-            format_hostname_with_scroll(long_hostname, scroll_len),
-            format_hostname_with_scroll(long_hostname, 0)
+            marquee_window(long_hostname, scroll_len, HOSTNAME_WIDTH),
+            marquee_window(long_hostname, 0, HOSTNAME_WIDTH)
         );
     }
 
