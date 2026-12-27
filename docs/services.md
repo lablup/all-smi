@@ -244,10 +244,11 @@ If even the owner cannot be read, take the file or directory over with `takeown 
 ```powershell
 mkdir D:\all-smi-wal
 icacls D:\all-smi-wal /setowner *S-1-5-32-544
+icacls D:\all-smi-wal /reset
 icacls D:\all-smi-wal /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "NT AUTHORITY\LocalService:(OI)(CI)M"
 ```
 
-Leave out the last grant for a service that runs as LocalSystem.
+`/reset` removes entries given to the directory itself, such as one for your own account, which `/inheritance:r` alone would keep. Leave out the last grant for a service that runs as LocalSystem.
 
 **Logs.** stdout is void under the SCM, so the service writes to `%PROGRAMDATA%\all-smi\logs\all-smi.<date>.log`, rotated daily and pruned to the last 14 files. The default level is `info`; raise it with `RUST_LOG` through the registry value above. Reading the logs needs Administrator rights.
 

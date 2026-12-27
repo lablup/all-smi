@@ -451,7 +451,12 @@ fn the_documented_wal_directory_is_accepted() {
     let dir = tmp.path().join("wal");
     std::fs::create_dir(&dir).unwrap();
     let path = dir.to_str().unwrap();
+    // An entry given to the directory itself, which `/inheritance:r` keeps.
+    run("icacls", &[path, "/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+    let before = sddl_of(&dir);
     run("icacls", &[path, "/setowner", "*S-1-5-32-544"]);
+    run("icacls", &[path, "/reset"]);
+    let reset = sddl_of(&dir);
     run(
         "icacls",
         &[
@@ -464,7 +469,7 @@ fn the_documented_wal_directory_is_accepted() {
         ],
     );
     verify(&dir, &Policy::strict(Some(SID_LOCAL_SERVICE)))
-        .unwrap_or_else(|r| panic!("{r}: {}", sddl_of(&dir)));
+        .unwrap_or_else(|r| panic!("{r}: {before} -> {reset} -> {}", sddl_of(&dir)));
     assert!(verify(&dir, &Policy::strict(None)).is_err());
 }
 
