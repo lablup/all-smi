@@ -81,10 +81,9 @@ pub(crate) const LIBZE_PATHS: &[&str] = &[
 
 #[cfg(target_os = "windows")]
 pub(crate) const LIBZE_PATHS: &[&str] = &[
+    // Looked up in System32 only (`api::open_loader`), where the Intel
+    // graphics driver installs it.
     "ze_loader.dll",
-    // The Intel driver installs the loader into System32 — DLL search
-    // order finds it there if it's not next to the executable.
-    "C:\\Windows\\System32\\ze_loader.dll",
 ];
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]

@@ -33,6 +33,7 @@ use crate::device::readers::amd_plugin_api::{
     AmdPluginBuffer, ReadJsonFn,
 };
 use crate::device::{GpuInfo, GpuReader, ProcessInfo};
+use crate::utils::path_trust::reject_untrusted_path;
 
 pub const AMD_PLUGIN_ENV: &str = "ALL_SMI_AMD_PLUGIN";
 pub const AMD_PLUGIN_FILENAME: &str = "liball_smi_amd.so";
@@ -105,7 +106,7 @@ fn load_plugin() -> Result<Arc<LoadedPlugin>, String> {
     }
 
     Err(format!(
-        "AMD plugin unavailable; {}. Install {AMD_PLUGIN_FILENAME} beside the executable or in /usr/lib/all-smi, or set {AMD_PLUGIN_ENV} to a safe absolute path",
+        "AMD plugin unavailable; {}. Install {AMD_PLUGIN_FILENAME} beside the executable or in /usr/lib/all-smi, or set {AMD_PLUGIN_ENV} to an absolute path. Every part of that path must belong to root or the user running all-smi, without write access for other users or for a group other than gid 0",
         failures.join("; ")
     ))
 }
@@ -172,42 +173,21 @@ fn validate_candidate(candidate: &Path) -> Result<PathBuf, String> {
             canonical.display()
         ));
     }
-    reject_world_writable_path(&canonical)?;
+    reject_untrusted_path(&canonical).map_err(|reason| {
+        format!(
+            "{}: refusing AMD plugin because {reason}",
+            canonical.display()
+        )
+    })?;
     Ok(canonical)
-}
-
-#[cfg(unix)]
-fn reject_world_writable_path(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
-    for component in path.ancestors() {
-        let metadata = component.metadata().map_err(|error| {
-            format!(
-                "{}: cannot inspect permissions: {error}",
-                component.display()
-            )
-        })?;
-        if metadata.permissions().mode() & 0o002 != 0 {
-            return Err(format!(
-                "{}: refusing AMD plugin because {} is world-writable",
-                path.display(),
-                component.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn reject_world_writable_path(_path: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 type EntryV1 = unsafe extern "C" fn() -> *const AmdPluginApiV1;
 
 fn load_candidate(path: PathBuf) -> Result<LoadedPlugin, String> {
-    // SAFETY: the path is absolute, canonicalized, and checked for a
-    // world-writable file or ancestor. The library stays owned by
+    // SAFETY: the path is absolute, canonicalized, and accepted by
+    // `reject_untrusted_path`, so only root or the user running all-smi can
+    // have put the file there. The library stays owned by
     // `LoadedPlugin` for longer than every copied function pointer.
     let library =
         unsafe { Library::new(&path) }.map_err(|error| format!("dlopen failed: {error}"))?;

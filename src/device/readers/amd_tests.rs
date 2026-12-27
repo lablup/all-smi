@@ -85,8 +85,48 @@ fn world_writable_plugin_locations_are_refused() {
         .expect("world-writable mode");
     let plugin = plugin_dir.join(AMD_PLUGIN_FILENAME);
     fs::write(&plugin, b"not a library").expect("plugin fixture");
+    // Not left to the umask, so that the directory is what gets refused.
+    fs::set_permissions(&plugin, fs::Permissions::from_mode(0o644)).expect("plugin mode");
     let error = validate_candidate(&plugin).unwrap_err();
-    assert!(error.contains("world-writable"), "{error}");
+    let component = plugin_dir.canonicalize().expect("canonical directory");
+    assert!(
+        error.contains(&format!("{} is world-writable", component.display())),
+        "{error}"
+    );
+}
+
+/// The primary group of the test user, or `None` when it is gid 0, which is
+/// trusted, so that a group-writable directory proves nothing.
+fn untrusted_gid(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(fs::metadata(path).expect("metadata").gid()).filter(|gid| *gid != 0)
+}
+
+#[test]
+fn group_writable_plugin_locations_are_refused() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let plugin_dir = temp.path().join("plugins");
+    fs::create_dir(&plugin_dir).expect("plugin directory");
+    let plugin = plugin_dir.join(AMD_PLUGIN_FILENAME);
+    fs::write(&plugin, b"not a library").expect("plugin fixture");
+    fs::set_permissions(&plugin, fs::Permissions::from_mode(0o644)).expect("plugin mode");
+    fs::set_permissions(&plugin_dir, fs::Permissions::from_mode(0o775))
+        .expect("group-writable mode");
+    let Some(gid) = untrusted_gid(&plugin_dir) else {
+        eprintln!("not asserted: the test user's group is gid 0");
+        return;
+    };
+
+    let error = validate_candidate(&plugin).unwrap_err();
+
+    let component = plugin_dir.canonicalize().expect("canonical directory");
+    assert!(
+        error.contains(&format!(
+            "{} is group-writable by gid {gid}",
+            component.display()
+        )),
+        "{error}"
+    );
 }
 
 #[test]

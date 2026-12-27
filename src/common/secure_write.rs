@@ -20,7 +20,7 @@
 //! adds a third caller — `all-smi config init` — and calls for a shared
 //! helper to prevent future divergence.
 //!
-//! Two entry points:
+//! File entry points:
 //!
 //! * [`create_new_secure`] — opens a freshly-created file with
 //!   `create_new(true)` so the call fails if the path already exists
@@ -32,10 +32,16 @@
 //!   over the final path. Callers get atomicity *and* the hardening at
 //!   the cost of one extra inode briefly existing. Used by `config init`
 //!   in `--force` mode to safely replace an existing config file.
+//!
+//! Those protect the last component of a path. For state files in the cache
+//! directory, [`ensure_trusted_dir`] and [`create_trusted_dir`] check the
+//! directory too, and return the path to open the file under.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use crate::utils::path_trust::{reject_untrusted_path, running_as_root};
 
 /// Open a brand-new file at `path`, refusing to follow symlinks and
 /// refusing to clobber an existing file. Matches the hardening used by
@@ -162,6 +168,79 @@ fn pick_tmp_path(final_path: &Path) -> PathBuf {
     base
 }
 
+type TrustCheck<'a> = dyn Fn(&Path) -> Result<(), String> + 'a;
+
+/// The check a directory has to pass in this process: only one running as
+/// root has something to lose to the owner of the directory.
+fn required_check() -> Option<&'static TrustCheck<'static>> {
+    running_as_root().then_some(&reject_untrusted_path)
+}
+
+/// Fail unless state files may be kept in the existing directory `dir`.
+///
+/// It must not be a symbolic link. For root, it must also pass
+/// [`reject_untrusted_path`]. A refusal has the kind `PermissionDenied` and
+/// carries no OS error code.
+///
+/// Returns the directory to open files in. For root that is the canonical
+/// path, which is what was checked: `dir` may lead through a link in a
+/// directory that another user controls.
+#[must_use = "open files under the returned path, which is the one that was checked"]
+pub fn ensure_trusted_dir(dir: &Path) -> io::Result<PathBuf> {
+    ensure_dir(dir, required_check())
+}
+
+/// [`ensure_trusted_dir`], but create `dir` and its parents if necessary.
+///
+/// For root, the part of the path that exists is checked first, so that no
+/// directory is created where another user could have redirected it.
+#[must_use = "open files under the returned path, which is the one that was checked"]
+pub fn create_trusted_dir(dir: &Path) -> io::Result<PathBuf> {
+    create_dir(dir, required_check())
+}
+
+fn refused(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message)
+}
+
+fn ensure_dir(dir: &Path, check: Option<&TrustCheck<'_>>) -> io::Result<PathBuf> {
+    if fs::symlink_metadata(dir)?.file_type().is_symlink() {
+        return Err(refused(format!(
+            "directory {} is a symbolic link",
+            dir.display()
+        )));
+    }
+    let Some(check) = check else {
+        return Ok(dir.to_path_buf());
+    };
+    let canonical = dir.canonicalize()?;
+    check(&canonical).map_err(refused)?;
+    Ok(canonical)
+}
+
+fn create_dir(dir: &Path, check: Option<&TrustCheck<'_>>) -> io::Result<PathBuf> {
+    let Some(check) = check else {
+        fs::create_dir_all(dir)?;
+        return ensure_dir(dir, None);
+    };
+    let existing = dir
+        .ancestors()
+        .find(|ancestor| ancestor.symlink_metadata().is_ok())
+        .unwrap_or(Path::new(""));
+    if existing == dir {
+        return ensure_dir(dir, Some(check));
+    }
+    let base = if existing.as_os_str().is_empty() {
+        Path::new(".").canonicalize()?
+    } else {
+        existing.canonicalize()?
+    };
+    check(&base).map_err(refused)?;
+    let target = base.join(dir.strip_prefix(existing).unwrap_or(dir));
+    fs::create_dir_all(&target)?;
+    ensure_dir(&target, Some(check))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +327,69 @@ mod tests {
         write_atomic_secure(&path, b"content").unwrap();
         let meta = std::fs::metadata(&path).unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_trusted_dir_refuses_a_symlinked_directory() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        std::fs::create_dir(&target).unwrap();
+        symlink(&target, &link).unwrap();
+
+        // The check that root adds comes on top, never instead.
+        for check in [None, Some(&(|_: &Path| Ok(())) as &TrustCheck<'_>)] {
+            let error = ensure_dir(&link, check).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert!(error.raw_os_error().is_none());
+            assert!(create_dir(&link, check).is_err());
+            assert!(ensure_dir(&target, check).is_ok());
+        }
+        assert!(ensure_trusted_dir(&link).is_err());
+        assert!(create_trusted_dir(&link).is_err());
+    }
+
+    #[test]
+    fn a_missing_directory_is_reported_or_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("a").join("b");
+        let error = ensure_dir(&missing, None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(create_dir(&missing, None).unwrap(), missing);
+        assert!(missing.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_gets_the_path_that_was_checked() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(base.join("real")).unwrap();
+        symlink(base.join("real"), base.join("link")).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let check = |path: &Path| {
+            seen.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        };
+
+        let created = create_dir(&base.join("link").join("a").join("b"), Some(&check)).unwrap();
+
+        // Through the link, and the existing part before anything is made.
+        let expected = base.join("real").join("a").join("b");
+        assert_eq!(created, expected);
+        assert_eq!(*seen.borrow(), [base.join("real"), expected]);
+    }
+
+    #[test]
+    fn root_creates_nothing_below_a_directory_it_does_not_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("a").join("b");
+        let error = create_dir(&missing, Some(&|_| Err("theirs".to_string()))).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(error.to_string(), "theirs");
+        assert!(!dir.path().join("a").exists());
     }
 }

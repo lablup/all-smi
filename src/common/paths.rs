@@ -35,6 +35,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::utils::path_trust::{reject_untrusted_path, running_as_root};
+
 /// The final filename of the config file, identical across platforms.
 pub const CONFIG_FILE_NAME: &str = "config.toml";
 
@@ -279,11 +281,55 @@ pub fn candidate_config_paths() -> Vec<PathBuf> {
     out
 }
 
+/// Whether this process may use the discovered config file at `path`.
+///
+/// A config file can name files to write and hosts to contact, so root must
+/// not take one from a user. When `sudo` keeps the caller's `HOME`, the
+/// per-user candidate belongs to that user. On Unix, with an effective uid of
+/// 0, the file and every directory above it therefore have to pass
+/// [`reject_untrusted_path`]. Everyone else, and every process on other
+/// targets, may use any candidate.
+///
+/// This is the check [`crate::common::config_file::load`] applies. A path
+/// passed with `--config` is never subject to it.
+pub fn default_config_trust(path: &Path) -> Result<(), String> {
+    if !running_as_root() {
+        return Ok(());
+    }
+    reject_untrusted_path(&resolve_parent(path))
+}
+
+/// `path` with the links in its directory resolved, on Unix. The last
+/// component stays as it is, because the loader refuses a link there.
+///
+/// Opening the result instead of `path` means that the file which was checked
+/// is the one that is read, even if a link above it changes in between.
+pub(crate) fn resolve_parent(path: &Path) -> PathBuf {
+    if cfg!(unix)
+        && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(name);
+    }
+    path.to_path_buf()
+}
+
+/// Why the implicit loader skips the existing file at `path`, or `None` when
+/// there is no file or it may be used.
+pub fn ignored_config_reason(path: &Path) -> Option<String> {
+    if !path.exists() {
+        return None;
+    }
+    default_config_trust(path).err()
+}
+
 /// Pick the first path from [`candidate_config_paths`] that exists on
-/// disk. Returns `None` when no candidate file exists — in that case
-/// the loader returns compiled defaults.
+/// disk and passes [`default_config_trust`]. Returns `None` when there is
+/// none — in that case the loader returns compiled defaults.
 pub fn discover_existing_config() -> Option<PathBuf> {
-    candidate_config_paths().into_iter().find(|p| p.exists())
+    candidate_config_paths()
+        .into_iter()
+        .find(|p| p.exists() && ignored_config_reason(p).is_none())
 }
 
 /// Path the implicit loader would treat as active for user-facing
@@ -297,8 +343,47 @@ pub fn discover_existing_config() -> Option<PathBuf> {
 /// file exists while the Apple-canonical path does not, this function
 /// reports the fallback as active instead of incorrectly labelling the
 /// missing canonical path as the active one.
+///
+/// When the file at the default path is one the loader ignores, the first
+/// candidate without a file is reported instead: that is where a config
+/// would take effect.
 pub fn active_config_path() -> Option<PathBuf> {
-    discover_existing_config().or_else(default_config_path)
+    active_config_path_from(
+        &candidate_config_paths(),
+        default_config_path(),
+        &ignored_config_reason,
+    )
+}
+
+fn active_config_path_from(
+    candidates: &[PathBuf],
+    default: Option<PathBuf>,
+    ignored: &dyn Fn(&Path) -> Option<String>,
+) -> Option<PathBuf> {
+    let used = candidates
+        .iter()
+        .find(|p| p.exists() && ignored(p).is_none());
+    if let Some(path) = used {
+        return Some(path.clone());
+    }
+    let default = default?;
+    if ignored(&default).is_some()
+        && let Some(free) = candidates.iter().find(|p| !p.exists())
+    {
+        return Some(free.clone());
+    }
+    Some(default)
+}
+
+/// [`format_path_with_existence`] for a path that discovery found: a file
+/// the loader skips is marked `(ignored: <reason>)`.
+pub fn format_discovered_path(path: Option<&Path>) -> String {
+    if let Some(p) = path
+        && let Some(reason) = ignored_config_reason(p)
+    {
+        return format!("{}   (ignored: {reason})", p.display());
+    }
+    format_path_with_existence(path)
 }
 
 /// Render a candidate config path together with an `(active)` or
@@ -590,5 +675,60 @@ mod tests {
         let rendered = format_path_with_existence(None);
         assert!(rendered.contains("no config path"));
         assert!(rendered.contains("HOME"));
+    }
+
+    #[test]
+    fn default_config_trust_accepts_everything_unless_root() {
+        if running_as_root() {
+            // `/tmp` is world-writable, so root must refuse what is below it.
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(CONFIG_FILE_NAME);
+            std::fs::write(&path, "").unwrap();
+            assert!(default_config_trust(&path).is_err());
+            assert!(ignored_config_reason(&path).is_some());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        assert_eq!(default_config_trust(&path), Ok(()));
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(default_config_trust(&path), Ok(()));
+        assert_eq!(ignored_config_reason(&path), None);
+    }
+
+    #[test]
+    fn the_active_path_skips_ignored_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.toml");
+        let system = dir.path().join("system.toml");
+        std::fs::write(&user, "").unwrap();
+        let candidates = [user.clone(), system.clone()];
+        let ignored = |path: &Path| (path == user).then(|| "theirs".to_string());
+        let active = |ignored: &dyn Fn(&Path) -> Option<String>| {
+            active_config_path_from(&candidates, Some(user.clone()), ignored)
+        };
+
+        assert_eq!(active(&|_| None), Some(user.clone()));
+        // Where a config would take effect.
+        assert_eq!(active(&ignored), Some(system.clone()));
+        std::fs::write(&system, "").unwrap();
+        assert_eq!(active(&ignored), Some(system.clone()));
+        // Nothing is left to suggest, and the marker tells why.
+        assert_eq!(active(&|_| Some("theirs".to_string())), Some(user.clone()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_parent_keeps_a_link_at_the_file_itself() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(base.join("real")).unwrap();
+        symlink(base.join("real"), base.join("link")).unwrap();
+        symlink("/etc/hostname", base.join("real").join(CONFIG_FILE_NAME)).unwrap();
+        assert_eq!(
+            resolve_parent(&base.join("link").join(CONFIG_FILE_NAME)),
+            base.join("real").join(CONFIG_FILE_NAME)
+        );
     }
 }

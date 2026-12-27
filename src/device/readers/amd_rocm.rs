@@ -27,6 +27,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::utils::path_trust::reject_untrusted_path;
+
 /// A detected ROCm version and where it came from, for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RocmVersion {
@@ -62,21 +64,38 @@ pub fn detect_rocm_version() -> Option<RocmVersion> {
 /// Tries the copy under the install root first so `ROCM_PATH` wins, then the
 /// soname through the system loader path (ROCm registers it with ldconfig).
 fn query_rocm_core(root: &Path) -> Option<RocmVersion> {
-    let candidates = [
-        root.join("lib").join(ROCM_CORE_SONAME),
-        root.join("core/lib").join(ROCM_CORE_SONAME),
-        PathBuf::from(ROCM_CORE_SONAME),
-    ];
-    candidates.iter().find_map(|candidate| {
-        if candidate.is_absolute() && !candidate.is_file() {
-            return None;
-        }
-        let (major, minor, patch) = call_get_rocm_version(candidate)?;
-        Some(RocmVersion {
-            version: format!("{major}.{minor}.{patch}"),
-            source: format!("{} getROCmVersion", candidate.display()),
+    trusted_rocm_core_paths(root, &reject_untrusted_path)
+        .into_iter()
+        .chain([PathBuf::from(ROCM_CORE_SONAME)])
+        .find_map(|candidate| {
+            let (major, minor, patch) = call_get_rocm_version(&candidate)?;
+            Some(RocmVersion {
+                version: format!("{major}.{minor}.{patch}"),
+                source: format!("{} getROCmVersion", candidate.display()),
+            })
         })
-    })
+}
+
+/// The copies of `librocm-core` under `root` that `trust` accepts, as
+/// canonical paths: what was checked is what gets loaded.
+fn trusted_rocm_core_paths(
+    root: &Path,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Vec<PathBuf> {
+    ["lib", "core/lib"]
+        .iter()
+        .filter_map(|dir| {
+            let path = root.join(dir).join(ROCM_CORE_SONAME);
+            let canonical = path.canonicalize().ok().filter(|path| path.is_file())?;
+            match trust(&canonical) {
+                Ok(()) => Some(canonical),
+                Err(reason) => {
+                    tracing::debug!("ROCm: not loading {}: {reason}", canonical.display());
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 fn call_get_rocm_version(library: &Path) -> Option<(u32, u32, u32)> {
@@ -195,6 +214,48 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write_version(&root.path().join("core-7.14"), "  \n");
         assert_eq!(version_from_files(root.path()), None);
+    }
+
+    /// `<root>/lib/librocm-core.so.1`, a link to a versioned file as in a real
+    /// install. Returns the canonical path of that file.
+    fn write_rocm_core(root: &Path) -> PathBuf {
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let real = lib.join("librocm-core.so.1.0.70200");
+        std::fs::write(&real, b"not a library").unwrap();
+        std::os::unix::fs::symlink(&real, lib.join(ROCM_CORE_SONAME)).unwrap();
+        real.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn an_accepted_rocm_core_is_loaded_from_the_path_that_was_checked() {
+        let root = tempfile::tempdir().unwrap();
+        let real = write_rocm_core(root.path());
+        let seen = std::cell::RefCell::new(Vec::new());
+        let paths = trusted_rocm_core_paths(root.path(), &|path| {
+            seen.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert_eq!(paths, std::slice::from_ref(&real));
+        assert_eq!(*seen.borrow(), [real]);
+    }
+
+    #[test]
+    fn a_rocm_core_in_a_group_writable_directory_is_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        write_rocm_core(root.path());
+        std::fs::set_permissions(
+            root.path().join("lib"),
+            std::fs::Permissions::from_mode(0o775),
+        )
+        .unwrap();
+        let reasons = std::cell::RefCell::new(Vec::new());
+        let paths = trusted_rocm_core_paths(root.path(), &|path| {
+            reject_untrusted_path(path).inspect_err(|e| reasons.borrow_mut().push(e.clone()))
+        });
+        assert_eq!(paths, Vec::<PathBuf>::new());
+        assert_eq!(reasons.borrow().len(), 1, "{reasons:?}");
     }
 
     #[test]

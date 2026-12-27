@@ -162,6 +162,13 @@ fn run_validate(explicit: Option<&Path>, args: &ConfigValidateArgs) -> i32 {
     } else if let Some(p) = explicit {
         p.to_path_buf()
     } else if let Some(p) = paths::default_config_path() {
+        if let Some(reason) = paths::ignored_config_reason(&p) {
+            eprintln!(
+                "warning: {}{}: {reason}",
+                config_file::IGNORED_CANDIDATE_PREFIX,
+                p.display()
+            );
+        }
         p
     } else {
         eprintln!("error: could not determine default config path; pass an explicit path");

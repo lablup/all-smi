@@ -56,6 +56,11 @@
 //! `src/snapshot/mod.rs` and `src/record/writer.rs` (issue #185). On
 //! Windows we use `share_mode(0)`.
 //!
+//! The directory must not be a symbolic link. When all-smi runs as root, no
+//! other user may be able to write to it or to a directory above it
+//! ([`crate::common::secure_write::ensure_trusted_dir`]). Otherwise the WAL
+//! is not used and the counters stay in memory.
+//!
 //! # When the file is not available
 //!
 //! `share_mode(0)` makes an open fail while any other process has the file
@@ -113,6 +118,7 @@ pub const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 // import so every settings-consuming callsite uses the same
 // implementation.
 use crate::common::paths::{cache_dir, expand_tilde};
+use crate::common::secure_write::{create_trusted_dir, ensure_trusted_dir};
 
 /// Resolve the on-disk WAL path from the merged energy config.
 ///
@@ -161,7 +167,9 @@ pub fn replay_from_path(
     _integrator: &mut PowerIntegrator,
 ) -> io::Result<WalReplayIndex> {
     let path = expand_tilde(path);
-    let mut f = match while_busy(FileOp::Open, || open_secure_read(&path)) {
+    let opened = in_trusted_dir(&path, ensure_trusted_dir)
+        .and_then(|path| while_busy(FileOp::Open, || open_secure_read(&path)));
+    let mut f = match opened {
         Ok(f) => BufReader::new(f),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(WalReplayIndex::loaded(0)),
         Err(e) => return Err(e),
@@ -372,17 +380,13 @@ pub struct WalWriter {
 impl WalWriter {
     /// Open the WAL file at `path`, creating the parent directory if
     /// necessary. Existing records are preserved (the writer appends
-    /// at the end of the file).
+    /// at the end of the file). Fails if [`in_trusted_dir`] refuses the
+    /// directory.
     ///
     /// Blocks for up to a second on Windows while another process holds the
     /// file.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let path = expand_tilde(path.as_ref());
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
+        let path = in_trusted_dir(&expand_tilde(path.as_ref()), create_trusted_dir)?;
         Self::open_file(&path, false)
     }
 
@@ -948,7 +952,15 @@ fn compact_wal(
     wal_path: &Path,
     lifetime_snapshot: &[WalRecord],
 ) -> Compaction {
-    let resolved = expand_tilde(wal_path);
+    let resolved = match in_trusted_dir(&expand_tilde(wal_path), ensure_trusted_dir) {
+        Ok(path) => path,
+        Err(error) => {
+            return Compaction::NotReplaced {
+                next: NextWriter::kept(old_writer),
+                error,
+            };
+        }
+    };
     let tmp_path = {
         let mut tmp = resolved.clone();
         let fname = resolved
@@ -1022,6 +1034,35 @@ fn replace_wal(tmp_path: &Path, wal_path: &Path, expected_len: u64) -> io::Resul
         }
         fs::rename(tmp_path, wal_path)
     })
+}
+
+/// `path` in the directory that `resolve` returns for its parent: one of
+/// [`create_trusted_dir`] and [`ensure_trusted_dir`], which refuse a symbolic
+/// link and, for root, a directory that another user controls.
+fn in_trusted_dir(path: &Path, resolve: fn(&Path) -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(path.to_path_buf());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let dir = resolve(parent).map_err(|e| {
+        // A refusal, not an error from the system.
+        if e.kind() == io::ErrorKind::PermissionDenied && e.raw_os_error().is_none() {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "{e}. Set ALL_SMI_ENERGY_WAL_PATH to a file in a directory that only root \
+                     or the user running all-smi can write to"
+                ),
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(dir.join(name))
 }
 
 /// Fail unless `path` is a regular file. `symlink_metadata` does NOT
@@ -1275,6 +1316,29 @@ mod tests {
         symlink(&target, &link).unwrap();
 
         let err = WalWriter::open(&link).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wal_refuses_a_symlinked_parent_directory() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        let link = dir.path().join("all-smi");
+        fs::create_dir(&target).unwrap();
+        symlink(&target, &link).unwrap();
+        let path = link.join("energy-wal.bin");
+
+        let err = WalWriter::open(&path).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        // The operator reads this in the log, so it has to say what to do.
+        assert!(err.to_string().contains("ALL_SMI_ENERGY_WAL_PATH"), "{err}");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+        // Nor is a file behind the link replayed.
+        fs::write(target.join("energy-wal.bin"), [0u8; RECORD_LEN]).unwrap();
+        let err = replay_from_path(&path, &mut PowerIntegrator::default()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 

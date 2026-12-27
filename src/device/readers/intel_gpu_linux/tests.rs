@@ -683,6 +683,22 @@ fn write_energy_cache_never_clobbers_symlink_target() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "do-not-clobber");
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn energy_cache_is_not_used_behind_a_symlinked_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    let link = dir.path().join("all-smi");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    write_energy_cache(&link.join("cache"), 1, 2);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    fs::write(target.join("cache"), "1 2").unwrap();
+    assert_eq!(read_energy_cache(&link.join("cache")), None);
+}
+
 #[test]
 fn compute_power_seeds_then_derives() {
     let dir = tempdir().unwrap();

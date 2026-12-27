@@ -46,7 +46,7 @@
 #[cfg(feature = "cli")]
 use crate::common::paths::cache_dir;
 #[cfg(feature = "cli")]
-use crate::common::secure_write::write_atomic_secure;
+use crate::common::secure_write::{create_trusted_dir, ensure_trusted_dir, write_atomic_secure};
 use crate::device::GpuReader;
 use crate::device::readers::common_cache::{
     COALESCE_WINDOW, CoalescedSlot, DeviceStaticInfo, MAX_DEVICES,
@@ -281,12 +281,17 @@ fn energy_cache_path(device_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Read `<unix_ms> <microjoules>` from the cache file. Refuses to read
-/// through a symlink, mirroring the energy WAL replay hardening in
+/// through a symlink, or from a directory that [`ensure_trusted_dir`]
+/// refuses, mirroring the energy WAL replay hardening in
 /// [`crate::metrics::energy_wal`], so a planted link cannot redirect
 /// the read. Any I/O or parse failure degrades to `None` (the caller
 /// seeds instead).
 #[cfg(feature = "cli")]
 fn read_energy_cache(path: &Path) -> Option<(u64, u64)> {
+    let path = ensure_trusted_dir(path.parent()?)
+        .ok()?
+        .join(path.file_name()?);
+    let path = path.as_path();
     let meta = std::fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() {
         return None;
@@ -306,10 +311,14 @@ fn read_energy_cache(path: &Path) -> Option<(u64, u64)> {
 /// the in-memory delta.
 #[cfg(feature = "cli")]
 fn write_energy_cache(path: &Path, ts_ms: u64, uj: u64) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = write_atomic_secure(path, format!("{ts_ms} {uj}").as_bytes());
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    // This runs every minute, so a refusal is not logged.
+    let Ok(dir) = create_trusted_dir(parent) else {
+        return;
+    };
+    let _ = write_atomic_secure(&dir.join(name), format!("{ts_ms} {uj}").as_bytes());
 }
 
 // Library-only builds (`--no-default-features`) compile without
