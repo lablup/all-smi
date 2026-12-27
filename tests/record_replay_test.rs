@@ -378,3 +378,21 @@ fn large_stream_iterates_without_loading_entire_file() {
     }
     assert_eq!(count, n);
 }
+
+/// Replay builds its tab list from the header's `hosts`, which a remote
+/// recording fills with `host:port` identifiers (issue #566).
+#[test]
+fn replay_tabs_come_from_the_header_host_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("remote.ndjson");
+    let mut file = File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{{\"schema\":1,\"header\":true,\"interval_ms\":1000,\"hosts\":[\"node-a:9090\",\"[2001:db8::1]:9090\"]}}"
+    )
+    .unwrap();
+    drop(file);
+
+    let driver = all_smi::view::data_collection::ReplayDriver::open(path).unwrap();
+    assert_eq!(driver.total_hosts(), ["node-a:9090", "[2001:db8::1]:9090"]);
+}

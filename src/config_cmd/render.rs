@@ -20,18 +20,35 @@
 use serde_json::{Value as JsonValue, json};
 use std::fmt::Write;
 
+use all_smi::common::config_env::SENSITIVE_ENV_VARS;
 use all_smi::common::config_file::{Settings, SocketSetting};
+
+/// The printed value of a sensitive setting: redacted when it is set, unless
+/// `show_secrets` is. `env_var` is the variable behind the setting. It has to
+/// be in [`SENSITIVE_ENV_VARS`], because the doctor bundle redacts from that
+/// list and would otherwise disclose what this command hides.
+fn redact_setting(env_var: &str, value: &str, show_secrets: bool) -> String {
+    debug_assert!(
+        SENSITIVE_ENV_VARS.contains(&env_var),
+        "{env_var} is redacted by `config print` but missing from SENSITIVE_ENV_VARS"
+    );
+    if show_secrets || value.is_empty() {
+        value.to_string()
+    } else {
+        "<redacted>".to_string()
+    }
+}
 
 /// Convert a [`Settings`] into a TOML string that parses back into an
 /// equivalent `Settings`. Redacts `webhook_url` unless `show_secrets`
 /// is set.
 pub fn render_toml(settings: &Settings, show_secrets: bool) -> std::io::Result<String> {
     let mut out = String::new();
-    let webhook = if show_secrets || settings.alerts.webhook_url.is_empty() {
-        settings.alerts.webhook_url.clone()
-    } else {
-        "<redacted>".to_string()
-    };
+    let webhook = redact_setting(
+        "ALL_SMI_ALERTS_WEBHOOK_URL",
+        &settings.alerts.webhook_url,
+        show_secrets,
+    );
 
     writeln!(
         &mut out,
@@ -96,6 +113,18 @@ pub fn render_toml(settings: &Settings, show_secrets: bool) -> std::io::Result<S
         SocketSetting::Path(p) => writeln!(&mut out, "\"{}\"", escape_toml(p)).ok(),
     };
     writeln!(&mut out, "processes = {}", settings.api.processes).ok();
+    writeln!(
+        &mut out,
+        "process_scope = \"{}\"",
+        settings.api.process_scope
+    )
+    .ok();
+    writeln!(
+        &mut out,
+        "process_command = \"{}\"",
+        settings.api.process_command
+    )
+    .ok();
     writeln!(&mut out, "interval_secs = {}", settings.api.interval_secs).ok();
     writeln!(&mut out).ok();
 
@@ -231,11 +260,11 @@ pub fn render_toml(settings: &Settings, show_secrets: bool) -> std::io::Result<S
 /// renderer structure but flattened so downstream `jq` pipelines are
 /// predictable.
 pub fn render_json(settings: &Settings, show_secrets: bool) -> std::io::Result<String> {
-    let webhook = if show_secrets || settings.alerts.webhook_url.is_empty() {
-        JsonValue::String(settings.alerts.webhook_url.clone())
-    } else {
-        JsonValue::String("<redacted>".to_string())
-    };
+    let webhook = redact_setting(
+        "ALL_SMI_ALERTS_WEBHOOK_URL",
+        &settings.alerts.webhook_url,
+        show_secrets,
+    );
 
     let socket_value = match &settings.api.socket {
         SocketSetting::Unset | SocketSetting::Bool(false) => JsonValue::Bool(false),
@@ -262,6 +291,8 @@ pub fn render_json(settings: &Settings, show_secrets: bool) -> std::io::Result<S
             "port": settings.api.port,
             "socket": socket_value,
             "processes": settings.api.processes,
+            "process_scope": settings.api.process_scope.as_str(),
+            "process_command": settings.api.process_command.as_str(),
             "interval_secs": settings.api.interval_secs,
         },
         "alerts": {
@@ -454,5 +485,40 @@ mod tests {
             Some(nasty.to_string()),
             "full round-trip preserves every byte"
         );
+    }
+
+    /// Setting every sensitive variable's value shows up as exactly that many
+    /// redactions in both formats.
+    #[test]
+    fn redacted_settings_match_the_sensitive_variables() {
+        let mut s = Settings::default();
+        s.alerts.webhook_url = "https://hooks.example/value".to_string();
+        for text in [
+            render_toml(&s, false).unwrap(),
+            render_json(&s, false).unwrap(),
+        ] {
+            assert_eq!(
+                text.matches("<redacted>").count(),
+                SENSITIVE_ENV_VARS.len(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn process_settings_are_printed_and_round_trip() {
+        let mut s = Settings::default();
+        s.api.process_scope = "all".parse().unwrap();
+        s.api.process_command = "argv0".parse().unwrap();
+        let (raw, unknown) =
+            all_smi::common::config_file::parse_toml(&render_toml(&s, false).unwrap()).unwrap();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        let api = raw.api.expect("[api]");
+        assert_eq!(api.process_scope.as_deref(), Some("all"));
+        assert_eq!(api.process_command.as_deref(), Some("argv0"));
+
+        let json: JsonValue = serde_json::from_str(&render_json(&s, false).unwrap()).unwrap();
+        assert_eq!(json["api"]["process_scope"], "all");
+        assert_eq!(json["api"]["process_command"], "argv0");
     }
 }

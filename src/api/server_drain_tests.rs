@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::api::shutdown::DRAIN_LIMIT;
+use crate::device::process_list::ProcessPolicy;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator};
 use crate::metrics::energy_wal::{replay_from_path, spawn_wal_flush_task};
 
@@ -50,7 +51,7 @@ fn app() -> (Router, SharedState, mpsc::UnboundedReceiver<()>) {
         .route("/events", get(events_handler))
         .with_state(ApiState::new(
             state.clone(),
-            FrameBus::new(Duration::from_secs(1)),
+            FrameBus::new(Duration::from_secs(1), ProcessPolicy::default()),
         ))
         .route("/slow", get(slow));
     (router, state, starts)

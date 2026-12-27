@@ -204,6 +204,7 @@ fn exit_code_for(err: &ConfigError) -> i32 {
         ConfigError::Parse(_) => 2,
         ConfigError::SchemaVersion { .. } => 2,
         ConfigError::Semantic(_) => 2,
+        ConfigError::Env(_) => 2,
         ConfigError::UnknownKey(_) => 2,
     }
 }

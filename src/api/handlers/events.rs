@@ -317,6 +317,7 @@ fn event_id_for(frame: &LatestFrame) -> String {
 mod tests {
     use super::*;
     use crate::api::frame_bus::FrameBus;
+    use crate::device::process_list::ProcessPolicy;
     use crate::snapshot::Snapshot;
     use futures_util::StreamExt;
 
@@ -387,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn stream_emits_published_frame() {
-        let bus = FrameBus::new(Duration::from_millis(10));
+        let bus = FrameBus::new(Duration::from_millis(10), ProcessPolicy::default());
         let filter = SectionFilter::default_http();
         let rx = bus.subscribe();
         bus.publish(minimal_snapshot()).await;
@@ -399,7 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn lag_event_emitted_when_receiver_falls_behind() {
-        let bus = FrameBus::new(Duration::from_millis(10));
+        let bus = FrameBus::new(Duration::from_millis(10), ProcessPolicy::default());
         let filter = SectionFilter::default_http();
         let rx = bus.subscribe();
         // Fill the broadcast buffer past `FRAME_BUFFER` so the next

@@ -48,6 +48,7 @@ use crate::common::config_apply;
 use crate::common::config_env;
 use crate::common::config_schema::{KNOWN_TOP_LEVEL, RawConfig};
 use crate::common::paths;
+use crate::device::process_list::{CommandPolicy, ProcessScope};
 
 /// Hard ceiling on the size of a config file we are willing to read.
 ///
@@ -98,6 +99,10 @@ pub enum ConfigError {
     /// A semantic validation failure (e.g. `theme = "rainbow"`).
     #[error("config file semantic error: {0}")]
     Semantic(String),
+    /// An environment variable whose invalid value must not be ignored. The
+    /// message starts with the variable's name.
+    #[error("environment variable {0}")]
+    Env(String),
     /// With `--strict`, any unknown key at the top-level or inside a
     /// known section is reported here. The key is pre-escaped via
     /// [`escape_printable`] so a quoted TOML key containing ANSI
@@ -197,6 +202,10 @@ pub struct ApiSettings {
     pub port: u16,
     pub socket: SocketSetting,
     pub processes: bool,
+    /// Which processes are exported when `processes` is on (issue #566).
+    pub process_scope: ProcessScope,
+    /// How much of each command line is exported (issue #566).
+    pub process_command: CommandPolicy,
     pub interval_secs: u64,
 }
 
@@ -248,6 +257,8 @@ impl Default for Settings {
                 port: 9090,
                 socket: SocketSetting::Unset,
                 processes: false,
+                process_scope: ProcessScope::default(),
+                process_command: CommandPolicy::default(),
                 interval_secs: 3,
             },
             alerts: AlertConfig::default(),
@@ -377,7 +388,7 @@ fn load_from(
     };
 
     config_apply::apply_file(&raw, &mut settings)?;
-    config_env::apply_env(&mut settings, &mut warnings);
+    config_env::apply_env(&mut settings, &mut warnings)?;
 
     Ok(LoadOutcome { settings, warnings })
 }
@@ -567,7 +578,14 @@ fn scan_unknown_subkeys(top: &toml::map::Map<String, TomlValue>, out: &mut BTree
     check("view", &["hostfile", "hosts", "interval_secs"], out, top);
     check(
         "api",
-        &["port", "socket", "processes", "interval_secs"],
+        &[
+            "port",
+            "socket",
+            "processes",
+            "process_scope",
+            "process_command",
+            "interval_secs",
+        ],
         out,
         top,
     );

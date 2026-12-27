@@ -20,10 +20,6 @@ use api::run_api_mode;
 use clap::FromArgMatches;
 use cli::{Cli, Commands, LocalArgs};
 use common::config_file::{self, Settings};
-// Only read inside the `#[cfg(unix)]` block that resolves the socket
-// setting, so importing it unconditionally leaves it unused on Windows.
-#[cfg(unix)]
-use common::config_file::SocketSetting;
 use tokio::signal;
 use utils::{RuntimeEnvironment, ensure_sudo_permissions_for_api};
 
@@ -281,32 +277,8 @@ async fn run_command(cli: Cli, settings: Settings) {
             #[cfg(not(target_os = "macos"))]
             let _has_sudo = ensure_sudo_permissions_for_api();
 
-            // Resolve every CLI field via the precedence chain (CLI >
-            // env > file > default). Fields that were `None` on the CLI
-            // take their value from the merged `Settings`.
-            if args.port.is_none() {
-                args.port = Some(settings.api.port);
-            }
-            if args.interval.is_none() {
-                args.interval = Some(settings.api.interval_secs);
-            }
-            // `Option<bool>` encodes three states: explicit true /
-            // explicit false / not provided. Only fall back to the
-            // merged settings when the CLI left it as `None`; once
-            // resolved, downstream consumers always see a bare `bool`.
-            if args.processes.is_none() {
-                args.processes = Some(settings.api.processes);
-            }
-            #[cfg(unix)]
-            {
-                if args.socket.is_none() {
-                    args.socket = match &settings.api.socket {
-                        SocketSetting::Unset | SocketSetting::Bool(false) => None,
-                        SocketSetting::Bool(true) => Some(String::new()),
-                        SocketSetting::Path(p) => Some(p.clone()),
-                    };
-                }
-            }
+            // Precedence: CLI > env > file > default.
+            args.merge_settings(&settings);
 
             // Consumed only by the macOS and Linux initialisers below, both
             // cfg-gated, so on Windows this binding had no reader. Gating the
@@ -640,13 +612,7 @@ async fn run_command(cli: Cli, settings: Settings) {
                     .await;
                 }
                 "api" => {
-                    let api_args = cli::ApiArgs {
-                        port: None,
-                        interval: None,
-                        processes: None,
-                        #[cfg(unix)]
-                        socket: None,
-                    };
+                    let api_args = cli::ApiArgs::empty();
                     return Box::pin(run_command(
                         Cli {
                             config: cli.config,

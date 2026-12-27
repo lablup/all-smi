@@ -263,6 +263,11 @@ impl GpuReader for NvidiaJetsonGpuReader {
     fn includes_system_processes(&self) -> bool {
         true
     }
+
+    /// Without a working `nvidia-smi`, GPU processes are recognised by name.
+    fn gpu_processes_need_process_names(&self) -> bool {
+        true
+    }
 }
 
 /// `nvidia-smi --query-compute-apps`, available on newer Jetson models only.
