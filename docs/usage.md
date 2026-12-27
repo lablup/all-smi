@@ -127,7 +127,7 @@ Security notes:
 
 ## Interactive UI
 - **Enhanced Controls:**
-  - Keyboard: Arrow keys, Page Up/Down, Tab switching
+  - Keyboard: Left/Right arrows (switch tabs, or scroll the process list in local mode), Up/Down arrows, Page Up/Down
   - Mouse: Click column headers to sort (process view)
   - Sorting: 'd' (default), 'u' (utilization), 'g' (GPU memory), 'p' (PID), 'm' (memory), 'c' (CPU)
   - Filtering: 'f' (toggle GPU process filter - show only processes with GPU memory usage)

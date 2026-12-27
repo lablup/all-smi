@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-All-SMI is a unified GPU/NPU monitoring tool that provides both terminal UI (TUI) and Prometheus metrics interface for monitoring local and remote accelerator resources. Built with a modular, event-driven architecture on async Rust patterns, it supports multiple platforms (NVIDIA GPU, AMD GPU, Apple Silicon, Jetson, Intel Arc/Iris Xe client GPU, Intel Gaudi, Tenstorrent, Rebellions, Furiosa) and enables distributed monitoring across multiple nodes.
+All-SMI is a unified GPU/NPU monitoring tool that provides both terminal UI (TUI) and Prometheus metrics interface for monitoring local and remote accelerator resources. Built with a modular, event-driven architecture on async Rust patterns, it supports multiple platforms (NVIDIA GPU, AMD GPU, Apple Silicon, Jetson, Intel Arc/Iris Xe client GPU, Intel Gaudi, Google TPU, Tenstorrent, Rebellions, Furiosa, AWS Neuron) and enables distributed monitoring across multiple nodes.
 
 ## Table of Contents
 
@@ -21,17 +21,19 @@ All-SMI is a unified GPU/NPU monitoring tool that provides both terminal UI (TUI
 13. [Build System and Features](#build-system-and-features)
 14. [Strategy Pattern Implementation](#strategy-pattern-for-data-collection)
 15. [Testing Strategy](#testing-strategy)
-16. [Future Roadmap](#future-roadmap)
+16. [Operational implementation notes](#operational-implementation-notes)
 
 ## Overall Architecture
 
 ### System Modes
 
-All-SMI operates in three distinct modes:
+All-SMI has three long-running modes:
 
 1. **Local Mode**: Terminal UI monitoring local hardware directly
 2. **API Mode**: Headless server exposing Prometheus metrics endpoints
-3. **View Mode**: Distributed monitoring client aggregating remote instances
+3. **View Mode**: Distributed monitoring client aggregating remote instances over HTTP or SSH, or replaying a recording
+
+The `snapshot`, `record`, and `doctor` commands reuse the same readers for one-shot output, recording, and diagnosis; `config` and `service` manage the configuration file and the background service.
 
 ### Key Design Patterns
 
@@ -70,18 +72,27 @@ The architecture extensively leverages proven design patterns:
 
 ```
 src/
-├── traits/           # Mock generator interface for the mock server
 ├── device/           # Hardware abstraction layer
-│   ├── readers/      # Platform-specific implementations
-│   └── common/       # Shared device utilities
+│   ├── readers/      # Platform-specific GPU/NPU and chassis readers
+│   ├── common/       # Shared device utilities
+│   ├── hlsmi/        # Intel Gaudi hl-smi process manager
+│   ├── macos_native/ # IOReport, SMC, and thermal bindings
+│   └── windows_temp/ # Windows CPU temperature sources
 ├── metrics/          # Energy accounting and GPU reading helpers
 ├── view/             # TUI orchestration and lifecycle
-│   └── data_collection/  # Strategy pattern implementation
+│   └── data_collection/  # Local, remote, SSH, and replay collectors
 ├── ui/               # Rendering and widget system
-├── api/              # Web server and HTTP handlers
-├── network/          # HTTP client and remote polling
+├── api/              # Web server, HTTP handlers, and metric exporters
+├── network/          # HTTP and SSH clients, metrics parser
 ├── parsing/          # Command output processing
+├── snapshot/         # One-shot snapshot collection and output
+├── record/           # Recording and replay files
+├── doctor/           # Self-diagnosis checks
+├── service_cmd/      # systemd, launchd, and Windows service management
+├── config_cmd/       # `config` subcommands
 ├── storage/          # Disk information modeling
+├── mock/             # Mock server
+├── traits/           # Mock generator interface for the mock server
 ├── utils/            # System utilities and helpers
 └── common/           # Shared application concerns
 ```
@@ -137,7 +148,7 @@ API mode supports Unix Domain Sockets (UDS) as an alternative to TCP for local I
   - Stale socket removal on startup (atomic, TOCTOU-safe)
   - Graceful cleanup on shutdown via signal handlers
 - **Security**: Socket permissions set to `0600` immediately after bind
-- **Platform availability**: Unix only (Linux, macOS); Windows pending Rust ecosystem support
+- **Platform availability**: Unix only (Linux, macOS)
 
 #### Architecture
 ```
@@ -277,15 +288,11 @@ Local and remote collection share the `DataCollectionStrategy` trait in `src/vie
 
 ### Conditional Compilation
 
+Readers are compiled per target in `src/device/readers/mod.rs`. The Google TPU, Tenstorrent, and AWS Neuron readers and the AMD plugin loader are Linux-only, the native Apple readers are macOS-only, and the ADL, WMI, and PDH code is Windows-only. Parsers that do no I/O are also compiled under `cfg(test)` on every platform, so the Linux test runner covers them:
+
 ```rust
-#[cfg(target_os = "macos")]
-mod apple_silicon;
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-mod nvidia;
-
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-mod nvidia_jetson;
+#[cfg(any(target_os = "windows", test))]
+pub mod cpu_windows_arm;
 ```
 
 ## Networking and Remote Monitoring
@@ -318,21 +325,20 @@ mod nvidia_jetson;
    - Tabs, statuses, and the Users coverage count follow the reloaded host list; `--hosts` and hostfile hosts are merged and de-duplicated by `host:port`
 
 5. **Connection Staggering**
-   - 500ms delays for 100+ nodes
+   - The hosts' first requests in a tick are spread over 500 ms
    - Prevents overwhelming system listen queues
    - Respects `kern.ipc.somaxconn` limits
 
 6. **Adaptive Behavior**
-   - Update intervals: 2-6 seconds based on cluster size
-   - Dynamic timeout adjustments
+   - Update intervals: 3-6 seconds based on the number of hosts
    - Graceful degradation on failures
 
 ### Security Measures
 
 1. **SSRF Prevention**
-   - URL validation blocks internal services
-   - Private IP detection and warnings
-   - Path/query sanitization
+   - Only `http` and `https` endpoints are accepted
+   - Localhost and private addresses are allowed, with a one-time warning
+   - The path is always `/metrics`; query and fragment are dropped
 
 2. **Authentication**
    - Bearer token support via `ALL_SMI_AUTH_TOKEN`
@@ -341,8 +347,7 @@ mod nvidia_jetson;
 
 3. **Rate Limiting**
    - 10 requests/second per host
-   - Sliding window implementation
-   - Automatic cleanup of expired entries
+   - One-second window that restarts after it expires
 
 ## Terminal UI Implementation
 
@@ -403,7 +408,7 @@ mod nvidia_jetson;
 
 #### Task Organization
 - **Data Collection Tasks**: Run in background with tokio::spawn
-- **UI Task**: Main thread handles terminal events
+- **UI Task**: Handles terminal events and rendering
 - **Network Tasks**: Concurrent remote fetching
 - **State Updates**: Quick mutex locks for minimal contention
 
@@ -416,8 +421,6 @@ mod nvidia_jetson;
 
 2. **Connection Pooling**
    - HTTP connections reused
-   - DNS results cached
-   - SSL session resumption
 
 3. **Template Responses**
    - Mock server uses pre-allocated templates
@@ -428,7 +431,7 @@ mod nvidia_jetson;
 
 1. **Semaphore Limiting**
    ```rust
-   let semaphore = Arc::new(Semaphore::new(64));
+   let semaphore = Arc::new(Semaphore::new(AppConfig::MAX_CONCURRENT_CONNECTIONS)); // 128
    ```
    - Prevents resource exhaustion
    - Fair scheduling of requests
@@ -436,11 +439,12 @@ mod nvidia_jetson;
 
 2. **Adaptive Intervals**
    ```rust
-   fn adaptive_interval(node_count: usize) -> u64 {
-       match node_count {
-           0..=10 => 2,
-           11..=50 => 3,
-           51..=100 => 4,
+   fn adaptive_interval(remote_nodes: usize) -> u64 {
+       match remote_nodes {
+           0 => if apple_silicon { 1 } else { 2 }, // local monitoring
+           1..=10 => 3,
+           11..=50 => 4,
+           51..=100 => 5,
            _ => 6,
        }
    }
@@ -450,15 +454,8 @@ mod nvidia_jetson;
 
 ### Error Type Hierarchy
 
-1. **Application Errors**
-   - Custom `AppError` enum (planned)
-   - Domain-specific error types
-   - Structured error information
-
-2. **Library Errors**
-   - `anyhow::Error` for general errors
-   - `thiserror` for custom derives
-   - Automatic `From` implementations
+- `anyhow::Error` for general errors in the binary
+- `thiserror` for typed errors, such as `CollectionError`
 
 ### Recovery Strategies
 
@@ -469,25 +466,17 @@ mod nvidia_jetson;
 
 2. **Retry Mechanisms**
    - Network operations retry automatically
-   - Exponential backoff prevents storms
+   - Per-host exponential backoff after repeated failures
    - Maximum retry limits
 
 3. **Fallback Paths**
    - NVIDIA: NVML → nvidia-smi
-   - Network: Primary → backup endpoints
-   - UI: Full → simplified display
+   - Intel GPU: Level Zero → sysfs or WMI
+   - SSH: `all-smi snapshot` → `nvidia-smi` / `rocm-smi`
 
 ### Resource Cleanup
 
-```rust
-impl Drop for TerminalState {
-    fn drop(&mut self) {
-        // Restore terminal on panic
-        disable_raw_mode();
-        execute!(stdout(), LeaveAlternateScreen);
-    }
-}
-```
+The TUI restores the terminal on exit and from a panic hook (`src/view/terminal_manager.rs`). Background processes such as `hl-smi` run in their own process group and are stopped with their manager.
 
 ## Security Architecture
 
@@ -506,8 +495,8 @@ impl Drop for TerminalState {
 
 1. **Metric Parsing**
    - Bounds checking on all values
-   - Regex size limits (10MB DFA)
-   - Input truncation at 32KB
+   - Response bodies are truncated at 10 MiB and label strings over 32 KiB are dropped
+   - The interactive filter limits the compiled size of user-supplied regular expressions
 
 2. **URL Validation**
    - Scheme restrictions (http/https only)
@@ -531,22 +520,17 @@ impl Drop for TerminalState {
 ### Static Configuration
 
 ```rust
-pub const DEFAULT_UPDATE_INTERVAL: u64 = 3;
 pub const MAX_CONCURRENT_CONNECTIONS: usize = 128;
 pub const CONNECTION_TIMEOUT_SECS: u64 = 3;     // per request attempt
 pub const CONNECT_TIMEOUT_MS: u64 = 1000;       // per TCP connect
 pub const REMOTE_SCRAPE_BUDGET_MS: u64 = 4000;  // per scrape tick
-pub const MAX_HISTORY_SIZE: usize = 60;
+pub const HISTORY_MAX_ENTRIES: usize = 1024;
 ```
 
 ### Dynamic Configuration
 
-1. **Environment Variables**
-   ```bash
-   ALL_SMI_AUTH_TOKEN=secret
-   SUPPRESS_LOCALHOST_WARNING=1
-   ALL_SMI_MAX_CONNECTIONS=128
-   ```
+1. **Config file and environment variables**
+   - An optional TOML file and `ALL_SMI_<SECTION>_<KEY>` variables; see the [configuration reference](configuration.md)
 
 2. **Runtime Adjustments**
    - User-configurable update intervals
@@ -566,7 +550,7 @@ pub const MAX_HISTORY_SIZE: usize = 60;
 [features]
 default = ["cli", "amd"]
 # CLI parsing, TUI, and the axum API server
-cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs"]
+cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:reqwest", "dep:russh", ...]
 # Accepted no-op; glibc Linux always contains the runtime loader
 amd = []
 # Enables the mock server binary
@@ -616,11 +600,12 @@ core-foundation = "0.10"
   [profile.release]
   lto = true
   codegen-units = 1
-  opt-level = 3
+  opt-level = "z"
+  strip = true
+  panic = "abort"
   ```
 
 - **Static Linking**
-  - Vendored OpenSSL for musl
   - Self-contained binaries
   - Cross-compilation support
 
@@ -679,9 +664,13 @@ The trait defines a unified interface for all data collection strategies, enabli
 - Implements connection pooling and rate limiting
 - Features:
   - Concurrent connection management (semaphore-based)
-  - Optimized regex parsing with DFA size limits
+  - Line parsing without regular expressions or per-line allocation
   - Connection staggering for high-scale deployments
   - Deduplication of storage information
+
+###### SSH and replay collectors
+- `ssh_strategy.rs` runs `all-smi snapshot` or a vendor tool on each host over SSH
+- `replay_collector.rs` feeds recorded frames into the same state update path
 
 ##### 3. DataAggregator
 - Centralized aggregation logic
@@ -711,8 +700,6 @@ Centralized configuration management:
 ##### 5. CollectionError
 ```rust
 pub enum CollectionError {
-    ConnectionError(String),
-    ParseError(String),
     IoError(#[from] std::io::Error),
     Other(String),
 }
@@ -739,7 +726,6 @@ collector.update_state(app_state, data, &config).await;
 
 // Remote mode
 let collector = RemoteCollectorBuilder::new()
-    .with_max_connections(64)
     .with_hosts(hosts)
     .build();
 let data = collector.collect(&config).await?;
@@ -748,39 +734,20 @@ collector.update_state(app_state, data, &config).await;
 
 ## Security Enhancements (PR #53)
 
-### 1. SSRF Prevention
-- **URL Validation**: Comprehensive URL validation in `NetworkClient`
-  - Scheme validation (only http/https)
-  - Private IP detection and warnings
-  - Path/query/fragment sanitization
-  - Port range validation
-- **Localhost Warning Suppression**: Environment variable control for development
+### 1. Endpoint and Input Validation
 
-### 2. ReDoS Protection
-- **Regex Limits**: Size and complexity limits using `RegexBuilder`
-  - 10MB DFA size limit
-  - Optimized patterns to prevent quadratic complexity
-- **Input Size Limits**: 32KB maximum for regex processing
+See [Security Measures](#security-measures) and [Input Validation](#input-validation).
 
-### 3. Command Injection Prevention
+### 2. Command Injection Prevention
 - **External command validation** (`src/device/common/validation.rs`):
   - Command names, arguments, and executable paths are checked before any CLI-backed reader spawns a process
 
-### 4. Authentication Support
-- **Bearer Token**: Via `ALL_SMI_AUTH_TOKEN` environment variable
-- **Automatic Header Injection**: All remote requests include auth headers
-
-### 5. Rate Limiting
-- **Per-Host Limits**: 10 requests/second sliding window
-- **Automatic Cleanup**: Expired rate limit entries removed
-- **Graceful Degradation**: Returns error when limit exceeded
-
-### 6. Memory Exhaustion Prevention
+### 3. Memory Exhaustion Prevention
 - **HashMap Limits**: Maximum 256 devices per type
 - **Input Truncation**: 10MB maximum with automatic truncation
 - **Pre-allocated Capacity**: Efficient memory usage
 
-### 7. Resource Leak Prevention
+### 4. Resource Leak Prevention
 - **Panic Hooks**: Cleanup subprocesses on panic
 - **Catch Unwind**: Reader threads wrapped for safety
 - **Process Group Management**: Ensures proper parent-child cleanup
@@ -805,27 +772,24 @@ collector.update_state(app_state, data, &config).await;
 - **String Operations**: Pre-allocated capacity (8KB)
 - **std::mem::take**: Avoid unnecessary clones
 
-### 4. Connection Management
-- **Staggered Connections**: 500ms spread for 100+ nodes
-- **Connection Pool**: 200 idle connections per host
-- **TCP Keepalive**: Maintains persistent connections
-- **Retry Logic**: 3 attempts for fast failures, no retry after a timeout, per-host backoff after repeated failures
-
-### 5. Input Validation
+### 4. Input Validation
 - **Hostfile Limits**:
   - Path traversal prevention
   - 10MB file size limit
   - 1000 host maximum
   - ASCII validation
 
-## Module Organization
+## Module Map
 
 ### `/src/view/data_collection/`
 ```
 mod.rs              # Module exports and re-exports
 strategy.rs         # Trait definition and common types
-local_collector.rs  # Local data collection implementation
-remote_collector.rs # Remote data collection implementation
+local_collector.rs  # Local data collection
+remote_collector.rs # Remote collection over HTTP
+ssh_strategy.rs     # Remote collection over SSH
+replay_collector.rs # Playback of recorded frames
+hostfile.rs         # Hostfile parsing and reload
 aggregator.rs       # Data aggregation logic
 ```
 
@@ -849,105 +813,15 @@ aggregator.rs       # Data aggregation logic
 4. **MetricsParser** (`/src/network/metrics_parser.rs`)
    - Prometheus format parsing
    - Size-limited processing
-   - Efficient regex matching
-
-## Configuration and Environment
-
-### Environment Variables
-- `ALL_SMI_AUTH_TOKEN`: Bearer token for remote authentication
-- `SUPPRESS_LOCALHOST_WARNING`: Suppress localhost connection warnings
-- `ALL_SMI_MAX_CONNECTIONS`: Override max concurrent connections
-
-### Adaptive Behavior
-- **Connection Limits**: Based on system file descriptor limits
-- **Update Intervals**: 2-6 seconds based on node count
-- **Connection Concurrency**: Limited to 64 to respect system limits
-
-## Testing Considerations
-
-### Unit Testing
-- Each strategy can be tested independently
-- Mock implementations of the trait for testing
-- Isolated aggregator testing
-
-### Integration Testing
-- Mock server for remote collector testing
-- Platform-specific reader testing
-- End-to-end collection pipeline testing
-
-### Performance Testing
-- High-scale connection testing (128+ nodes)
-- Memory usage under load
-- Parsing performance with large inputs
-
-## Future Extensibility
-
-### Potential New Strategies
-1. **FileCollector**: Read metrics from files
-2. **DatabaseCollector**: Query metrics from databases
-3. **CloudCollector**: Integrate with cloud provider APIs
-4. **HybridCollector**: Combine multiple strategies
-
-### Enhancement Opportunities
-1. **Caching Layer**: Add caching to reduce collection overhead
-2. **Compression**: Compress remote data transfer
-3. **Metrics Export**: Additional export formats beyond Prometheus
-4. **Plugin System**: Dynamic strategy loading
-
-### Integration with Overall Architecture
-
-The Strategy pattern implementation integrates seamlessly with the existing architecture:
-- **Async Compatibility**: All strategies implement async traits
-- **State Management**: Unified AppState updates across strategies
-- **Error Handling**: Consistent error propagation
-- **Performance**: Optimized for high-scale deployments
 
 ## Testing Strategy
 
-### Unit Testing
+- **Unit tests** live beside the code. Parsers run against fixtures, so they need no hardware.
+- **Integration tests** in `tests/` cover the config file, snapshot, record and replay, SSE, SSH transport, and the library API. Fixtures in `tests/fixtures/prometheus/` pin the exposition of each mock platform.
+- **The mock server** simulates clusters with failing nodes for remote and high-scale tests.
+- **Shell scripts** in `tests/` run all-smi inside containers.
 
-1. **Module Tests**
-   ```rust
-   #[cfg(test)]
-   mod tests {
-       use super::*;
-
-       #[tokio::test]
-       async fn test_local_collector() {
-           // Test implementation
-       }
-   }
-   ```
-
-2. **Property Testing**
-   - Input fuzzing for parsers
-   - Boundary value testing
-   - Error path validation
-
-### Integration Testing
-
-1. **Hardware Integration**
-   - Mock implementations for CI
-   - Real hardware tests locally
-   - Platform-specific test suites
-
-2. **Network Integration**
-   - Mock server for remote testing
-   - Connection failure scenarios
-   - High-scale simulations
-
-### End-to-End Testing
-
-1. **Shell Scripts**
-   ```bash
-   test_high_scale.sh
-   test_error_recovery.sh
-   ```
-
-2. **Performance Testing**
-   - Load testing with mock server
-   - Memory leak detection
-   - CPU profiling
+See the [testing guide](../TESTING.md) for commands.
 
 ## Dependencies Overview
 
@@ -959,12 +833,17 @@ The Strategy pattern implementation integrates seamlessly with the existing arch
 ### Networking
 - **axum**: Lightweight async web framework
 - **reqwest**: Feature-rich HTTP client
-- **hyper**: Low-level HTTP implementation
+- **russh**: SSH transport
+- **tonic/prost**: gRPC client for Google TPU metrics
+- **hyper**: HTTP server of the mock server
 
 ### Hardware Interface
 - **nvml-wrapper**: NVIDIA GPU management
 - **sysinfo**: Cross-platform system info
-- **metal/objc**: macOS Metal framework
+- **core-foundation**: macOS IOReport bindings
+- **luwen**: Tenstorrent telemetry (Linux)
+- **libloading**: Runtime loading of the AMD companion and Level Zero
+- **windows/wmi**: Windows APIs and WMI queries
 
 ### Data Processing
 - **serde**: High-performance serialization
@@ -973,7 +852,6 @@ The Strategy pattern implementation integrates seamlessly with the existing arch
 
 ### UI/Terminal
 - **crossterm**: Cross-platform terminal control
-- **unicode-width**: Accurate text rendering
 
 ## Code Quality Patterns
 
@@ -989,23 +867,6 @@ macro_rules! parse_metric {
 }
 ```
 
-### Generic Programming
-
-1. **Type-Safe Parsing**
-   ```rust
-   fn parse_number<T: FromStr>(s: &str) -> Option<T> {
-       s.trim().parse().ok()
-   }
-   ```
-
-2. **Associated Types**
-   ```rust
-   trait Collector {
-       type Data;
-       type Error;
-   }
-   ```
-
 ### Memory Management
 
 1. **RAII Patterns**
@@ -1017,70 +878,6 @@ macro_rules! parse_metric {
    - `Arc<Mutex<T>>` for shared state
    - `Box<dyn Trait>` for polymorphism
    - `Rc` avoided due to async requirements
-
-## Future Roadmap
-
-### Planned Enhancements
-
-1. **Additional Platforms**
-   - Intel Arc GPU via oneAPI
-   - Qualcomm NPU support
-
-2. **Extended Metrics**
-   - Network bandwidth monitoring
-   - PCIe throughput tracking
-   - Tensor core utilization
-
-3. **Advanced Features**
-   - Historical data persistence
-   - Alerting and thresholds
-   - Cluster management UI
-   - REST API for configuration
-
-4. **Performance Improvements**
-   - Zero-copy parsing
-   - SIMD optimizations
-   - Custom allocators
-
-### Architecture Evolution
-
-1. **Plugin System**
-   - Dynamic library loading
-   - Custom metric collectors
-   - Third-party integrations
-
-2. **Distributed Architecture**
-   - Peer-to-peer metric sharing
-   - Consensus-based aggregation
-   - Fault-tolerant clustering
-
-3. **Cloud Native**
-   - Kubernetes operator
-   - Helm charts
-   - Service mesh integration
-   - Cloud provider APIs
-
-## Conclusion
-
-All-SMI represents a sophisticated example of modern systems programming in Rust. The architecture successfully balances:
-
-- **Performance**: Efficient resource usage and minimal overhead
-- **Reliability**: Robust error handling and recovery
-- **Maintainability**: Clean module boundaries and clear abstractions
-- **Extensibility**: Plugin architecture and trait-based design
-- **Security**: Comprehensive validation and privilege management
-- **User Experience**: Responsive UI and intuitive interactions
-
-The recent Strategy pattern refactoring (PR #53) exemplifies the project's commitment to continuous improvement, establishing patterns that will serve the project well as it scales to support new platforms and use cases.
-
-The codebase demonstrates best practices in:
-- Async Rust programming
-- Cross-platform systems development
-- Security-conscious design
-- Performance optimization
-- User interface implementation
-
-This architecture provides a solid foundation for future enhancements while maintaining the flexibility to adapt to evolving requirements in the GPU monitoring space.
 
 ## Operational implementation notes
 

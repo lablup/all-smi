@@ -9,7 +9,7 @@ Launchpad build environments do NOT have internet access. This means:
 - The build must use system-provided packages only
 
 ### Build Dependencies
-The following packages are required and must be available in the Ubuntu repository:
+The following packages are required and must be available in the Ubuntu archive or in a dependency PPA of the target PPA:
 - `rustc-1.97 | rustc (>= 1.97)` - Rust compiler for the current dependency set
 - `cargo-1.97 | cargo (>= 1.97)` - Cargo for the current lockfile/dependency set
 - `pkg-config` - For finding system libraries
@@ -17,6 +17,7 @@ The following packages are required and must be available in the Ubuntu reposito
 - `protobuf-compiler` - Protocol buffer compiler
 - `libprotobuf-dev` - Well-known protobuf includes such as `timestamp.proto`
 - `cmake` - Build system
+- `libdrm-dev` - libdrm headers for the AMD companion library
 
 ### Control file copies
 
