@@ -20,9 +20,9 @@ use crate::device::{ChassisInfo, FanInfo};
 
 use super::prometheus_labels::Labels;
 use crate::metrics::energy::MAX_POWER_WATTS;
+use crate::parsing::sanitize::MAX_FANS_PER_CHASSIS;
 
 const MAX_CHASSIS_PER_SCRAPE: usize = 256;
-const MAX_FANS_PER_CHASSIS: usize = 256;
 const MAX_FAN_RPM: f64 = 1_000_000.0;
 const MAX_ABS_TEMPERATURE_CELSIUS: f64 = 1_000.0;
 

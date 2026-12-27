@@ -867,9 +867,11 @@ impl DataCollectionStrategy for LocalCollector {
     async fn update_state(
         &self,
         app_state: Arc<Mutex<AppState>>,
-        data: CollectionData,
+        mut data: CollectionData,
         _config: &CollectionConfig,
     ) {
+        data.sanitize_local();
+
         // Check if we need to initialize readers
         if !*self.initialized.lock().await {
             self.initialize_readers(app_state.clone()).await;

@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! Bounded retry for WAL file operations another process is blocking
-//! (issue #555).
+//! (issue #555). The rollover of `record` uses it too, right after it closes a
+//! segment.
 //!
 //! The WAL is opened with `share_mode(0)` on Windows, so an open fails while
 //! any other process has a data handle on the file, however briefly and
@@ -39,7 +40,7 @@ const SHARING_VIOLATION: i32 = 32;
 
 /// What is being retried. The operations report a busy file differently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FileOp {
+pub(crate) enum FileOp {
     /// Opening or deleting a file.
     Open,
     /// Renaming over an existing file.
@@ -64,7 +65,7 @@ pub(super) fn is_busy_code(op: FileOp, code: i32) -> bool {
 /// Run `f`, waiting up to [`RETRY_BUDGET`] while the file is busy.
 ///
 /// Sleeps between attempts, so async callers must be on a blocking thread.
-pub(super) fn while_busy<T>(op: FileOp, f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn while_busy<T>(op: FileOp, f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     // The numbers mean something else on Unix (32 is `EPIPE`, 5 is `EIO`).
     let is_busy = |e: &io::Error| {
         cfg!(windows) && e.raw_os_error().is_some_and(|code| is_busy_code(op, code))

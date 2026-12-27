@@ -52,6 +52,9 @@ PLATFORM="nvidia"
 OUTPUT="hosts.csv"
 FAILURE_NODES=0
 PORTS_PER_PROCESS=50
+# PIDs of the servers this script started, in the working directory next to the
+# hosts_*.csv files. `stop` reads it.
+PIDFILE="mock-cluster.pids"
 
 # Function to show help
 show_help() {
@@ -62,7 +65,7 @@ show_help() {
     echo -e "    $(basename "$0") stop"
     echo ""
     echo -e "${YELLOW}${BOLD}COMMANDS:${RESET}"
-    echo -e "    ${GREEN}stop${RESET}                        Stop all running mock servers"
+    echo -e "    ${GREEN}stop${RESET}                        Stop the mock servers started from this directory"
     echo ""
     echo -e "${YELLOW}${BOLD}OPTIONS:${RESET}"
     echo -e "    ${GREEN}--port-range${RESET} <range>        Port range, e.g., 10001-10010 or 10001"
@@ -84,11 +87,31 @@ show_help() {
     echo -e "    $(basename "$0") stop"
 }
 
+# Whether a PID still belongs to a mock server, since PIDs are reused
+is_mock_server() {
+    local command
+    [[ "$1" =~ ^[0-9]+$ ]] || return 1
+    # The program itself, not a command line that merely mentions it
+    read -r command _ < <(ps -p "$1" -o args= 2>/dev/null)
+    [[ "${command##*/}" == all-smi-mock-server ]]
+}
+
 # Check for stop command
 if [[ "$1" == "stop" ]]; then
-    info "Stopping all mock servers..."
-    pkill -f all-smi-mock-server
-    KILLED=$?
+    info "Stopping mock servers..."
+    KILLED=1
+    if [ -f "$PIDFILE" ]; then
+        while read -r pid; do
+            if is_mock_server "$pid" && kill "$pid"; then
+                KILLED=0
+            fi
+        done < "$PIDFILE"
+        rm -f "$PIDFILE"
+    else
+        warning "No $PIDFILE in this directory; stopping every mock server you own"
+        pkill -u "$(id -u)" -f all-smi-mock-server
+        KILLED=$?
+    fi
     if [ $KILLED -eq 0 ]; then
         success "Mock servers stopped successfully"
     else
@@ -199,21 +222,26 @@ for i in $(seq 0 $((NUM_PROCESSES - 1))); do
         info "Starting process $((i + 1)): ports $PROCESS_START-$PROCESS_END (nodes starting from node-$(printf %04d $NODE_START_INDEX))"
         
         # Build command with all arguments
-        CMD="./target/release/all-smi-mock-server"
-        CMD="$CMD --port-range $PROCESS_START-$PROCESS_END"
-        CMD="$CMD --gpu-name \"$GPU_NAME\""
-        CMD="$CMD --platform $PLATFORM"
-        CMD="$CMD -o hosts_$i.csv"
-        CMD="$CMD --start-index $NODE_START_INDEX"
+        CMD=(
+            ./target/release/all-smi-mock-server
+            --port-range "$PROCESS_START-$PROCESS_END"
+            --gpu-name "$GPU_NAME"
+            --platform "$PLATFORM"
+            -o "hosts_$i.csv"
+            --start-index "$NODE_START_INDEX"
+        )
         
         # Only add failure-nodes to first process to avoid conflicts
         if [ $i -eq 0 ] && [ $FAILURE_NODES -gt 0 ]; then
-            CMD="$CMD --failure-nodes $FAILURE_NODES"
+            CMD+=(--failure-nodes "$FAILURE_NODES")
         fi
         
-        # Execute in background with explicit ulimit and save PID
-        (ulimit -n 1048575 && eval "$CMD") &
+        # Execute in background with explicit ulimit and save PID. `exec` makes
+        # the PID the server's own rather than the subshell's.
+        (ulimit -n 1048575 && exec "${CMD[@]}") &
         PIDS+=($!)
+        # Appended, so `stop` also covers an earlier cluster still running
+        echo "$!" >> "$PIDFILE"
     fi
 done
 

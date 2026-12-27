@@ -80,7 +80,7 @@ use super::energy::{EnergyKey, MAX_DEVICES, PowerIntegrator};
 
 #[cfg(test)]
 mod faults;
-mod retry;
+pub(crate) mod retry;
 
 use retry::{FileOp, while_busy};
 

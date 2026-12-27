@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 
 use crate::parsing::common::sanitize_label_value;
+use crate::parsing::sanitize::is_terminal_unsafe;
 
 /// Most labels kept from one line.
 pub(crate) const MAX_LABELS: usize = 100;
@@ -163,15 +164,15 @@ impl<'a> Iterator for QuoteAwareSplit<'a> {
     }
 }
 
-fn has_control_chars(s: &str) -> bool {
-    s.chars().any(char::is_control)
+fn has_unsafe_chars(s: &str) -> bool {
+    s.chars().any(is_terminal_unsafe)
 }
 
 /// Borrowing form of [`sanitize_label_value`]: identical output, allocated
 /// only when stripping or truncation changes the text.
 fn sanitize_borrowed(raw: &str) -> Cow<'_, str> {
     let cleaned = raw.trim().trim_matches('"');
-    if cleaned.len() <= MAX_LABEL_LENGTH && !has_control_chars(cleaned) {
+    if cleaned.len() <= MAX_LABEL_LENGTH && !has_unsafe_chars(cleaned) {
         Cow::Borrowed(cleaned)
     } else {
         Cow::Owned(sanitize_label_value(raw))
@@ -185,7 +186,7 @@ fn sanitize_key(raw: &str) -> Cow<'_, str> {
 
 /// Strip the surrounding double quotes from a Prometheus label value and
 /// un-escape the sequences emitted by `MetricBuilder::metric` (`\\`, `\"`,
-/// `\n`, `\r`). Borrows unless the value holds an escape, a control
+/// `\n`, `\r`). Borrows unless the value holds an escape, a terminal-unsafe
 /// character, or more than [`MAX_LABEL_LENGTH`] bytes; the result always
 /// equals [`unescape_label_value_owned`].
 pub(crate) fn unescape_label_value(raw: &str) -> Cow<'_, str> {
@@ -194,7 +195,7 @@ pub(crate) fn unescape_label_value(raw: &str) -> Cow<'_, str> {
         (Some(s), true) if trimmed.len() >= 2 => &s[..s.len() - 1],
         _ => return sanitize_borrowed(raw),
     };
-    if inner.len() <= MAX_LABEL_LENGTH && !inner.contains('\\') && !has_control_chars(inner) {
+    if inner.len() <= MAX_LABEL_LENGTH && !inner.contains('\\') && !has_unsafe_chars(inner) {
         Cow::Borrowed(inner)
     } else {
         Cow::Owned(unescape_label_value_owned(raw))

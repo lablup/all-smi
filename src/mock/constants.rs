@@ -76,6 +76,9 @@ pub const DEFAULT_INTEL_GPU_NAME: &str = "Intel Arc A770";
 pub const NUM_GPUS: usize = 8;
 pub const UPDATE_INTERVAL_SECS: u64 = 3;
 pub const MAX_CONNECTIONS_PER_SERVER: usize = 10;
+/// Seconds a connection may sit without a complete request header. The same as
+/// the `Keep-Alive` timeout the responses advertise.
+pub const CONNECTION_IDLE_TIMEOUT_SECS: u64 = 60;
 
 // Disk size options in bytes
 pub const DISK_SIZE_1TB: u64 = 1024 * 1024 * 1024 * 1024;

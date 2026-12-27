@@ -104,7 +104,7 @@ Key flags:
 | `--ssh user@host[:port][,...]` | — | Comma-separated SSH targets. |
 | `--ssh-hostfile <path>` | — | One `user@host[:port]` per line; `#` comments allowed. |
 | `--ssh-key <path>` | auto-probe | Overrides `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` discovery. |
-| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | Matches OpenSSH semantics. |
+| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | `yes` refuses unknown host keys, `accept-new` trusts a host on first use, `no` accepts any key. See [Host key verification](#host-key-verification) for what is read from `known_hosts`. |
 | `--ssh-timeout-secs <n>` | `10` | Per-target TCP/handshake timeout. |
 | `--ssh-fallback nvidia-smi,rocm-smi,none` | both enabled | Which shim(s) to try when `all-smi` is absent. |
 | `--ssh-known-hosts <path>` | `~/.ssh/known_hosts` | Custom known-hosts file. |
@@ -124,6 +124,22 @@ Security notes:
   `~/.bashrc`). If persistence fails, accepted keys are kept in an
   in-process cache so a subsequent connection in the same run can still
   detect a key change.
+- Device rows from a remote host are limited to 256, and terminal control
+  characters are removed from their text before it is displayed.
+- A target whose user part contains whitespace or control characters is
+  rejected.
+
+### Host key verification
+
+`yes` and `accept-new` read the `known_hosts` file as follows:
+
+- Plain, `[host]:port`, comma-separated, and hashed (`HashKnownHosts yes`) entries are matched against the target. Host names are compared without regard to case. New entries are written in plain form.
+- A key on an `@revoked` line is rejected even if another line trusts it. An `@revoked` line whose key cannot be parsed only blocks first use, so correct it. A revocation whose host field contains a wildcard or a negation (`*`, `?`, `!`), or a hash all-smi cannot read, applies to every host.
+- `@cert-authority` lines, and wildcard or negated host patterns on other lines, are not evaluated. A host covered only by such a line counts as unknown. Only the one file is read, not the system-wide `/etc/ssh/ssh_known_hosts`.
+- `accept-new` refuses to add a host while the file has entries that might cover it but cannot be evaluated: a malformed or unknown host hash, or a matching line whose key cannot be parsed. Correct or remove the entry, or add the host with `ssh`.
+- The server's Ed25519 key is preferred, whatever types the file holds. A host saved only with another key type is therefore rejected as changed if it also has an Ed25519 key: add that key to the file.
+
+A rejected host shows `host-key-rejected`. The message is the same for an unknown, changed, or revoked key and for entries that cannot be evaluated.
 
 ## Interactive UI
 - **Enhanced Controls:**

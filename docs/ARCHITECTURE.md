@@ -741,6 +741,8 @@ See [Security Measures](#security-measures) and [Input Validation](#input-valida
 ### 2. Command Injection Prevention
 - **External command validation** (`src/device/common/validation.rs`):
   - Command names, arguments, and executable paths are checked before any CLI-backed reader spawns a process
+- **Tool resolution** (`src/device/common/tool_path.rs`):
+  - `nvidia-smi`, `hl-smi`, `furiosa-smi`, `rbln-stat`, `tt-smi`, and `tpu-info` are resolved to an absolute path, fixed install directories first (on Windows the system directory before them) and absolute `PATH` entries second. Readers, platform detection, and the matching `doctor` checks run that path. It is looked up again when the file is gone, and a lookup that found nothing is repeated after 60 seconds at the earliest. A path containing `..` or a character `validate_command` rejects is skipped
 
 ### 3. Memory Exhaustion Prevention
 - **HashMap Limits**: Maximum 256 devices per type
@@ -751,6 +753,7 @@ See [Security Measures](#security-measures) and [Input Validation](#input-valida
 - **Panic Hooks**: Cleanup subprocesses on panic
 - **Catch Unwind**: Reader threads wrapped for safety
 - **Process Group Management**: Ensures proper parent-child cleanup
+- **Bounded commands** (`src/utils/command_timeout.rs`): stdout and stderr are drained while the child runs, capped at 16 MiB each, so large output cannot stall it. A timeout kills the child's whole process group on Unix and the child alone on Windows, a killed child gets 250 ms to be reaped, and a process that keeps the output pipe open delays the caller by at most another 250 ms. Runs that have not ended by then are tracked: once 8 of one command are outstanding, it is not started again and callers get a timeout error until some of them end
 
 ## Performance Optimizations (PR #53)
 
@@ -893,6 +896,7 @@ See the [service guide](services.md) for installation and operating procedures. 
 
 ### TUI input and export safeguards
 
+- External strings are sanitized once, where they enter all-smi, by `src/parsing/sanitize.rs`: local process and storage rows in `LocalCollector::update_state`, SSH device rows in `exec_and_parse`, replay frames and header hosts in `Replayer::classify_line`, connection errors in `ConnectionStatus::mark_failure`, and Prometheus labels in the label parser. The differential renderer passes escape sequences through for the renderers' own colors, so a new ingest path must call the sanitizer itself.
 - Webhook clients do not follow redirects. This prevents redirect-based pivots, not direct requests to a configured internal address; the operator still controls the destination.
 - The interactive filter buffer is capped at 512 characters and the lexer at 16 KiB. These bounds limit parse work on pasted or programmatically supplied input.
 - Users-tab exports reject symlinks at the cache-directory and output-file paths. Unix files are owner-only (`0600`); Windows uses exclusive sharing.

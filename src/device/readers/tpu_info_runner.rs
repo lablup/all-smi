@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::device::common::tool_path::TPU_INFO;
 use crate::utils::command::new_command;
+use crate::utils::command_timeout::run_prepared_with_timeout;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +33,9 @@ const POLL_INTERVAL_IDLE_SECS: u64 = 30;
 /// CLI polling interval when gRPC IS available
 /// This is rarely used since gRPC handles metrics directly
 const POLL_INTERVAL_ACTIVE_SECS: u64 = 5;
+
+/// Ceiling for one `tpu-info` run, which starts a Python interpreter.
+const CLI_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn get_runner() -> &'static TpuInfoRunner {
     RUNNER.get_or_init(TpuInfoRunner::new)
@@ -114,11 +119,13 @@ impl TpuInfoRunner {
     ) {
         // Run tpu-info in normal mode (NOT streaming mode)
         // Streaming mode uses Rich's Live display which doesn't work with pipes
-        let output_res = new_command("tpu-info")
-            .env("TERM", "dumb")
-            .env("NO_COLOR", "1")
-            .env("FORCE_COLOR", "0")
-            .output();
+        let output_res = TPU_INFO.require().and_then(|path| {
+            let mut cmd = new_command(path);
+            cmd.env("TERM", "dumb")
+                .env("NO_COLOR", "1")
+                .env("FORCE_COLOR", "0");
+            run_prepared_with_timeout(cmd, "tpu-info", CLI_TIMEOUT)
+        });
 
         match output_res {
             Ok(output) => {

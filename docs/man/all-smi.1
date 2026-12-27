@@ -179,7 +179,7 @@ SSH private key. Overrides the default probe of ~/.ssh/id_ed25519, id_ecdsa, and
 Accepted for compatibility; currently has no effect.
 .TP
 .B \-\-ssh\-strict\-host\-key \fIPOLICY\fR
-yes (default) refuses unknown host keys, accept-new trusts a host on first use, no accepts any key.
+yes (default) refuses unknown host keys, accept-new trusts a host on first use, no accepts any key. yes and accept-new evaluate hashed known_hosts entries and @revoked lines. accept-new does not add a host while known_hosts has entries that might cover it but cannot be evaluated.
 .TP
 .B \-\-ssh\-known\-hosts \fIFILE\fR
 known_hosts file (default: ~/.ssh/known_hosts).
@@ -261,7 +261,7 @@ Comma-separated sections: gpu, cpu, memory, chassis, process (default: gpu,cpu,m
 Rotate a segment at this size, such as 10M or 2G (default: 100M; 0 disables rotation).
 .TP
 .B \-\-max\-files \fIN\fR
-Maximum number of segments to keep (default: 10).
+Maximum number of segments to keep (default: 10). With 1, the active file starts over at each rollover.
 .TP
 .B \-\-compress \fICODEC\fR
 zstd, gzip, or none. Overrides the file extension.

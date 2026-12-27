@@ -25,7 +25,7 @@
 use std::time::{Duration, Instant};
 
 use crate::device::common::command_executor::CommandOutput;
-use crate::device::common::execute_command_default;
+use crate::device::common::tool_path::NVIDIA_SMI;
 use crate::device::readers::common_cache::RetryGate;
 
 /// First delay after a failed fallback spawn. Same schedule as the NVML init
@@ -41,7 +41,7 @@ static FALLBACK_GATE: RetryGate = RetryGate::new();
 /// the fallback is backed off or the query failed.
 pub(crate) fn run_nvidia_smi_fallback(args: &[&str]) -> Option<String> {
     gated_stdout(&FALLBACK_GATE, Instant::now(), || {
-        execute_command_default("nvidia-smi", args).ok()
+        NVIDIA_SMI.execute(args).ok()
     })
 }
 

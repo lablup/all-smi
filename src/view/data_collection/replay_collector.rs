@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::app_state::{AppState, ReplayState};
-use crate::record::replay::{ReplayError, Replayer};
+use crate::record::replay::{MAX_HEADER_HOSTS, ReplayError, Replayer};
 
 /// Drives the replay pipeline: reads frames from disk, honors
 /// play/pause/speed/seek commands stashed on `AppState.replay`, and
@@ -46,6 +46,8 @@ pub struct ReplayDriver {
     /// Next frame is due when `Instant::now() >= displayed_at +
     /// (next.timestamp - current.timestamp) / speed`.
     last_frame_time_offset: Option<Duration>,
+    /// The operator was told that the recording is cut off.
+    cut_off_reported: bool,
 }
 
 impl ReplayDriver {
@@ -55,6 +57,7 @@ impl ReplayDriver {
             replayer,
             displayed_at: Instant::now(),
             last_frame_time_offset: None,
+            cut_off_reported: false,
         })
     }
 
@@ -148,6 +151,14 @@ impl ReplayDriver {
             }
             None => {
                 // EOF: either loop or stop.
+                if self.replayer.is_cut_off() && !self.cut_off_reported {
+                    self.cut_off_reported = true;
+                    let mut state = app_state.lock().await;
+                    let _ = state.notifications.warning(
+                        "replay: the recording is cut off; this is its last complete frame"
+                            .to_string(),
+                    );
+                }
                 if control.replay_loop {
                     self.replayer.seek(Duration::ZERO).ok();
                     self.displayed_at = Instant::now();
@@ -293,7 +304,8 @@ async fn apply_frame_to_state(
         crate::ui::tabs::USERS_TAB_NAME.to_string(),
         crate::ui::tabs::TOPOLOGY_TAB_NAME.to_string(),
     ];
-    tabs.extend(host_ids);
+    // Same cap as the header hosts, which fill the tab bar before this frame.
+    tabs.extend(host_ids.into_iter().take(MAX_HEADER_HOSTS));
 
     // Preserve the operator's current selection where possible.
     let previous_name = state.tabs.get(state.current_tab).cloned();

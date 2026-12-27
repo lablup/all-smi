@@ -17,27 +17,31 @@
 /// Validates a command name is safe to execute
 /// Returns true if the command is allowed, false otherwise
 pub fn validate_command(command: &str) -> bool {
-    // Reject empty commands
-    if command.is_empty() {
-        return false;
+    match command_problem(command) {
+        None => true,
+        Some(problem) => {
+            eprintln!("{problem} rejected: {command}");
+            false
+        }
     }
+}
 
-    // Reject commands with shell metacharacters
+/// What is wrong with a command name, for callers that report it themselves
+/// or not at all.
+pub(crate) fn command_problem(command: &str) -> Option<&'static str> {
+    // Shell metacharacters
     const DANGEROUS_CHARS: &[char] = &[
         ';', '&', '|', '>', '<', '$', '`', '\n', '\r', '(', ')', '{', '}',
     ];
-    if command.chars().any(|c| DANGEROUS_CHARS.contains(&c)) {
-        eprintln!("Potentially dangerous command rejected: {command}");
-        return false;
+    if command.is_empty() {
+        Some("Empty command")
+    } else if command.contains(DANGEROUS_CHARS) {
+        Some("Potentially dangerous command")
+    } else if command.contains("..") {
+        Some("Command with path traversal")
+    } else {
+        None
     }
-
-    // Reject path traversal attempts
-    if command.contains("..") {
-        eprintln!("Command with path traversal rejected: {command}");
-        return false;
-    }
-
-    true
 }
 
 /// Validates command arguments are safe
