@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use super::{Resolved, SectionFilter, parse_include, resolve_snapshot};
 use crate::api::frame_bus::FrameBus;
+use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
 use crate::device::{ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, ProcessInfo};
 use crate::snapshot::{Snapshot, SnapshotCollector};
 use crate::storage::info::StorageInfo;
@@ -32,6 +33,7 @@ struct Counters {
     built: AtomicUsize,
     gpu_collects: AtomicUsize,
     storage_collects: AtomicUsize,
+    process_collects: AtomicUsize,
 }
 
 struct CountingCollector(Arc<Counters>);
@@ -54,7 +56,8 @@ impl SnapshotCollector for CountingCollector {
         Vec::new()
     }
     fn collect_processes(&self) -> Vec<ProcessInfo> {
-        Vec::new()
+        self.0.process_collects.fetch_add(1, Ordering::SeqCst);
+        vec![process_row()]
     }
     fn collect_storage(&self) -> Vec<StorageInfo> {
         self.0.storage_collects.fetch_add(1, Ordering::SeqCst);
@@ -62,7 +65,36 @@ impl SnapshotCollector for CountingCollector {
     }
 }
 
+fn process_row() -> ProcessInfo {
+    ProcessInfo {
+        device_id: 0,
+        device_uuid: "GPU-A".to_string(),
+        pid: 100,
+        process_name: "python".to_string(),
+        used_memory: 1024,
+        cpu_percent: 1.0,
+        memory_percent: 1.0,
+        memory_rss: 0,
+        memory_vms: 0,
+        user: "alice".to_string(),
+        state: "R".to_string(),
+        start_time: "0".to_string(),
+        cpu_time: 0,
+        command: "python train.py".to_string(),
+        ppid: 1,
+        threads: 1,
+        uses_gpu: true,
+        priority: 20,
+        nice_value: 0,
+        gpu_utilization: 0.0,
+    }
+}
+
 fn counting_bus(interval: Duration) -> (FrameBus, Arc<Counters>) {
+    counting_bus_with(interval, ProcessPolicy::default())
+}
+
+fn counting_bus_with(interval: Duration, policy: ProcessPolicy) -> (FrameBus, Arc<Counters>) {
     let counters = Arc::new(Counters::default());
     let for_factory = counters.clone();
     let bus = FrameBus::with_collector_factory(
@@ -71,6 +103,7 @@ fn counting_bus(interval: Duration) -> (FrameBus, Arc<Counters>) {
             for_factory.built.fetch_add(1, Ordering::SeqCst);
             Arc::new(CountingCollector(for_factory.clone())) as Arc<dyn SnapshotCollector>
         }),
+        policy,
     );
     (bus, counters)
 }
@@ -212,6 +245,7 @@ async fn a_failed_fallback_is_an_error() {
     let bus = FrameBus::with_collector_factory(
         Duration::from_secs(3),
         Arc::new(|| panic!("no readers (expected by this test)")),
+        ProcessPolicy::default(),
     );
     let err = match resolve_snapshot(&bus, &SectionFilter::default_http()).await {
         Ok(_) => panic!("a fallback that cannot build its collector must fail"),
@@ -221,4 +255,52 @@ async fn a_failed_fallback_is_an_error() {
         err.contains("building the snapshot collector failed"),
         "{err}"
     );
+}
+
+/// A server that does not export processes does not export them through the
+/// fallback either, whatever the client asks for (issue #566). The response
+/// has the shape of a published frame on such a server.
+#[tokio::test(start_paused = true)]
+async fn the_fallback_honours_a_disabled_process_list() {
+    let (bus, counters) = counting_bus(Duration::from_secs(3));
+    for include in ["gpu,process", "process"] {
+        let filter = parse_include(Some(include));
+        assert!(filter.process);
+        let resolved = resolve_snapshot(&bus, &filter).await.expect("fallback");
+        assert!(matches!(resolved, Resolved::Fallback(_)));
+        assert!(resolved.snapshot().processes.is_none(), "{include}");
+        assert!(resolved.snapshot().errors.is_empty(), "{include}");
+    }
+    assert_eq!(counters.process_collects.load(Ordering::SeqCst), 0);
+    // The kept result still covers a repeated request.
+    assert_eq!(counters.gpu_collects.load(Ordering::SeqCst), 1);
+    let again = parse_include(Some("process"));
+    let first = resolve_snapshot(&bus, &again).await.expect("fallback");
+    let second = resolve_snapshot(&bus, &again).await.expect("fallback");
+    assert!(Arc::ptr_eq(first.snapshot(), second.snapshot()));
+}
+
+/// With processes enabled the fallback returns the rows, under the same
+/// command policy as a published frame.
+#[tokio::test(start_paused = true)]
+async fn the_fallback_returns_processes_under_the_server_policy() {
+    for (command, expected) in [
+        (CommandPolicy::Full, "python train.py"),
+        (CommandPolicy::Argv0, "python"),
+        (CommandPolicy::Omit, ""),
+    ] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::Gpu,
+            command,
+        };
+        let (bus, counters) = counting_bus_with(Duration::from_secs(3), policy);
+        let filter = parse_include(Some("gpu,process"));
+        let resolved = resolve_snapshot(&bus, &filter).await.expect("fallback");
+        let rows = resolved.snapshot().processes.as_ref().expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].command, expected);
+        assert_eq!(rows[0].user, "alice");
+        assert_eq!(counters.process_collects.load(Ordering::SeqCst), 1);
+    }
 }

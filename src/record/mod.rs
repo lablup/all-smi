@@ -281,10 +281,15 @@ async fn run_remote(opts: RecorderOptions, stop: Arc<StopSignal>) -> Result<()> 
         RotatingWriter::new(&opts.output, opts.codec, opts.max_size, opts.max_files)
             .with_context(|| format!("failed to open recording file {}", opts.output.display()))?;
 
-    // In remote mode the header `hosts` field carries the scrape targets
-    // so the replay side can reconstruct the tab list even when no data
-    // frames arrive.
-    write_header(&mut writer, &opts, &hosts)?;
+    // In remote mode the header `hosts` field carries the identifiers the
+    // tabs and device rows use, so the replay side can reconstruct the tab
+    // list even when no data frames arrive. The scrape targets themselves
+    // stay out of the file: they may contain credentials (issue #566).
+    let host_ids: Vec<String> = hosts
+        .iter()
+        .map(|host| crate::common::http_hosts::http_host_identifier(host))
+        .collect();
+    write_header(&mut writer, &opts, &host_ids)?;
 
     let start = std::time::Instant::now();
     let mut seq: u64 = 0;
@@ -896,5 +901,53 @@ mod tests {
         let expected = crate::common::paths::expand_tilde(std::path::Path::new("~/my-records"))
             .join(DEFAULT_BASENAME);
         assert_eq!(opts.output, expected);
+    }
+
+    /// A target with userinfo is scraped with it, and recorded without it
+    /// (issue #566).
+    #[tokio::test]
+    async fn remote_header_has_host_identifiers_and_scraping_keeps_the_target() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (request_tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    match socket.read_u8().await {
+                        Ok(byte) => request.push(byte),
+                        Err(_) => break,
+                    }
+                }
+                let _ = request_tx.send(String::from_utf8_lossy(&request).to_lowercase());
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("remote.ndjson");
+        let mut args = record_args(Some(output.clone()));
+        args.source = RecordSource::Remote;
+        args.hosts = Some(vec![format!("http://user:pass@{address}")]);
+        args.interval = 1;
+        args.duration = "1s".to_string();
+        let opts = RecorderOptions::from_args(&args).unwrap();
+        run_remote(opts, Arc::new(StopSignal::default()))
+            .await
+            .unwrap();
+        server.abort();
+
+        let recorded = std::fs::read_to_string(&output).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_str(recorded.lines().next().unwrap()).unwrap();
+        assert_eq!(header["hosts"], json!([address.to_string()]));
+        assert!(!recorded.contains("user:pass"), "{recorded}");
+
+        let request = requests.recv().await.expect("the target was scraped");
+        assert!(request.contains("authorization: basic "), "{request}");
     }
 }

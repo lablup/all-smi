@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::api::handlers::snapshot::SectionFilter;
+use crate::device::process_list::ProcessPolicy;
 use crate::snapshot::Snapshot;
 
 fn make_snapshot(host: &str) -> Snapshot {
@@ -36,7 +37,7 @@ fn make_snapshot(host: &str) -> Snapshot {
 
 #[tokio::test]
 async fn publish_updates_latest_and_increments_seq() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     assert!(bus.latest().await.is_none());
     let seq = bus.publish(make_snapshot("h1")).await;
     assert_eq!(seq, 1);
@@ -49,7 +50,7 @@ async fn publish_updates_latest_and_increments_seq() {
 
 #[tokio::test]
 async fn subscribers_receive_published_frames() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     let mut rx = bus.subscribe();
     assert_eq!(bus.subscriber_count(), 1);
     bus.publish(make_snapshot("rx-host")).await;
@@ -60,7 +61,7 @@ async fn subscribers_receive_published_frames() {
 
 #[tokio::test]
 async fn dropping_receiver_releases_slot() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     let rx = bus.subscribe();
     assert_eq!(bus.subscriber_count(), 1);
     drop(rx);
@@ -75,7 +76,7 @@ async fn dropping_receiver_releases_slot() {
 /// until the guard drops.
 #[tokio::test]
 async fn fresh_collect_lock_serializes_callers() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     let guard = bus.lock_fresh_collect().await;
 
     // Spawn a second acquirer and race it with a short sleep. If the
@@ -112,7 +113,7 @@ fn serializations() -> usize {
 /// serialized the snapshot itself.
 #[tokio::test(flavor = "current_thread")]
 async fn ten_receivers_of_one_frame_share_one_serialization() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     let mut receivers: Vec<_> = (0..10).map(|_| bus.subscribe()).collect();
     bus.publish(make_snapshot("shared")).await;
 
@@ -139,7 +140,7 @@ async fn ten_receivers_of_one_frame_share_one_serialization() {
 /// frame.
 #[tokio::test(flavor = "current_thread")]
 async fn body_cache_is_keyed_by_filter_and_pretty_and_reset_per_frame() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     bus.publish(make_snapshot("one")).await;
     let first = bus.latest().await.expect("frame");
 
@@ -193,7 +194,7 @@ async fn body_cache_is_keyed_by_filter_and_pretty_and_reset_per_frame() {
 /// global cache lock is only held to fetch the per-key cell.
 #[tokio::test(flavor = "current_thread")]
 async fn different_keys_do_not_block_each_other() {
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     bus.publish(make_snapshot("parallel")).await;
     let frame = bus.latest().await.expect("frame");
     let gpu_only = SectionFilter {

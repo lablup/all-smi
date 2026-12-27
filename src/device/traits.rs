@@ -86,6 +86,16 @@ pub trait GpuReader: Send + Sync {
         false
     }
 
+    /// Whether [`GpuReader::get_gpu_processes`] looks processes up by name in
+    /// the shared process table instead of asking the driver for PIDs.
+    ///
+    /// [`crate::device::process_list::collect_process_rows_scoped`] then
+    /// refreshes the process names first when it is limited to GPU processes,
+    /// because no whole-system pass fills the table in that scope.
+    fn gpu_processes_need_process_names(&self) -> bool {
+        false
+    }
+
     /// Collect per-GPU vGPU host and instance information.
     ///
     /// Returns an empty vector on non-vGPU hardware or when the reader does

@@ -93,6 +93,8 @@ pub struct ApiSection {
     #[serde(default)]
     pub socket: SocketSetting,
     pub processes: Option<bool>,
+    pub process_scope: Option<String>,
+    pub process_command: Option<String>,
     pub interval_secs: Option<u64>,
 }
 

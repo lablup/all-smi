@@ -42,6 +42,8 @@ fn clear_all_env() {
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
+        "ALL_SMI_API_PROCESS_SCOPE",
+        "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",
@@ -396,4 +398,205 @@ fn tilde_paths_stored_verbatim_by_loader() {
         Some("~/my-wal.bin"),
         "loader preserves leading tilde verbatim"
     );
+}
+
+/// The process scope and command settings resolve default < file < env < CLI
+/// (issue #566).
+#[test]
+fn process_settings_resolve_from_every_source() {
+    use all_smi::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    std::fs::write(&path, "[api]\nport = 9090\n").unwrap();
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::Gpu);
+    assert_eq!(api.process_command, CommandPolicy::Full);
+
+    std::fs::write(
+        &path,
+        "[api]\nprocess_scope = \"all\"\nprocess_command = \"omit\"\n",
+    )
+    .unwrap();
+    let settings = config_file::load(Some(&path)).unwrap().settings;
+    assert_eq!(settings.api.process_scope, ProcessScope::All);
+    assert_eq!(settings.api.process_command, CommandPolicy::Omit);
+    assert!(settings.unknown_keys.is_empty());
+    assert!(config_file::validate_file(&path, true).is_ok());
+
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "gpu");
+        std::env::set_var("ALL_SMI_API_PROCESS_COMMAND", "argv0");
+    }
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::Gpu);
+    assert_eq!(api.process_command, CommandPolicy::Argv0);
+
+    // An empty variable is not a value.
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "");
+        std::env::set_var("ALL_SMI_API_PROCESS_COMMAND", "");
+    }
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::All);
+    clear_all_env();
+
+    let cli = all_smi::cli::Cli::try_parse_from([
+        "all-smi",
+        "api",
+        "--processes",
+        "--process-scope",
+        "all",
+        "--process-command",
+        "argv0",
+    ])
+    .unwrap();
+    let Some(all_smi::cli::Commands::Api(args)) = cli.command else {
+        panic!("expected the api subcommand");
+    };
+    assert_eq!(
+        args.process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Argv0,
+        }
+    );
+}
+
+/// An unknown value is an error in every source rather than a silent return
+/// to a default that may export more.
+#[test]
+fn unknown_process_settings_are_rejected() {
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    for (key, var, flag) in [
+        (
+            "process_scope",
+            "ALL_SMI_API_PROCESS_SCOPE",
+            "--process-scope",
+        ),
+        (
+            "process_command",
+            "ALL_SMI_API_PROCESS_COMMAND",
+            "--process-command",
+        ),
+    ] {
+        std::fs::write(&path, format!("[api]\n{key} = \"bogus\"\n")).unwrap();
+        for result in [
+            config_file::load(Some(&path)).map(|_| ()),
+            config_file::validate_file(&path, false).map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(matches!(error, ConfigError::Semantic(_)), "{error}");
+            assert!(error.to_string().contains(key), "{error}");
+        }
+
+        std::fs::write(&path, "[api]\n").unwrap();
+        unsafe {
+            std::env::set_var(var, "bogus");
+        }
+        let error = config_file::load(Some(&path)).map(|_| ()).unwrap_err();
+        assert!(matches!(error, ConfigError::Env(_)), "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("environment variable {var} must be")),
+            "{error}"
+        );
+        clear_all_env();
+
+        assert!(all_smi::cli::Cli::try_parse_from(["all-smi", "api", flag, "bogus"]).is_err());
+    }
+}
+
+/// `ApiArgs::merge_settings` fills what the command line left out and keeps
+/// what it set, over both the environment and the file (issue #566).
+#[test]
+fn api_options_on_the_command_line_win_over_env_and_file() {
+    use all_smi::cli::{ApiArgs, Cli, Commands};
+    use all_smi::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[api]\nport = 9100\ninterval_secs = 7\nprocesses = true\nprocess_command = \"omit\"\n",
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "all");
+    }
+    let settings = config_file::load(Some(&path)).unwrap().settings;
+    clear_all_env();
+
+    let mut args = ApiArgs::empty();
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9100), Some(7)));
+    assert_eq!(
+        args.process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Omit,
+        }
+    );
+
+    let cli = Cli::try_parse_from([
+        "all-smi",
+        "api",
+        "--port",
+        "9200",
+        "--processes=false",
+        "--process-scope",
+        "gpu",
+        "--process-command",
+        "full",
+    ])
+    .unwrap();
+    let Some(Commands::Api(mut args)) = cli.command else {
+        panic!("expected the api subcommand");
+    };
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9200), Some(7)));
+    assert_eq!(args.process_policy(), ProcessPolicy::default());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_socket_setting_fills_only_an_absent_option() {
+    use all_smi::cli::ApiArgs;
+    use all_smi::common::config_file::{Settings, SocketSetting};
+
+    for (setting, expected) in [
+        (SocketSetting::Unset, None),
+        (SocketSetting::Bool(false), None),
+        (SocketSetting::Bool(true), Some("")),
+        (
+            SocketSetting::Path("/run/x.sock".into()),
+            Some("/run/x.sock"),
+        ),
+    ] {
+        let mut settings = Settings::default();
+        settings.api.socket = setting;
+        let mut args = ApiArgs::empty();
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), expected);
+
+        args.socket = Some("/cli.sock".to_string());
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), Some("/cli.sock"));
+    }
 }

@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Breaking:** `all-smi api --processes` now exports only processes that use an accelerator. On NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs it used to export every process on the host. Set `--process-scope all`, `[api] process_scope = "all"`, or `ALL_SMI_API_PROCESS_SCOPE=all` to restore that. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host needs `all` to export any (#566).
+- Added `--process-command full|argv0|omit` (`process_command`, `ALL_SMI_API_PROCESS_COMMAND`) to limit the command lines in `/metrics`, `/snapshot`, and `/events`. An unknown value for this or for the scope stops all-smi with an error (#566).
+- Fixed `/snapshot?include=process` returning processes from a server started without `--processes` when no recent frame existed (#566).
+- Fixed container, pod, namespace, and hypervisor names with a quote, backslash, or line break making `/metrics` unparseable (#566).
+- `all-smi doctor` now removes the alert webhook URL and credentials in URLs from its reports and bundles, also with `--include-identifiers`, and the invoking user's name under `sudo`. `--bundle` always writes a new file with mode 0600, replaces a symlink instead of failing on it, and refuses a directory, device, or pipe (#566).
+- Remote recordings store `host:port` in their header instead of the full target URL, which could contain credentials (#566).
+- Library: `api::FrameBus::new` and `run_collection_loop` take a `ProcessPolicy`, `ConfigError` has a new `Env` variant, `RedactOptions` has a new `extra_usernames` field, and `GpuReader` has a new method with a default (#566).
 - Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
 - Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
 - Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).

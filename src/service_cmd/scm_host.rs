@@ -347,11 +347,9 @@ fn exists(path: &Path) -> bool {
 /// the environment, which is the whole point of keeping runtime settings
 /// out of the service definition.
 fn api_args(settings: &Settings) -> ApiArgs {
-    ApiArgs {
-        port: Some(settings.api.port),
-        interval: Some(settings.api.interval_secs),
-        processes: Some(settings.api.processes),
-    }
+    let mut args = ApiArgs::empty();
+    args.merge_settings(settings);
+    args
 }
 
 // Test module lives in `scm_host_tests.rs` to keep this file under the
