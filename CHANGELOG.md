@@ -96,6 +96,15 @@
 - `view` and `record --source remote` warn at startup when a configured proxy would read the token on its way to a loopback host (#576).
 - Errors about invalid remote hosts no longer print credentials in the URL, and the warning about loopback and private addresses is printed before the TUI starts instead of into it (#576).
 - The tab of an HTTP host that is not connected now shows the reason, also while all-smi backs off from it. Hostfile errors and warnings are printed before the TUI starts, and an unreadable `--hostfile` exits with an error (#576).
+- Added `--bind` (`[api] bind`, `ALL_SMI_API_BIND`) to choose the address `all-smi api` listens on, IPv6 included. The default is still `0.0.0.0`, now with a warning at startup when no token is set. An invalid address stops all-smi with an error (#563).
+- Added an optional bearer token for `/metrics`, `/snapshot`, and `/events` on TCP: `ALL_SMI_API_AUTH_TOKEN_FILE` (`[api] auth_token_file`) or `ALL_SMI_API_AUTH_TOKEN`. `/-/ready` and the Unix socket need none, and an unusable token source stops the server (#563).
+- Added `ALL_SMI_API_ALLOWED_HOSTS`, which limits the `Host` values that `all-smi api` answers (#563).
+- `all-smi api` now closes connections that send no request headers for 30 seconds, which includes idle keep-alive connections, and keeps at most 512 connections open. `ALL_SMI_API_MAX_CONNECTIONS` changes the limit (#563).
+- The default path of `--socket` changed for users other than root on Linux and for everyone on macOS, where it was `/tmp/all-smi.sock`. It is now in `$RUNTIME_DIRECTORY` under systemd, `/var/run` as root, `$XDG_RUNTIME_DIR`, or a private directory below the temporary directory. The log names it. Pass `--socket /tmp/all-smi.sock` for the old path (#563).
+- `all-smi api` no longer deletes a file at the socket path that is not a socket, nor the socket of a running server. When the Unix socket cannot be opened, the TCP listener now serves anyway, and the other way round (#563).
+- `all-smi api` now exits with status 1 when it cannot listen anywhere, for example because the port is in use, so that the service manager restarts it (#563).
+- The `/events` subscriber cap is now exact, and waiting `/snapshot` requests no longer count towards it (#563).
+- Library: `api::build_router` takes an `api::admission::Admission`, `build_sse_stream` takes the stream's slot, and `ApiArgs`, `ApiSettings`, and `ApiSection` have new fields (#563).
 
 ## v0.31.3 (2026/12/27)
 

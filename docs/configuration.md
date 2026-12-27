@@ -65,12 +65,23 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 
 | Key | Type | Default | Env var | Description |
 |-----|------|---------|---------|-------------|
+| `bind` | string | `"0.0.0.0"` | `ALL_SMI_API_BIND` | IPv4 or IPv6 address to listen on, for example `127.0.0.1` or `::1` for this host only. An invalid address stops all-smi with an error. |
 | `port` | integer | `9090` | `ALL_SMI_API_PORT` | TCP port for the Prometheus metrics endpoint. `0` disables TCP. |
-| `socket` | bool or string | `false` | `ALL_SMI_API_SOCKET` | Unix socket: `false` = disabled, `true` = platform default path, or an explicit path string. |
+| `socket` | bool or string | `false` | `ALL_SMI_API_SOCKET` | Unix socket: `false` = disabled, `true` = [default path](../API.md#unix-domain-socket-support-unix-only), or an explicit path string. |
 | `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Export the process list in `/metrics`, `/snapshot`, and `/events`. |
 | `process_scope` | string | `gpu` | `ALL_SMI_API_PROCESS_SCOPE` | Which processes to export when `processes` is on: `gpu` (processes that use an accelerator) or `all` (every process on the host, on readers that list them). See the [compatibility note](#process-export-compatibility). |
 | `process_command` | string | `full` | `ALL_SMI_API_PROCESS_COMMAND` | How much of each command line to export: `full`, `argv0` (the text up to the first whitespace), or `omit` (an empty string). |
 | `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds, 1 to 3600. |
+| `auth_token_file` | string | not set | `ALL_SMI_API_AUTH_TOKEN_FILE` | File with the [bearer token](../API.md#bearer-token) that TCP clients must send. On Unix it needs mode `0600` or stricter. A leading `~` is expanded. |
+
+These settings have an environment variable only:
+
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `ALL_SMI_API_AUTH_TOKEN` | not set | The bearer token itself. `auth_token_file` wins over it. |
+| `ALL_SMI_API_ALLOWED_HOSTS` | every host | Comma-separated `host` or `host:port` values accepted in the `Host` header. See [Host allowlist](../API.md#host-allowlist). |
+| `ALL_SMI_API_MAX_CONNECTIONS` | `512` | Limit on open connections. `0` removes it. See [Connection limits](../API.md#connection-limits). |
+| `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` | `256` | Limit on concurrent `/events` streams. `0` removes it. |
 
 In all three sections, an `interval_secs` outside 1 to 3600 is moved to the nearest limit with a warning. On the command line it is an error.
 

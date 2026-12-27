@@ -157,7 +157,7 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
             // Publish one frame per collection cycle onto a shared broadcast
             // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
             // handlers subscribe to this bus so they never need to run their
-            // own reader loop — see `api::frame_bus` and `api::collection_loop`.
+            // own reader loop: see `api::frame_bus` and `api::collection_loop`.
             let bus = FrameBus::new(interval, process_policy);
 
             // Spawn the background collection task. It owns the reader factories

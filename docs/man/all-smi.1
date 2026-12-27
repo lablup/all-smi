@@ -194,6 +194,9 @@ Comma-separated fallback order: nvidia-smi, rocm-smi, or none. Both are enabled 
 Maximum concurrent SSH connections (default: 32).
 .SS API Mode Options
 .TP
+.B \-\-bind \fIADDR\fR
+IPv4 or IPv6 address to listen on (default: 0.0.0.0). \fB127.0.0.1\fR or \fB::1\fR accepts connections from this host only. Also \fBALL_SMI_API_BIND\fR.
+.TP
 .B \-p, \-\-port \fIPORT\fR
 The port to listen on for the API server (default: 9090). Use 0 to disable TCP listener when using Unix socket.
 .TP
@@ -210,15 +213,19 @@ Processes to export with \-\-processes: \fBgpu\fR (processes that use an acceler
 Command line to export for each process: \fBfull\fR, \fBargv0\fR (the text up to the first whitespace), or \fBomit\fR (default: full). Also \fBALL_SMI_API_PROCESS_COMMAND\fR.
 .TP
 .B \-s, \-\-socket \fR[\fIPATH\fR]
-Unix domain socket path for local IPC (Unix only). When specified without a path, uses platform default:
+Unix domain socket path for local IPC (Unix only). When specified without a path, uses \fIall\-smi.sock\fR in the first of these that applies:
 .RS
 .IP \(bu 3
-Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no write permission)
+\fI$RUNTIME_DIRECTORY\fR, which systemd sets (\fI/run/all\-smi\fR in the shipped unit)
 .IP \(bu 3
-macOS: /tmp/all-smi.sock
+\fI/var/run\fR as root
+.IP \(bu 3
+\fI$XDG_RUNTIME_DIR\fR, if only the user can access it
+.IP \(bu 3
+\fIall\-smi\-<uid>\fR in the temporary directory, created with mode 0700
 .RE
 .RS
-Socket permissions are set to 0600 (owner-only access) for security.
+The socket has mode 0600 (owner-only access). A file at the path that is not an unused socket is left alone, and the socket is then not opened.
 Can be used together with --port for simultaneous TCP and Unix socket listeners.
 .RE
 .SS Snapshot Options
@@ -422,10 +429,10 @@ user service never holds that capability anyway. \fBProtectHome=\fR is dropped
 for a second reason as well, since it would hide the operator's own
 \fI~/.config/all\-smi/config.toml\fR from their own service.
 .PP
-Because \fBPrivateTmp=true\fR namespaces \fI/tmp\fR, the default
-\fI/tmp/all\-smi.sock\fR fallback is unreachable from outside the service. Set
-\fBALL_SMI_API_SOCKET=/run/all\-smi/all\-smi.sock\fR in the environment file
-instead; \fBRuntimeDirectory=\fR provides \fI/run/all\-smi\fR.
+Set \fBALL_SMI_API_SOCKET=true\fR in the environment file for a Unix socket at
+\fI/run/all\-smi/all\-smi.sock\fR; \fBRuntimeDirectory=\fR provides the
+directory. A path in \fI/tmp\fR is unreachable from outside the service, because
+\fBPrivateTmp=true\fR namespaces it.
 .PP
 OpenRC, runit, and sysvinit are not supported by the subcommand. It detects the
 absence of systemd and points at the canonical unit for manual adaptation.
@@ -762,6 +769,12 @@ and
 .TP
 .B /events
 Server-Sent Events stream, one JSON frame per collection cycle.
+.PP
+With a bearer token configured (\fBALL_SMI_API_AUTH_TOKEN_FILE\fR,
+\fBALL_SMI_API_AUTH_TOKEN\fR), \fI/metrics\fR, \fI/snapshot\fR, and
+\fI/events\fR answer \fB401 Unauthorized\fR over TCP without it, and with
+\fBALL_SMI_API_ALLOWED_HOSTS\fR they answer \fB421 Misdirected Request\fR for
+other hosts. \fI/\-/ready\fR and the Unix socket are exempt.
 .SH EXAMPLES
 .TP
 Monitor local hardware in interactive TUI:
@@ -781,13 +794,13 @@ Start API server with Unix socket (default path):
 .B all-smi api --socket
 .TP
 Start API server with TCP and Unix socket simultaneously:
-.B all-smi api --port 9090 --socket /tmp/all-smi.sock
+.B all-smi api --port 9090 --socket
 .TP
 Start API server with Unix socket only (no TCP):
 .B all-smi api --port 0 --socket
 .TP
 Access metrics via Unix socket:
-.B curl --unix-socket /tmp/all-smi.sock http://localhost/metrics
+.B curl --unix-socket $XDG_RUNTIME_DIR/all-smi.sock http://localhost/metrics
 .TP
 Monitor local hardware with custom interval:
 .B all-smi local --interval 5
@@ -1012,6 +1025,18 @@ Proxy for HTTP remote monitoring. It also applies to loopback addresses, and it 
 .TP
 .B ALL_SMI_AMD_PLUGIN
 Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
+.TP
+.B ALL_SMI_API_AUTH_TOKEN_FILE
+File with the bearer token that TCP clients of \fBall\-smi api\fR must send (also \fBauth_token_file\fR in \fB[api]\fR). It must be a regular file, not a symlink, without access for group and others. An unusable file stops the server. The token travels unencrypted, so put a reverse proxy that terminates TLS in front for clients on other hosts.
+.TP
+.B ALL_SMI_API_AUTH_TOKEN
+The bearer token itself, used when no token file is set. Programs that all\-smi starts inherit it, so prefer the file.
+.TP
+.B ALL_SMI_API_ALLOWED_HOSTS
+Comma-separated \fIhost\fR or \fIhost:port\fR values accepted in the Host header of TCP requests. Every host is accepted when unset.
+.TP
+.B ALL_SMI_API_MAX_CONNECTIONS
+Limit on open API connections (default: 512, 0 for no limit). Connections that send no request headers for 30 seconds are closed.
 .TP
 .B RUST_LOG
 Set logging level (e.g., debug, info, warn, error)
