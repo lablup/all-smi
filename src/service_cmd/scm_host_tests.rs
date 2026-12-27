@@ -62,3 +62,24 @@ fn a_wal_path_in_a_missing_directory_is_dropped() {
     confine_wal(&mut settings);
     assert_eq!(settings.energy.wal_path, None);
 }
+
+#[test]
+fn a_file_in_use_is_retried_until_it_is_released() {
+    let in_use = || std::io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION.0 as i32);
+    let mut attempts = 0;
+    let result = retry_while_in_use(|| {
+        attempts += 1;
+        if attempts < 3 { Err(in_use()) } else { Ok(()) }
+    });
+    assert!(result.is_ok());
+    assert_eq!(attempts, 3);
+
+    // Any other error is final.
+    let mut attempts = 0;
+    let result: std::io::Result<()> = retry_while_in_use(|| {
+        attempts += 1;
+        Err(std::io::ErrorKind::NotFound.into())
+    });
+    assert!(result.is_err());
+    assert_eq!(attempts, 1);
+}

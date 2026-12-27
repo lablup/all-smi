@@ -210,7 +210,7 @@ fn a_refused_directory_is_a_conflict_before_anything_is_registered() {
     assert!(out.status.success(), "{out:?}");
 
     let mut registered = false;
-    let err = prepare_then_register(&link, None, || {
+    let err = prepare_then_register(&link, None, None, || {
         registered = true;
         Ok(())
     })
@@ -227,7 +227,7 @@ fn an_unknown_service_account_is_a_conflict_before_anything_is_registered() {
     let tmp = tempfile::tempdir().unwrap();
     let app_dir = tmp.path().join("all-smi");
     let mut registered = false;
-    let err = prepare_then_register(&app_dir, Some("all-smi-no-such-account"), || {
+    let err = prepare_then_register(&app_dir, Some("all-smi-no-such-account"), None, || {
         registered = true;
         Ok(())
     })

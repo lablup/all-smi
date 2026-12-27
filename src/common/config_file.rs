@@ -303,6 +303,9 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
 /// Start of the warning [`load_with`] records for a candidate its trust
 /// check rejected. A caller that ranks warnings can match on it.
 pub const IGNORED_CANDIDATE_PREFIX: &str = "config: ignoring ";
+/// Start of the warning for a discovered file that exists but could not be
+/// read.
+pub const UNREADABLE_PREFIX: &str = "config: could not read ";
 
 /// [`load`] with a say in which discovered files may be used.
 ///
@@ -341,13 +344,19 @@ fn load_from(
                     (raw, Some(path), unknown)
                 }
                 Err(e) => {
-                    // The file existed when `first_trusted` looked
-                    // but disappeared under us (race); treat
-                    // as "no file" rather than a hard error.
-                    warnings.push(format!(
-                        "config: could not read {} ({e}); using defaults",
-                        path.display()
-                    ));
+                    warnings.push(if e.kind() == io::ErrorKind::NotFound {
+                        // The file existed when `first_trusted` looked but
+                        // disappeared under us (race); treat as "no file".
+                        format!(
+                            "config: {} disappeared before it was read; using defaults",
+                            path.display()
+                        )
+                    } else {
+                        format!(
+                            "{UNREADABLE_PREFIX}{} ({e}); using defaults",
+                            path.display()
+                        )
+                    });
                     (RawConfig::default(), None, Vec::new())
                 }
             }

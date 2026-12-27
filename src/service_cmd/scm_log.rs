@@ -60,16 +60,22 @@ pub fn log_dir() -> PathBuf {
 /// Install the rolling file subscriber.
 ///
 /// Returns the directory the logs were opened in, or a description of
-/// why they could not be. The caller reports the failure through the
-/// SCM rather than aborting: a service that cannot write logs is
-/// degraded, not broken, and refusing to export metrics because of it
-/// would be the worse outcome. The same applies to a directory that
-/// cannot be trusted: nothing is written to it.
+/// why they could not be. The service goes on without a log file then: a
+/// service that cannot write logs is degraded, not broken, and refusing to
+/// export metrics because of it would be the worse outcome. The same
+/// applies to a directory that cannot be trusted: nothing is written to
+/// it. The caller can only send the reason to stderr, which the Service
+/// Control Manager discards, so an operator learns it from an elevated
+/// `all-smi service install`, which runs its own check and names the path.
 pub fn init() -> Result<PathBuf, String> {
     let dir = log_dir();
-    win_acl::prepare_dir_at_service_start(&app_dir(), DirRole::AppData)
-        .and_then(|()| win_acl::prepare_dir_at_service_start(&dir, DirRole::Logs))
-        .map_err(|e| format!("no log file will be written: {e}"))?;
+    let refused = |e: String| format!("no log file will be written: {e}");
+    let own_sid = win_acl::process_account_sid()
+        .map_err(|e| refused(format!("could not determine the service account: {e}")))?;
+    let mut notes = Vec::new();
+    for (path, role) in [(&app_dir(), DirRole::AppData), (&dir, DirRole::Logs)] {
+        notes.extend(win_acl::prepare_dir_at_service_start(path, role, &own_sid).map_err(refused)?);
+    }
 
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
@@ -94,6 +100,9 @@ pub fn init() -> Result<PathBuf, String> {
         .try_init()
         .map_err(|e| format!("could not install the file logging subscriber: {e}"))?;
 
+    for note in notes {
+        tracing::warn!("{note}");
+    }
     Ok(dir)
 }
 

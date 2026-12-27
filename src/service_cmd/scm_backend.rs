@@ -305,22 +305,22 @@ impl ServiceBackend for ScmBackend {
 
         // `change_config` without an account keeps the registered one, so
         // that is the account whose log access has to survive.
-        let account = spec
-            .service_user
-            .clone()
-            .or_else(|| existing.as_ref().and_then(registered_account));
+        let previous = existing.as_ref().and_then(registered_account);
+        let account = spec.service_user.as_deref().or(previous.as_deref());
 
         let service =
-            prepare_then_register(&scm_log::app_dir(), account.as_deref(), || match existing {
-                Some(existing) => {
-                    existing
-                        .change_config(&info)
-                        .map_err(|e| map_err("install", &e))?;
-                    Ok(existing)
+            prepare_then_register(&scm_log::app_dir(), account, previous.as_deref(), || {
+                match existing {
+                    Some(existing) => {
+                        existing
+                            .change_config(&info)
+                            .map_err(|e| map_err("install", &e))?;
+                        Ok(existing)
+                    }
+                    None => manager
+                        .create_service(&info, access)
+                        .map_err(|e| map_err("install", &e)),
                 }
-                None => manager
-                    .create_service(&info, access)
-                    .map_err(|e| map_err("install", &e)),
             })?;
 
         apply_extended_config(&service, "install")?;

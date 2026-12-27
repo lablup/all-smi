@@ -22,38 +22,47 @@ use std::path::Path;
 use super::win_acl::{self, DirRole};
 use super::{ServiceError, scm};
 
-/// Create `app_dir` and its `logs` subdirectory with a descriptor of
-/// their own, or take over existing ones, for a service running as
-/// `account` (`None` is LocalSystem).
+/// Create `app_dir` and its `logs` subdirectory with permissions of their
+/// own, or take over existing ones, for a service running as `account`
+/// (`None` is LocalSystem). Log files `previous` wrote are kept.
 ///
 /// Done at install time, while the caller is elevated, so the service
 /// account never has to create a directory under `%PROGRAMDATA%` itself.
-fn prepare_program_data(app_dir: &Path, account: Option<&str>) -> Result<(), ServiceError> {
+fn prepare_program_data(
+    app_dir: &Path,
+    account: Option<&str>,
+    previous: Option<&str>,
+) -> Result<(), ServiceError> {
     let sid = win_acl::service_account_sid(account).map_err(|e| {
         ServiceError::Conflict(format!(
-            "could not resolve the service account `{}`: {e}. Pass an existing account with \
+            "could not use the service account `{}`: {e}. Pass an existing account with \
              --service-user; no service was registered or changed.",
             account.unwrap_or_default()
         ))
     })?;
-    for (dir, role) in [
-        (app_dir.to_path_buf(), DirRole::AppData),
-        (app_dir.join(scm::LOG_DIR_NAME), DirRole::Logs),
-    ] {
-        win_acl::ensure_secure_dir(&dir, &win_acl::sddl_for(role, sid.as_deref())).map_err(
-            |e| match e.raw_os_error() {
-                // Not a failed system call but a refusal, whose text names
-                // the path and the remedy.
-                None => ServiceError::Conflict(format!(
-                    "refusing to use the service data directory: {e}. Then re-run the install; \
-                     no service was registered or changed."
-                )),
-                Some(_) => ServiceError::Io(std::io::Error::new(
-                    e.kind(),
-                    format!("could not secure {}: {e}", dir.display()),
-                )),
-            },
-        )?;
+    let sid = sid.as_deref();
+    let logs = app_dir.join(scm::LOG_DIR_NAME);
+    for (dir, role) in [(app_dir, DirRole::AppData), (logs.as_path(), DirRole::Logs)] {
+        win_acl::ensure_secure_dir(dir, role, sid).map_err(|e| match e.raw_os_error() {
+            // Not a failed system call but a refusal, whose text names the
+            // path and the remedy.
+            None => ServiceError::Conflict(format!(
+                "refusing to use the service data directory: {e}. No service was registered or \
+                 changed; run the install again once this is resolved."
+            )),
+            Some(_) => ServiceError::Io(std::io::Error::new(
+                e.kind(),
+                format!("could not secure {}: {e}", dir.display()),
+            )),
+        })?;
+    }
+
+    // The account may be gone by now, in which case it owns nothing that
+    // could be recognised.
+    let previous = win_acl::service_account_sid(previous).ok().flatten();
+    let owners: Vec<&str> = sid.into_iter().chain(previous.as_deref()).collect();
+    for note in win_acl::secure_log_files(&logs, sid, &owners) {
+        eprintln!("warning: {note}");
     }
     Ok(())
 }
@@ -61,11 +70,23 @@ fn prepare_program_data(app_dir: &Path, account: Option<&str>) -> Result<(), Ser
 /// Run `register` only once the data directory is in order, so that no
 /// service is created or reconfigured against a directory that was
 /// refused.
+///
+/// When `register` fails, the directories go back to `previous`, the
+/// account of the service that is still registered (`None` when there is
+/// none, or it is LocalSystem).
 pub(super) fn prepare_then_register<T>(
     app_dir: &Path,
     account: Option<&str>,
+    previous: Option<&str>,
     register: impl FnOnce() -> Result<T, ServiceError>,
 ) -> Result<T, ServiceError> {
-    prepare_program_data(app_dir, account)?;
-    register()
+    prepare_program_data(app_dir, account, previous)?;
+    register().inspect_err(|_| {
+        if let Err(e) = prepare_program_data(app_dir, previous, account) {
+            eprintln!(
+                "warning: could not restore the permissions of {}: {e}",
+                app_dir.display()
+            );
+        }
+    })
 }

@@ -577,10 +577,12 @@ through the \fBEnvironment\fR value (\fBREG_MULTI_SZ\fR) under
 .B service install
 gives \fI%PROGRAMDATA%\\all\-smi\fR and its \fIlogs\fR subdirectory their own
 permissions: Users can read the former and have no access to the latter. An
-existing directory that is a junction, or is not owned by the system or
-Administrators, is refused and nothing is registered. The service likewise
-ignores a configuration file, log directory, or \fB[energy] wal_path\fR parent
-directory that fails this check, and logs an error where it can. Re\-run
+existing directory that is a junction, is not owned by the system or
+Administrators, or whose permissions another account can change is refused and
+nothing is registered. The service ignores a configuration file, log directory,
+or \fB[energy] wal_path\fR that another account owns or can write to. If it uses
+the defaults and writes no log file, run the install from an elevated prompt to
+see which path was refused. Re\-run
 .B all\-smi service install
 once after upgrading from an earlier release.
 .PP

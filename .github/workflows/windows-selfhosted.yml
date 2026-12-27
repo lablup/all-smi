@@ -394,25 +394,36 @@ jobs:
             if (-not (Get-ChildItem $logDir -File)) { throw "the log directory at $logDir is empty" }
           }
 
-          # Entries are compared by SID because account names are localized.
-          # S-1-5-32-545 is BUILTIN\Users, S-1-5-32-544 is Administrators.
-          Invoke-Step "the data directory has its own permissions" {
-            foreach ($dir in @($appDir, $logDir)) {
-              & icacls $dir | Out-Host
-              $acl = Get-Acl -LiteralPath $dir
-              $sidType = [Security.Principal.SecurityIdentifier]
+          # Compared by SID because account names are localized. S-1-5-18 is
+          # SYSTEM, S-1-5-32-544 is Administrators, S-1-5-32-545 is Users.
+          Invoke-Step "nobody but SYSTEM and Administrators can write to the data directory" {
+            $trusted = @("S-1-5-18", "S-1-5-32-544")
+            $sidType = [Security.Principal.SecurityIdentifier]
+            $inheritOnly = [Security.AccessControl.PropagationFlags]::InheritOnly
+            # Write, append, delete, delete child, write attributes, change
+            # permissions, take ownership, generic write, generic all.
+            $writeRights = 0x500D0146
+            $logFiles = @(Get-ChildItem -LiteralPath $logDir -File | ForEach-Object { $_.FullName })
+            foreach ($path in @($appDir, $logDir, $configPath) + $logFiles) {
+              & icacls $path | Out-Host
+              $acl = Get-Acl -LiteralPath $path
               $owner = $acl.GetOwner($sidType).Value
-              if ($owner -ne "S-1-5-32-544") { throw "$dir must be owned by Administrators, got $owner" }
-              if (-not $acl.AreAccessRulesProtected) { throw "$dir still inherits its permissions" }
+              if ($owner -notin $trusted) { throw "$path is owned by $owner" }
               $rules = @($acl.GetAccessRules($true, $true, $sidType))
-              if ($rules | Where-Object { $_.IsInherited }) { throw "$dir has inherited entries" }
-              $users = @($rules | Where-Object { $_.IdentityReference.Value -eq "S-1-5-32-545" })
-              if ($dir -eq $logDir -and $users.Count -ne 0) { throw "Users must have no access to $dir" }
-              $readOnly = [int][Security.AccessControl.FileSystemRights]"ReadAndExecute, Synchronize"
-              foreach ($rule in $users) {
-                if (([int]$rule.FileSystemRights -band (-bnot $readOnly)) -ne 0) {
-                  throw "Users can write to ${dir}: $($rule.FileSystemRights)"
+              foreach ($rule in $rules) {
+                $sid = $rule.IdentityReference.Value
+                if ($rule.AccessControlType -ne "Allow" -or $sid -in $trusted) { continue }
+                if ($rule.PropagationFlags -band $inheritOnly) { continue }
+                if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
+                  throw "$sid can change ${path}: $($rule.FileSystemRights)"
                 }
+              }
+              if ($path -in @($appDir, $logDir)) {
+                if (-not $acl.AreAccessRulesProtected) { throw "$path still inherits its permissions" }
+                if ($rules | Where-Object { $_.IsInherited }) { throw "$path has inherited entries" }
+              }
+              if ($path -eq $logDir -and ($rules | Where-Object { $_.IdentityReference.Value -eq "S-1-5-32-545" })) {
+                throw "Users must have no access to $path"
               }
             }
           }

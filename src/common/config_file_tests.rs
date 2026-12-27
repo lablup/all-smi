@@ -450,3 +450,28 @@ fn load_with_never_filters_an_explicit_path() {
     assert_eq!(outcome.settings.source_path, Some(path));
     assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
 }
+
+#[test]
+fn an_unreadable_file_is_told_apart_from_one_that_vanished() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Not UTF-8, so it exists but cannot be read as a config.
+    let unreadable = tmp.path().join("unreadable.toml");
+    std::fs::write(&unreadable, [0xff, 0xfe]).unwrap();
+    let outcome = load_from(None, vec![unreadable], &|_| Ok(())).unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].starts_with(UNREADABLE_PREFIX));
+
+    let vanishing = tmp.path().join("vanishing.toml");
+    std::fs::write(&vanishing, "").unwrap();
+    let outcome = load_from(None, vec![vanishing], &|path| {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].contains("disappeared"));
+}
