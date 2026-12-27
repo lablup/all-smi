@@ -34,6 +34,7 @@ use flate2::write::GzEncoder;
 use zstd::stream::write::Encoder as ZstdEncoder;
 
 use crate::cli::RecordCompression;
+use crate::metrics::energy_wal::retry::{FileOp, while_busy};
 
 /// How long written lines may stay in process memory before the next
 /// [`RotatingWriter::write_line`] pushes them to the file. The check runs
@@ -235,8 +236,10 @@ impl RotatingWriter {
         })
     }
 
-    /// Override the flush interval. `Duration::ZERO` flushes every line.
-    #[cfg(test)]
+    /// Override the flush interval. `Duration::ZERO` flushes every line. The
+    /// tests that need it read a file that is still open for writing, which
+    /// works on Unix only.
+    #[cfg(all(test, unix))]
     pub(crate) fn with_flush_interval(mut self, interval: Duration) -> Self {
         self.flush_interval = interval;
         self
@@ -303,7 +306,7 @@ impl RotatingWriter {
         let rolled_path = rotated_path(&self.base, self.next_rollover_index);
         // Normally nothing is there, but allow idempotent restarts.
         remove_stale_segment(&rolled_path)?;
-        fs::rename(&self.base, &rolled_path)?;
+        while_busy(FileOp::Rename, || fs::rename(&self.base, &rolled_path))?;
         self.rotated_segments.push(rolled_path);
         self.next_rollover_index = self.next_rollover_index.saturating_add(1);
 
@@ -373,6 +376,9 @@ fn rotated_path(base: &Path, index: u32) -> PathBuf {
 /// `symlink_metadata` inspects the link itself, not its target: a symlink,
 /// which a co-tenant may have planted, is refused with `PermissionDenied`
 /// and left alone.
+///
+/// On Windows this waits up to a second for another process, such as a virus
+/// scanner, that has the segment open.
 fn remove_stale_segment(path: &Path) -> io::Result<()> {
     let removed = match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => {
@@ -381,7 +387,7 @@ fn remove_stale_segment(path: &Path) -> io::Result<()> {
                 format!("refusing to rotate onto symlink at `{}`", path.display()),
             ));
         }
-        Ok(_) => fs::remove_file(path),
+        Ok(_) => while_busy(FileOp::Open, || fs::remove_file(path)),
         Err(e) => Err(e),
     };
     match removed {
