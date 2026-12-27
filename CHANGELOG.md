@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
+- `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
+- `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
+- Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
+- `known_hosts` host names now match without regard to case, `--ssh-known-hosts` expands a leading `~`, and a dangling symlink at that path is refused on every platform (#561).
 - Fixed `all-smi record --max-files 1` exiting with "File exists" at the first rollover. The active file is now removed and started again (#569).
 - `record` now flushes its output about every 5 seconds, so a killed recorder loses seconds of frames instead of everything still in its buffers (#569).
 - `view --replay` now plays a `.zst` or `.gz` recording that was cut off by a crash up to its last complete frame and then says that it is cut off, instead of ending with a read error. A file without any frame or header is refused with an error, also when it is not compressed (#569).

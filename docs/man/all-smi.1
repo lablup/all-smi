@@ -179,7 +179,7 @@ SSH private key. Overrides the default probe of ~/.ssh/id_ed25519, id_ecdsa, and
 Accepted for compatibility; currently has no effect.
 .TP
 .B \-\-ssh\-strict\-host\-key \fIPOLICY\fR
-yes (default) refuses unknown host keys, accept-new trusts a host on first use, no accepts any key.
+yes (default) refuses unknown host keys, accept-new trusts a host on first use, no accepts any key. yes and accept-new evaluate hashed known_hosts entries and @revoked lines. accept-new does not add a host while known_hosts has entries that might cover it but cannot be evaluated.
 .TP
 .B \-\-ssh\-known\-hosts \fIFILE\fR
 known_hosts file (default: ~/.ssh/known_hosts).

@@ -15,6 +15,7 @@
 mod chassis_metrics_parser;
 pub mod client;
 pub(crate) mod host_backoff;
+pub(crate) mod known_hosts;
 pub mod metrics_parser;
 pub mod nvidia_smi_shim;
 mod prometheus_labels;
