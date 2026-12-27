@@ -14,6 +14,7 @@
 
 mod config_cmd;
 
+use all_smi::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text};
 use all_smi::{api, cli, common, device, doctor, record, service_cmd, snapshot, utils, view};
 
 use api::run_api_mode;
@@ -552,6 +553,7 @@ async fn run_command(cli: Cli, settings: Settings) {
                     eprintln!("Detected Backend.AI environment");
                     eprintln!("Auto-discovered cluster hosts from BACKENDAI_CLUSTER_HOSTS:");
                     for host in &backend_ai_hosts {
+                        let host = sanitize_text(host, MAX_TEXT_BYTES);
                         eprintln!("  - {host}");
                     }
                     args.hosts = Some(backend_ai_hosts);

@@ -303,6 +303,17 @@ pub struct IntelDrmFd {
     pub card_index: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static READ_LINKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `read_link` calls [`intel_drm_fds_for_pid`] made on the calling thread.
+#[cfg(test)]
+pub(crate) fn read_links_on_this_thread() -> usize {
+    READ_LINKS.with(|count| count.get())
+}
+
 /// Walk `/proc/<pid>/fd/` looking for fds that point at one of the
 /// known Intel DRM nodes.
 ///
@@ -334,6 +345,8 @@ pub fn intel_drm_fds_for_pid(
         let Ok(fd_num) = fd_name.parse::<u32>() else {
             continue;
         };
+        #[cfg(test)]
+        READ_LINKS.with(|count| count.set(count.get() + 1));
         let Ok(target) = std::fs::read_link(&fd_path) else {
             continue;
         };
@@ -420,7 +433,10 @@ pub fn sum_vram_by_card_from_fdinfo(
 mod scan;
 #[cfg(test)]
 pub(crate) use scan::scans_on_this_thread;
-pub use scan::{DrmFdRecord, fold_process_usage, fold_vram_by_card, scan_intel_drm_fds};
+pub use scan::{
+    DRM_PID_RESCAN_INTERVAL, DrmFdRecord, DrmPidCache, fold_process_usage, fold_vram_by_card,
+    scan_intel_drm_fds, scan_intel_drm_fds_cached,
+};
 
 #[path = "intel_gpu_fdinfo/enrichment.rs"]
 mod enrichment;

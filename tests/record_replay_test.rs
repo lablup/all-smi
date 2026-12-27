@@ -396,3 +396,35 @@ fn replay_tabs_come_from_the_header_host_identifiers() {
     let driver = all_smi::view::data_collection::ReplayDriver::open(path).unwrap();
     assert_eq!(driver.total_hosts(), ["node-a:9090", "[2001:db8::1]:9090"]);
 }
+
+/// The rest of a line that is over the length limit is skipped, not read into
+/// memory first. The line here is a hole in a sparse file.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_oversized_line_does_not_fill_the_memory() {
+    use all_smi::record::replay::Replayer;
+    use std::io::{Seek, SeekFrom};
+
+    const LINE_BYTES: u64 = 1 << 30;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oversized.ndjson");
+    let mut f = File::create(&path).unwrap();
+    f.seek(SeekFrom::Start(LINE_BYTES)).unwrap();
+    let frame = serde_json::to_string(&fixture_snapshot(1_770_000_000, "node-a")).unwrap();
+    write!(f, "\n{frame}\n").unwrap();
+    drop(f);
+
+    let replayer = Replayer::open(&path).unwrap();
+    assert_eq!(
+        replayer.current().expect("frame").snapshot.hostname,
+        "node-a"
+    );
+
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .unwrap();
+    let peak_kib: u64 = peak.trim().trim_end_matches(" kB").parse().unwrap();
+    assert!(peak_kib < 512 * 1024, "peak memory {peak_kib} KiB");
+}

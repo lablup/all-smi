@@ -24,6 +24,7 @@ use super::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 // ----- oracles: the pre-refactor walkers, unchanged -----
 
@@ -463,4 +464,161 @@ fn empty_basenames_scan_nothing() {
         "drm-driver: xe\ndrm-client-id: 1\ndrm-resident-vram0: 1 kB\n",
     );
     assert!(scan_intel_drm_fds(&HashMap::new(), dir.path()).is_empty());
+}
+
+// ----- the cached scan (issue #577) -----
+
+const XE_CLIENT: &str = "drm-driver: xe\ndrm-client-id: 1\ndrm-resident-vram0: 100 kB\n";
+
+/// `pids` processes with ten fds each. Every tenth process holds a DRM fd.
+fn make_busy_proc(root: &Path, pids: u32) {
+    for pid in 1..=pids {
+        for fd in 0..10 {
+            let on_gpu = pid % 10 == 0 && fd == 0;
+            let target = if on_gpu { "renderD128" } else { "null" };
+            make_proc_fd(root, pid, fd, target, XE_CLIENT);
+        }
+    }
+}
+
+fn scanned_pids(records: &[DrmFdRecord]) -> Vec<u32> {
+    let mut pids: Vec<u32> = records.iter().map(|record| record.pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+/// The cached scan of `root` at `now`, with the `read_link` calls it made.
+fn cached_scan(root: &Path, cache: &mut DrmPidCache, now: Instant) -> (Vec<DrmFdRecord>, usize) {
+    let before = read_links_on_this_thread();
+    let records = scan_intel_drm_fds_cached(&basenames(), root, cache, now);
+    (records, read_links_on_this_thread() - before)
+}
+
+#[test]
+fn a_cached_scan_reads_only_the_fds_of_known_gpu_processes() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 40);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+
+    let (full, links) = cached_scan(dir.path(), &mut cache, start);
+    assert_eq!(links, 400, "the first scan looks at every process");
+    assert_eq!(full, scan_intel_drm_fds(&basenames(), dir.path()));
+
+    // A known process opens another DRM fd, a new one opens its first.
+    make_proc_fd(dir.path(), 20, 50, "renderD129", XE_CLIENT);
+    make_proc_fd(dir.path(), 21, 50, "renderD128", XE_CLIENT);
+    let almost = start + DRM_PID_RESCAN_INTERVAL - Duration::from_millis(1);
+    let (cached, links) = cached_scan(dir.path(), &mut cache, almost);
+    assert_eq!(links, 41, "only the four known processes are read");
+    let pids: Vec<u32> = cached.iter().map(|record| record.pid).collect();
+    assert_eq!(pids, [10, 20, 20, 30, 40], "ordered by pid");
+
+    let later = start + DRM_PID_RESCAN_INTERVAL;
+    let (full, links) = cached_scan(dir.path(), &mut cache, later);
+    assert_eq!(links, 402);
+    assert_eq!(scanned_pids(&full), [10, 20, 21, 30, 40]);
+    assert_eq!(full, scan_intel_drm_fds(&basenames(), dir.path()));
+}
+
+#[test]
+fn a_cached_scan_forgets_processes_that_left_the_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 30);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    cached_scan(dir.path(), &mut cache, start);
+    assert_eq!(cache.pids, HashSet::from([10, 20, 30]));
+
+    // One exits, one closes its DRM fd, one hides its fdinfo.
+    fs::remove_dir_all(dir.path().join("10")).unwrap();
+    fs::remove_file(dir.path().join("20/fd/0")).unwrap();
+    fs::remove_file(dir.path().join("30/fdinfo/0")).unwrap();
+    let (records, _) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(1));
+    assert!(records.is_empty());
+    assert_eq!(
+        cache.pids,
+        HashSet::from([20, 30]),
+        "the exited one is gone"
+    );
+
+    let (_, links) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(2));
+    assert_eq!(links, 9 + 10, "nor is it looked at again");
+
+    // The next full walk keeps only the one that holds a DRM fd.
+    cached_scan(dir.path(), &mut cache, start + DRM_PID_RESCAN_INTERVAL);
+    assert_eq!(cache.pids, HashSet::from([30]));
+}
+
+/// A known process that opens the GPU again, say for its next job, does not
+/// wait for the next full walk.
+#[test]
+fn a_known_process_that_reopens_the_gpu_is_seen_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 10);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    let mut pids_at = |secs| {
+        let now = start + Duration::from_secs(secs);
+        scanned_pids(&cached_scan(dir.path(), &mut cache, now).0)
+    };
+    assert_eq!(pids_at(0), [10]);
+    fs::remove_file(dir.path().join("10/fd/0")).unwrap();
+    assert!(pids_at(1).is_empty());
+    make_proc_fd(dir.path(), 10, 50, "renderD128", XE_CLIENT);
+    assert_eq!(pids_at(2), [10]);
+}
+
+/// A full walk that cannot list `/proc`, for example because the process is
+/// out of file descriptors, is made again on the next tick and not after the
+/// interval.
+#[test]
+fn a_full_walk_that_failed_is_repeated_on_the_next_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    assert!(cached_scan(&root, &mut cache, start).0.is_empty());
+
+    make_busy_proc(&root, 10);
+    let next = start + Duration::from_secs(1);
+    let (records, links) = cached_scan(&root, &mut cache, next);
+    assert_eq!((scanned_pids(&records), links), (vec![10], 100));
+}
+
+#[test]
+fn a_cached_scan_without_gpu_processes_still_waits_for_the_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 9);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    assert_eq!(cached_scan(dir.path(), &mut cache, start).1, 90);
+    let next = start + Duration::from_secs(1);
+    assert_eq!(cached_scan(dir.path(), &mut cache, next).1, 0);
+}
+
+// ----- the metadata lookup (issue #577) -----
+
+/// The last GPU process leaves the shared process table once it exited, also
+/// when no other one follows.
+#[test]
+fn an_exited_gpu_process_is_dropped_when_the_gpu_becomes_idle() {
+    use crate::device::process_list::tests::Sleeper;
+    use crate::utils::with_global_system;
+
+    let mut child = Sleeper::spawn();
+    let pid = child.pid();
+    let usage = GpuProcessUsage {
+        pid,
+        card_index: 0,
+        used_memory_bytes: 1,
+    };
+    let rows = intel_process_infos_from_usages(vec![usage], &HashMap::new());
+    assert!(rows[0].command.contains("sleep"), "{}", rows[0].command);
+
+    child.stop();
+    assert!(intel_process_infos_from_usages(Vec::new(), &HashMap::new()).is_empty());
+    let held = with_global_system(|system| system.process(sysinfo::Pid::from_u32(pid)).is_some());
+    assert!(!held);
 }

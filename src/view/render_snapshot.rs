@@ -52,11 +52,12 @@ pub struct RenderDecisions {
 }
 
 /// Every collection the frame reads, copied out of `AppState` once per
-/// data version and shared between frames through an `Arc`.
+/// heavy version and shared between frames through an `Arc`.
 ///
 /// Rebuilding this is the expensive part of a capture (GPU detail maps,
 /// process rows, histories), so [`RenderSnapshot::capture`] reuses the
-/// previous copy until `AppState::data_version` moves.
+/// previous copy until `AppState::heavy_version` moves. Code that writes one
+/// of these fields must move it; see [`HeavyCache`].
 pub struct HeavySnapshot {
     pub gpu_info: Vec<GpuInfo>,
     pub cpu_info: Vec<CpuInfo>,
@@ -138,10 +139,27 @@ impl HeavySnapshot {
 
 /// The heavy part of the last capture, owned by the UI loop.
 ///
-/// Keyed on `AppState::data_version` (not `collector_data_version`): UI-only
-/// events bump it as well, which costs one rebuild per keypress but cannot
-/// miss a writer. Whether the Users tab is selected is part of the key
-/// because it decides whether `remote_process_info` is copied at all.
+/// Keyed on `AppState::heavy_version`, which UI-only changes leave alone. That
+/// is only right while every writer of a [`HeavySnapshot`] field moves it.
+/// The writers, field by field:
+///
+/// * Device, process, storage and chassis rows, vGPU and MIG info,
+///   `connection_status` and `remote_process_info`: only the local, remote,
+///   SSH and replay updates, each under one lock with its
+///   `mark_collector_data_changed`.
+/// * The histories, and the energy samples with the eviction of idle devices
+///   (`AppState::finish_energy_cycle`): `DataAggregator`, called by those same
+///   updates under the same lock.
+/// * `alerter` and `alert_history`: also `DataCollector::evaluate_alerts`,
+///   which calls `mark_heavy_changed` when there is a transition. Without one
+///   it only updates timers and expired entries, which no frame shows.
+/// * `energy`: also the `R` key, which calls `mark_heavy_changed`. The WAL
+///   flush task evicts devices as well, but only the API server runs it, and
+///   that draws no frames.
+/// * `runtime_environment`: set when the state is built.
+///
+/// Whether the Users tab is selected is part of the key because it decides
+/// whether `remote_process_info` is copied at all.
 #[derive(Default)]
 pub struct HeavyCache(Option<(u64, bool, Arc<HeavySnapshot>)>);
 
@@ -151,7 +169,7 @@ pub struct HeavyCache(Option<(u64, bool, Arc<HeavySnapshot>)>);
 /// for the full (potentially expensive) frame composition path.
 ///
 /// Small UI state is copied per frame; the collections live in
-/// [`HeavySnapshot`], shared through an `Arc` until the data version
+/// [`HeavySnapshot`], shared through an `Arc` until the heavy version
 /// changes. Mutable UI-only bookkeeping (e.g., the frame counter) is
 /// updated under the lock before the snapshot is taken, so the snapshot
 /// itself is immutable from the render path's perspective.
@@ -224,7 +242,7 @@ pub struct RenderSnapshot {
     /// Energy configuration (price, currency, display toggles, issue #191).
     pub energy_config: EnergyConfig,
 
-    /// Collections shared between frames of the same data version.
+    /// Collections shared between frames of the same heavy version.
     pub heavy: Arc<HeavySnapshot>,
 }
 
@@ -232,7 +250,7 @@ impl RenderSnapshot {
     /// Capture a snapshot from the live `AppState`.
     ///
     /// Small UI state is cloned every call. The collections are cloned
-    /// only when `state.data_version` (or the Users-tab selection) differs
+    /// only when `state.heavy_version` (or the Users-tab selection) differs
     /// from the entry in `heavy_cache`; otherwise the cached
     /// [`HeavySnapshot`] is shared. The caller should drop the `AppState`
     /// lock immediately after this returns.
@@ -251,13 +269,13 @@ impl RenderSnapshot {
 
         let heavy = match &heavy_cache.0 {
             Some((version, with_users, heavy))
-                if *version == state.data_version && *with_users == on_users_tab =>
+                if *version == state.heavy_version && *with_users == on_users_tab =>
             {
                 Arc::clone(heavy)
             }
             _ => {
                 let heavy = Arc::new(HeavySnapshot::capture(state, on_users_tab));
-                heavy_cache.0 = Some((state.data_version, on_users_tab, Arc::clone(&heavy)));
+                heavy_cache.0 = Some((state.heavy_version, on_users_tab, Arc::clone(&heavy)));
                 heavy
             }
         };
@@ -558,8 +576,10 @@ pub(crate) mod tests {
         assert_eq!(live.utilization_history(), snap.utilization_history());
     }
 
+    /// A UI-only change draws a new frame from the same collections; new data
+    /// and changes to the alert or energy state copy them again (issue #577).
     #[test]
-    fn heavy_part_is_shared_until_data_version_changes() {
+    fn heavy_part_is_shared_until_heavy_version_changes() {
         let mut state = AppState::new();
         state.gpu_info = vec![
             test_gpu("GPU-0", "NVIDIA H100 80GB HBM3", "node-a"),
@@ -569,21 +589,32 @@ pub(crate) mod tests {
         let mut cache = HeavyCache::default();
 
         let first = RenderSnapshot::capture(&mut state, &mut cache);
+        state.mark_data_changed();
         let second = RenderSnapshot::capture(&mut state, &mut cache);
+        assert_ne!(first.data_version, second.data_version);
         assert!(
             Arc::ptr_eq(&first.heavy, &second.heavy),
-            "an unchanged data_version must reuse the heavy part"
+            "a UI-only change must reuse the heavy part"
         );
 
         state.gpu_info[0].utilization = 99.0;
-        state.mark_data_changed();
+        state.mark_collector_data_changed();
         let third = RenderSnapshot::capture(&mut state, &mut cache);
         assert!(
             !Arc::ptr_eq(&second.heavy, &third.heavy),
-            "a data_version bump must rebuild the heavy part"
+            "new collector data must rebuild the heavy part"
         );
         assert_eq!(third.heavy.gpu_info[0].utilization, 99.0);
         assert_eq!(first.heavy.gpu_info[0].utilization, 10.0);
+
+        let collector_version = state.collector_data_version;
+        state.mark_heavy_changed();
+        let fourth = RenderSnapshot::capture(&mut state, &mut cache);
+        assert!(
+            !Arc::ptr_eq(&third.heavy, &fourth.heavy),
+            "a heavy change must rebuild the heavy part"
+        );
+        assert_eq!(state.collector_data_version, collector_version);
     }
 
     fn users_tab_state() -> AppState {
@@ -682,6 +713,72 @@ pub(crate) mod tests {
             snapshot.topology_last_host_tab.as_deref(),
             Some("host2"),
             "last_host_tab must survive the snapshot capture"
+        );
+    }
+
+    /// Time of one capture after a UI-only change, on a large data set
+    /// (issue #577).
+    ///
+    /// ```text
+    /// cargo test --lib bench_capture_after_a_ui_only_change -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "measurement: run with --ignored --nocapture"]
+    fn bench_capture_after_a_ui_only_change() {
+        let mut state = AppState::new();
+        for i in 0..1000 {
+            let host = format!("node-{:03}", i / 8);
+            let mut gpu = test_gpu(&format!("GPU-{i}"), "NVIDIA H100 80GB HBM3", &host);
+            for key in 0..12 {
+                gpu.detail
+                    .insert(format!("Detail {key}"), format!("value {key} of {i}"));
+            }
+            state.gpu_info.push(gpu);
+        }
+        state.process_info = (0..5000)
+            .map(|pid| ProcessInfo {
+                device_id: 0,
+                device_uuid: String::new(),
+                pid,
+                process_name: format!("process-{pid}"),
+                used_memory: 0,
+                cpu_percent: 1.0,
+                memory_percent: 1.0,
+                memory_rss: 1024,
+                memory_vms: 2048,
+                user: "user".to_string(),
+                state: "S".to_string(),
+                start_time: "1770000000".to_string(),
+                cpu_time: 0,
+                command: format!("/usr/bin/process-{pid} --option value"),
+                ppid: 1,
+                threads: 1,
+                uses_gpu: false,
+                priority: 20,
+                nice_value: 0,
+                gpu_utilization: 0.0,
+            })
+            .collect();
+        state.mark_collector_data_changed();
+
+        let mut cache = HeavyCache::default();
+        let _ = RenderSnapshot::capture(&mut state, &mut cache);
+        let mut times: Vec<std::time::Duration> = (0..1000)
+            .map(|_| {
+                state.mark_data_changed();
+                let started = std::time::Instant::now();
+                let snapshot = RenderSnapshot::capture(&mut state, &mut cache);
+                let elapsed = started.elapsed();
+                assert_eq!(snapshot.heavy.gpu_info.len(), 1000);
+                elapsed
+            })
+            .collect();
+        times.sort();
+        println!(
+            "capture after a UI-only change: min {:?}, median {:?}, 1000 captures {:?}",
+            times[0],
+            times[500],
+            times.iter().sum::<std::time::Duration>()
         );
     }
 }

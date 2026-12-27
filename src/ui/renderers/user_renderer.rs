@@ -271,6 +271,9 @@ fn render_empty_message<W: Write>(
     let msg = if aggregation.reporting_hosts == 0 {
         "  No process data is available on any host.  Start the API server with \
          `all-smi api --processes` to populate this tab."
+    } else if aggregation.users.is_empty() {
+        "  No processes are reported.  Either none is using an accelerator, or \
+         the API servers run without `--processes`."
     } else {
         "  No user matches the current filter.  Press `f` to show system \
          accounts."
@@ -754,7 +757,7 @@ fn fmt_range(start: u32, end: u32) -> String {
 /// Format bytes as a human-readable string with 2-digit resolution.
 /// Always emits an ASCII unit suffix so column widths stay predictable.
 pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
+    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     if bytes == 0 {
         return "0 B".to_string();
     }
@@ -836,6 +839,23 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_cluster_is_not_blamed_on_the_filter() {
+        let message = |users: Vec<UserAggregate>, reporting_hosts| {
+            let aggregation = UserAggregationResult {
+                users,
+                reporting_hosts,
+                total_hosts: 2,
+            };
+            let mut out = Vec::new();
+            render_empty_message(&mut out, &aggregation, 120);
+            String::from_utf8(out).unwrap()
+        };
+        assert!(message(vec![], 0).contains("No process data is available"));
+        assert!(message(vec![], 2).contains("No processes are reported"));
+        assert!(message(vec![aggregate("root", 1)], 2).contains("current filter"));
+    }
+
+    #[test]
     fn total_vram_in_the_banner_does_not_overflow() {
         let aggregation = UserAggregationResult {
             users: vec![aggregate("a", u64::MAX), aggregate("b", u64::MAX)],
@@ -845,7 +865,7 @@ mod tests {
         let mut out = Vec::new();
         render_banner(&mut out, &aggregation, &UsersTabState::default(), 2, 120);
         let out = String::from_utf8(out).unwrap();
-        assert!(out.contains("Total VRAM: 16777216 TiB"), "{out}");
+        assert!(out.contains("Total VRAM: 16.0 EiB"), "{out}");
     }
 
     #[test]

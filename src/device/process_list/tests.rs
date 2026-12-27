@@ -575,6 +575,34 @@ fn command_policy_changes_only_the_command() {
     }
 }
 
+/// The API keeps up to 16 frames of rows, so a row holds only the part of the
+/// command line that can still be exported.
+#[test]
+fn command_policy_gives_back_the_memory_of_a_long_command_line() {
+    use crate::parsing::sanitize::MAX_COMMAND_BYTES;
+    // The cut falls inside a character of three bytes.
+    let long = format!("python {}", "\u{ac00}".repeat(1 << 18));
+    for (command, max_bytes) in [
+        (CommandPolicy::Full, MAX_COMMAND_BYTES),
+        (CommandPolicy::Argv0, "python".len()),
+        (CommandPolicy::Omit, 0),
+    ] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::Gpu,
+            command,
+        };
+        let mut row = process(1, "uuid-a", 1, true);
+        row.command = long.clone();
+        let mut rows = [row];
+        apply_process_policy(&mut rows, &policy);
+        let kept = &rows[0].command;
+        assert!(long.starts_with(kept.as_str()));
+        assert!((max_bytes.saturating_sub(3)..=max_bytes).contains(&kept.len()));
+        assert!(kept.capacity() <= max_bytes + 16, "{command}");
+    }
+}
+
 #[test]
 fn process_setting_names_round_trip() {
     for scope in [ProcessScope::Gpu, ProcessScope::All] {
@@ -589,4 +617,132 @@ fn process_setting_names_round_trip() {
     }
     assert!("ALL".parse::<ProcessScope>().is_err());
     assert!("none".parse::<CommandPolicy>().is_err());
+}
+
+/// A process that does nothing, stopped when dropped.
+#[cfg(unix)]
+pub(in crate::device) struct Sleeper(std::process::Child);
+
+#[cfg(unix)]
+impl Sleeper {
+    pub(in crate::device) fn spawn() -> Self {
+        let child = crate::utils::command::new_command("sleep")
+            .arg("600")
+            .spawn();
+        Self(child.expect("spawn sleep"))
+    }
+
+    pub(in crate::device) fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    pub(in crate::device) fn stop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The metadata lookup of the AMD plugin: rows for the requested PIDs only, and
+/// a `System` that never held the others or keeps the ones that exited (issue
+/// #577).
+#[cfg(unix)]
+#[test]
+fn refresh_rows_for_pids_reads_and_keeps_only_those_processes() {
+    let mut system = System::new().expect("system information");
+    let (mut first, second) = (Sleeper::spawn(), Sleeper::spawn());
+    let no_such_pid = u32::MAX - 1;
+
+    let rows = refresh_rows_for_pids(&mut system, &HashSet::from([first.pid(), no_such_pid]));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, first.pid());
+    assert!(rows[0].command.contains("sleep 600"), "{}", rows[0].command);
+    assert!(!rows[0].user.is_empty());
+    assert!(rows[0].memory_rss > 0 && rows[0].memory_percent > 0.0);
+    assert_eq!(system.processes().len(), 1, "no other process was read");
+
+    first.stop();
+    let rows = refresh_rows_for_pids(&mut system, &HashSet::from([second.pid()]));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, second.pid());
+    let held: Vec<u32> = system.processes().keys().map(|pid| pid.as_u32()).collect();
+    assert_eq!(held, [second.pid()], "an exited process must not stay");
+}
+
+/// The Intel reader's lookup works on the shared table, which a whole-system
+/// pass may keep filled. It drops its own earlier processes once they exited
+/// and leaves all others alone, so its cost does not follow the size of the
+/// table (issue #577).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lookup_in_the_shared_table_leaves_unrelated_processes_alone() {
+    let mut system = System::new().expect("system information");
+    let (mut unrelated, mut earlier) = (Sleeper::spawn(), Sleeper::spawn());
+    let (idle, current) = (Sleeper::spawn(), Sleeper::spawn());
+    let filled = [&unrelated, &earlier, &idle, &current].map(|p| Pid::from_u32(p.pid()));
+    let kind = process_row_refresh_kind();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&filled), true, kind);
+
+    let mut seen = HashSet::new();
+    let on_gpu = HashSet::from([earlier.pid(), idle.pid()]);
+    let rows = refresh_rows_in_shared_table(&mut system, &on_gpu, &mut seen);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.uses_gpu));
+
+    unrelated.stop();
+    earlier.stop();
+    let on_gpu = HashSet::from([current.pid()]);
+    let rows = refresh_rows_in_shared_table(&mut system, &on_gpu, &mut seen);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, current.pid());
+    let held = |pid| system.process(Pid::from_u32(pid)).is_some();
+    assert!(!held(earlier.pid()), "an exited GPU process must not stay");
+    assert!(held(unrelated.pid()), "a process nobody asked for was read");
+    // The one that left the GPU alive is looked at until it exits.
+    assert_eq!(seen, HashSet::from([idle.pid(), current.pid()]));
+}
+
+/// Time to look up the metadata of 5 GPU processes, by reading every process
+/// as the AMD plugin did and by reading just those (issue #577).
+///
+/// ```text
+/// cargo test --lib bench_gpu_process_metadata -- --ignored --nocapture
+/// ```
+#[cfg(unix)]
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn bench_gpu_process_metadata() {
+    let sleepers: Vec<Sleeper> = (0..5).map(|_| Sleeper::spawn()).collect();
+    let pids: HashSet<u32> = sleepers.iter().map(Sleeper::pid).collect();
+    let measure = |lookup: &dyn Fn(&mut System) -> usize| {
+        let mut system = System::new().expect("system information");
+        lookup(&mut system);
+        let mut times: Vec<std::time::Duration> = (0..20)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(lookup(&mut system) >= 5);
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        (system.processes().len(), times[0], times[10])
+    };
+    let kind = ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .with_user(UpdateKind::OnlyIfNotSet);
+    let (held, min, median) = measure(&|system| {
+        system.refresh_memory();
+        system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, kind);
+        get_all_processes(system, &pids).len()
+    });
+    println!("every process: {held} held, min {min:?}, median {median:?}");
+    let (held, min, median) = measure(&|system| refresh_rows_for_pids(system, &pids).len());
+    println!("5 GPU processes: {held} held, min {min:?}, median {median:?}");
 }

@@ -18,7 +18,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::MemoryInfo;
 use crate::ui::renderers::utils::HOSTNAME_WIDTH;
-use crate::ui::text::{marquee_window, print_colored_text};
+use crate::ui::text::{SIZE_CELL_WIDTH, format_size_cell, marquee_window, print_colored_text};
 use crate::ui::widgets::{BarSegment, draw_bar_multi};
 
 /// Render memory information including total, used, available, and utilization.
@@ -58,7 +58,7 @@ pub fn print_memory_info<W: Write>(
     print_colored_text(stdout, " Total:", Color::Green, None, None);
     print_colored_text(
         stdout,
-        &format!("{total_gb:>6.0}GB"),
+        &format!("{:>SIZE_CELL_WIDTH$}", format_size_cell(total_gb, 0)),
         Color::White,
         None,
         None,
@@ -66,7 +66,7 @@ pub fn print_memory_info<W: Write>(
     print_colored_text(stdout, " Used:", Color::Red, None, None);
     print_colored_text(
         stdout,
-        &format!("{used_gb:>6.1}GB"),
+        &format!("{:>SIZE_CELL_WIDTH$}", format_size_cell(used_gb, 1)),
         Color::White,
         None,
         None,
@@ -74,7 +74,7 @@ pub fn print_memory_info<W: Write>(
     print_colored_text(stdout, " Avail:", Color::Green, None, None);
     print_colored_text(
         stdout,
-        &format!("{available_gb:>6.1}GB"),
+        &format!("{:>SIZE_CELL_WIDTH$}", format_size_cell(available_gb, 1)),
         Color::White,
         None,
         None,
@@ -130,7 +130,7 @@ pub fn print_memory_info<W: Write>(
 
     // Calculate total used memory for display text
     let total_used_gb = actual_used_gb + buffers_gb + cached_gb;
-    let display_text = format!("{total_used_gb:.1}GB");
+    let display_text = format_size_cell(total_used_gb, 1);
 
     // Draw the multi-segment bar
     draw_bar_multi(
@@ -188,7 +188,7 @@ fn print_swap_bar<W: Write>(
     // alongside the Mem row's `<total_used>GB`. When idle (used == 0)
     // this naturally prints `0.0GB` over an empty bar, signaling
     // "swap is available but unused."
-    let display_text = format!("{swap_used_gb:.1}GB");
+    let display_text = format_size_cell(swap_used_gb, 1);
 
     draw_bar_multi(
         stdout,
@@ -293,6 +293,39 @@ mod tests {
         // Should not panic with a narrow terminal width
         print_memory_info(&mut buf, 0, &info, 30, 0, false);
         assert!(!buf.is_empty());
+    }
+
+    /// The visible rows of `info` at a width of 120.
+    fn rows(info: &MemoryInfo) -> Vec<String> {
+        let mut buf: Vec<u8> = Vec::new();
+        print_memory_info(&mut buf, 0, info, 120, 0, false);
+        let visible = strip_ansi(&String::from_utf8_lossy(&buf));
+        visible.lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn petabytes_of_memory_do_not_move_the_columns() {
+        let usual = make_memory_info("host");
+        let mut huge = make_memory_info("host");
+        huge.total_bytes = 2 << 50;
+        huge.used_bytes = 1 << 50;
+        huge.available_bytes = 1 << 50;
+        let (usual, huge) = (rows(&usual), rows(&huge));
+        assert_eq!(usual[0].len(), huge[0].len(), "{:?}", huge[0]);
+        assert!(huge[0].contains(" Total:2048.0TB Used:1024.0TB"));
+        assert!(huge[1].contains("1024.0TB]"), "{:?}", huge[1]);
+    }
+
+    #[test]
+    fn a_host_without_a_memory_total_has_an_empty_bar() {
+        let mut info = make_memory_info("host");
+        info.total_bytes = 0;
+        for used_bytes in [0, 8 << 30] {
+            info.used_bytes = used_bytes;
+            info.buffers_bytes = used_bytes / 4;
+            let bar = &rows(&info)[1];
+            assert!(!bar.contains('▬'), "{bar:?}");
+        }
     }
 
     // -----------------------------------------------------------------------

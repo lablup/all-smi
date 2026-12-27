@@ -16,8 +16,9 @@
 //!
 //! Streams NDJSON frames from disk (plain, `.zst`, or `.gz`) and exposes
 //! a cursor the UI event handler can step, rewind, and seek. The reader
-//! keeps at most `FRAME_CACHE_MAX` decoded frames resident at a time so a
-//! 1M-frame recording does not load the whole file.
+//! keeps at most `FRAME_CACHE_MAX` decoded frames and about
+//! `FRAME_CACHE_MAX_BYTES` of them resident at a time so a 1M-frame
+//! recording does not load the whole file.
 //!
 //! The decoded frame type is [`Snapshot`] (the same struct the `record`
 //! and `snapshot` subcommands produce), so `ReplayStrategy` can feed the
@@ -57,10 +58,21 @@ use zstd::stream::read::Decoder as ZstdDecoder;
 use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
 use crate::snapshot::{IngestLimits, Snapshot};
 
-/// Max number of data frames retained in the back-scroll cache. Bounds the
-/// memory footprint of replay for files of any size. The forward
+/// Max number of data frames retained in the back-scroll cache. The forward
 /// iterator is O(1); `prev()` on an uncached frame re-reads from disk.
 pub const FRAME_CACHE_MAX: usize = 1024;
+
+/// Memory the back-scroll cache may hold. Together with [`FRAME_CACHE_MAX`]
+/// this bounds the footprint of replay for files of any size: the frame count
+/// alone does not, because one frame may come from a line of
+/// [`MAX_LINE_BYTES`].
+///
+/// The cache keeps [`FRAME_CACHE_MIN`] frames even when they exceed this.
+pub const FRAME_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// Frames the byte budget never evicts. The driver looks at the next frame
+/// and steps back to the current one, which has to be there still.
+const FRAME_CACHE_MIN: usize = 2;
 
 /// Upper bound on a single NDJSON line's uncompressed length. A hostile
 /// `.zst` file can decompress to a multi-GiB "line" with no newline; cap
@@ -83,6 +95,11 @@ const ZSTD_WINDOW_LOG_MAX: u32 = 27;
 /// on overflow; downstream consumers (e.g. `runner.rs`) apply their own
 /// belt-and-suspenders cap.
 pub const MAX_HEADER_HOSTS: usize = 1024;
+
+/// Most index checkpoints remembered. The recorder writes one per 1000 frames,
+/// so all of them are up to 65 million frames. Beyond that they are kept
+/// further apart, and a seek reads more frames after the nearest one.
+const MAX_INDEX_POINTS: usize = 65_536;
 
 /// Per-tick ceiling on the number of rejected (malformed / empty) lines
 /// `read_next_data_frame` scans before it yields control back to the
@@ -143,6 +160,10 @@ pub struct ReplayFrame {
     pub seq: u64,
     pub snapshot: Snapshot,
     pub timestamp: Timestamp,
+    /// What the frame counts against [`FRAME_CACHE_MAX_BYTES`]: the length of
+    /// the line it was decoded from or the memory it holds decoded, whichever
+    /// is larger. A short line can decode to many times its length.
+    charged_bytes: usize,
 }
 
 /// Streaming replay cursor.
@@ -177,14 +198,18 @@ pub struct Replayer {
     /// it replaced — which mattered because the eviction fires on *every*
     /// `next()` once the cache is saturated.
     cache: VecDeque<ReplayFrame>,
+    /// Sum of `charged_bytes` over `cache`.
+    cache_bytes: usize,
+    /// The byte budget of `cache`, [`FRAME_CACHE_MAX_BYTES`].
+    max_cache_bytes: usize,
     /// Index (within `cache`) of the frame currently being displayed.
     /// `None` until the first frame has been materialised.
     cursor: Option<usize>,
     /// Timestamp of data frame 0, stored when the stream is primed.
     /// Elapsed time and seek targets are measured from it. It cannot be
-    /// read back from the cache: frame 0 is evicted once more than
-    /// [`FRAME_CACHE_MAX`] frames have been read, and is never cached
-    /// after a re-open that skipped ahead from an index frame.
+    /// read back from the cache: frame 0 is evicted once the cache is full,
+    /// and is never cached after a re-open that skipped ahead from an index
+    /// frame.
     first_ts: Option<Timestamp>,
     /// Sequence number of the next fresh data frame to materialise from
     /// disk (i.e., the next one the reader has not yet seen).
@@ -197,6 +222,9 @@ pub struct Replayer {
     /// instead of by seeking bytes. Fast enough for the usual 1000-frame
     /// spacing.
     index_points: Vec<IndexPoint>,
+    /// Fewest frames between two of `index_points`. Grows when there are
+    /// [`MAX_INDEX_POINTS`] of them.
+    index_spacing: u64,
     /// Stream line counter for the forward reader. Used so the sparse
     /// index can hand out lines-from-start to the seeker.
     line_number: u64,
@@ -235,11 +263,14 @@ impl Replayer {
             reader,
             cut_off,
             cache: VecDeque::new(),
+            cache_bytes: 0,
+            max_cache_bytes: FRAME_CACHE_MAX_BYTES,
             cursor: None,
             first_ts: None,
             next_disk_seq: 0,
             eof: false,
             index_points: Vec::new(),
+            index_spacing: 1,
             line_number: 0,
         };
         // Peek first line for a possible header. We do this lazily: if the
@@ -269,25 +300,48 @@ impl Replayer {
                     self.record_index_point(seq);
                 }
                 ClassifiedLine::Data(snap) => {
-                    let frame = ReplayFrame {
-                        seq: self.next_disk_seq,
-                        timestamp: parse_ts(&snap.timestamp),
-                        snapshot: snap,
-                    };
-                    self.next_disk_seq =
-                        self.next_disk_seq
-                            .checked_add(1)
-                            .ok_or(ReplayError::SeqOverflow {
-                                line: self.line_number,
-                            })?;
-                    self.first_ts = Some(frame.timestamp);
-                    self.cache.push_back(frame);
+                    self.first_ts = Some(self.push_frame(snap, line.len())?);
                     self.cursor = Some(0);
                     return Ok(());
                 }
                 ClassifiedLine::Ignore => {}
             }
         }
+    }
+
+    /// Append the next data frame, decoded from a line of `line_len` bytes, to
+    /// the cache and evict from the front until both limits hold. Returns the
+    /// frame's timestamp.
+    ///
+    /// The cursor keeps pointing at the same frame unless that one is evicted.
+    fn push_frame(
+        &mut self,
+        snapshot: Snapshot,
+        line_len: usize,
+    ) -> Result<Timestamp, ReplayError> {
+        let seq = self.next_disk_seq;
+        self.next_disk_seq = seq.checked_add(1).ok_or(ReplayError::SeqOverflow {
+            line: self.line_number,
+        })?;
+        let timestamp = parse_ts(&snapshot.timestamp);
+        let charged_bytes = line_len.max(snapshot.heap_bytes());
+        self.cache_bytes += charged_bytes;
+        self.cache.push_back(ReplayFrame {
+            seq,
+            snapshot,
+            timestamp,
+            charged_bytes,
+        });
+        while self.cache.len() > FRAME_CACHE_MAX
+            || (self.cache_bytes > self.max_cache_bytes && self.cache.len() > FRAME_CACHE_MIN)
+        {
+            let Some(evicted) = self.cache.pop_front() else {
+                break;
+            };
+            self.cache_bytes -= evicted.charged_bytes;
+            self.cursor = self.cursor.map(|c| c.saturating_sub(1));
+        }
+        Ok(timestamp)
     }
 
     /// Read one line from the underlying reader, advancing the line
@@ -312,14 +366,7 @@ impl Replayer {
                 // of the line so the next call is positioned on the
                 // following line, then report this one as unusable.
                 oversized = true;
-                let mut discard = Vec::new();
-                loop {
-                    discard.clear();
-                    let n = self.reader.read_until(b'\n', &mut discard)?;
-                    if n == 0 || discard.ends_with(b"\n") {
-                        break;
-                    }
-                }
+                self.reader.skip_until(b'\n')?;
                 break;
             }
             // Read up to the remaining budget into a scratch buffer, then
@@ -437,6 +484,7 @@ impl Replayer {
                     "replay: header hosts list exceeds cap, truncating"
                 );
                 hosts.truncate(MAX_HEADER_HOSTS);
+                hosts.shrink_to_fit();
             }
             // The hosts become tab labels.
             for host in &mut hosts {
@@ -543,8 +591,8 @@ impl Replayer {
     ///
     /// When the cursor is not at the end of the cache we advance without
     /// touching disk. When it is, we read one more line (skipping
-    /// metadata) and extend the cache, evicting the head to stay under
-    /// `FRAME_CACHE_MAX`.
+    /// metadata) and extend the cache, evicting from the head to stay within
+    /// `FRAME_CACHE_MAX` and `FRAME_CACHE_MAX_BYTES`.
     pub(crate) fn next(&mut self) -> Result<Option<&ReplayFrame>, ReplayError> {
         match self.cursor {
             Some(c) if c + 1 < self.cache.len() => {
@@ -826,6 +874,7 @@ impl Replayer {
         })?;
         self.reader = reader;
         self.cache.clear();
+        self.cache_bytes = 0;
         self.cursor = None;
         self.next_disk_seq = 0;
         self.eof = false;
@@ -849,12 +898,9 @@ impl Replayer {
         if nearest_line > 0 {
             // Skip `nearest_line` lines without classifying so we don't
             // accidentally re-populate the cache with header/index data.
-            // Apply MAX_LINE_BYTES here too: a hostile file could
-            // otherwise inflate a "skipped" line to GiB scale and OOM
-            // the replayer through the index fast-path.
+            // `skip_until` keeps nothing of a line, however long it is.
             for _ in 0..nearest_line {
-                let n = skip_one_line_bounded(&mut self.reader)?;
-                if n == 0 {
+                if self.reader.skip_until(b'\n')? == 0 {
                     self.eof = true;
                     break;
                 }
@@ -876,7 +922,11 @@ impl Replayer {
         // Now do a data-frame-aware scan until we reach target_seq.
         loop {
             if !self.read_next_data_frame()? {
-                break;
+                if self.eof {
+                    break;
+                }
+                // Scan budget ran out on malformed lines; keep reading.
+                continue;
             }
             let landed_seq = self
                 .cache
@@ -924,32 +974,7 @@ impl Replayer {
                     rejects_this_call = rejects_this_call.saturating_add(1);
                 }
                 ClassifiedLine::Data(snap) => {
-                    let frame = ReplayFrame {
-                        seq: self.next_disk_seq,
-                        timestamp: parse_ts(&snap.timestamp),
-                        snapshot: snap,
-                    };
-                    self.next_disk_seq =
-                        self.next_disk_seq
-                            .checked_add(1)
-                            .ok_or(ReplayError::SeqOverflow {
-                                line: self.line_number,
-                            })?;
-                    self.cache.push_back(frame);
-                    if self.cache.len() > FRAME_CACHE_MAX {
-                        // Ring-buffer eviction. `VecDeque::pop_front` is
-                        // O(1), unlike the previous `Vec::remove(0)`
-                        // which was O(N) per eviction.
-                        let evicted = self.cache.pop_front();
-                        // Keep cursor pointing at the same absolute frame
-                        // if possible.
-                        if let Some(c) = self.cursor
-                            && c > 0
-                        {
-                            self.cursor = Some(c - 1);
-                        }
-                        drop(evicted);
-                    }
+                    self.push_frame(snap, line.len())?;
                     return Ok(true);
                 }
                 ClassifiedLine::Ignore => {
@@ -1025,6 +1050,16 @@ impl Replayer {
             );
             return;
         }
+        if self
+            .index_points
+            .last()
+            .is_some_and(|last| seq - last.seq < self.index_spacing)
+        {
+            return;
+        }
+        if self.index_points.len() >= MAX_INDEX_POINTS {
+            self.thin_out_index_points();
+        }
         let timestamp = self
             .cache
             .back()
@@ -1035,6 +1070,18 @@ impl Replayer {
             line: self.line_number,
             timestamp,
         });
+    }
+
+    /// Drop every second checkpoint and space new ones like the rest.
+    fn thin_out_index_points(&mut self) {
+        let mut keep = false;
+        self.index_points.retain(|_| {
+            keep = !keep;
+            keep
+        });
+        if let [first, .., last] = self.index_points[..] {
+            self.index_spacing = (last.seq - first.seq) / (self.index_points.len() as u64 - 1);
+        }
     }
 }
 
@@ -1127,42 +1174,6 @@ impl<R: Read> Read for CutOffTailAsEof<R> {
             }
             result => result,
         }
-    }
-}
-
-/// Consume one line from `reader`, bounded by [`MAX_LINE_BYTES`].
-/// Returns the number of bytes actually read (0 ⇒ EOF). If the line
-/// exceeds the cap we drain the remainder of the line so the reader is
-/// positioned on the following line on return.
-fn skip_one_line_bounded<R: BufRead>(reader: &mut R) -> io::Result<usize> {
-    let mut total: usize = 0;
-    loop {
-        let remaining = MAX_LINE_BYTES.saturating_sub(total);
-        if remaining == 0 {
-            // Over the cap: drain until newline or EOF.
-            let mut discard = Vec::new();
-            loop {
-                discard.clear();
-                let n = reader.read_until(b'\n', &mut discard)?;
-                total = total.saturating_add(n);
-                if n == 0 || discard.ends_with(b"\n") {
-                    return Ok(total);
-                }
-            }
-        }
-        let mut scratch = Vec::new();
-        let n = reader
-            .by_ref()
-            .take(remaining as u64)
-            .read_until(b'\n', &mut scratch)?;
-        total = total.saturating_add(n);
-        if n == 0 {
-            return Ok(total);
-        }
-        if scratch.ends_with(b"\n") {
-            return Ok(total);
-        }
-        // Keep looping — we haven't seen a newline but haven't hit EOF.
     }
 }
 
@@ -1703,6 +1714,8 @@ mod tests {
             header.hosts.len()
         );
         assert_eq!(header.hosts.len(), MAX_HEADER_HOSTS);
+        // The header is kept for the whole session, the dropped names are not.
+        assert!(header.hosts.capacity() < 2 * MAX_HEADER_HOSTS);
     }
 
     /// Header hosts become tab labels, so they are cleaned like frame strings.

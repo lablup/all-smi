@@ -301,22 +301,13 @@ impl GpuReader for AmdGpuReader {
             }
         }
 
-        // Get system process information once for all GPU processes
-        // OPTIMIZATION: Use minimal refresh instead of refresh_all() which is extremely expensive
-        // We only need CPU, memory, and basic process info for GPU processes
+        // Name, user, CPU and memory of the GPU processes only. The plugin has
+        // its own copy of the global System, which nothing else refreshes, so
+        // this must also refresh the memory total and drop exited processes.
+        use all_smi::device::process_list::refresh_rows_for_pids;
         use all_smi::utils::with_global_system;
-        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
-        let system_processes = with_global_system(|system| {
-            let refresh_kind = ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .with_user(UpdateKind::OnlyIfNotSet);
-            // The plugin owns its own copy of the global System, which nothing
-            // else refreshes; without this total_memory() stays 0.
-            system.refresh_memory();
-            system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
-            all_smi::device::process_list::get_all_processes(system, &gpu_pids)
-        });
+        let system_processes =
+            with_global_system(|system| refresh_rows_for_pids(system, &gpu_pids));
         let process_map: HashMap<u32, _> = system_processes.iter().map(|p| (p.pid, p)).collect();
 
         // Build final ProcessInfo list efficiently

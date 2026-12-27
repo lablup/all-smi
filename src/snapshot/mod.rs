@@ -41,6 +41,7 @@ use serde_json::{Map, Value};
 use crate::cli::{SnapshotFormat, SnapshotIncludes};
 
 pub mod collector;
+mod footprint;
 pub mod options;
 pub mod query;
 pub mod serializers;

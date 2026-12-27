@@ -377,11 +377,9 @@ impl FrameRenderer {
                     // Out-of-bounds tab index: show all (defensive)
                     (0..snapshot.heavy.gpu_info.len()).collect()
                 };
-            indices.sort_by(|&a, &b| {
-                snapshot
-                    .sort_criteria
-                    .sort_gpus(&snapshot.heavy.gpu_info[a], &snapshot.heavy.gpu_info[b])
-            });
+            snapshot
+                .sort_criteria
+                .sort_gpu_rows(&snapshot.heavy.gpu_info, &mut indices);
             fallback_indices = indices;
             &fallback_indices
         };
@@ -435,7 +433,7 @@ impl FrameRenderer {
             // flash we prefix/postfix the row with red marker characters.
             // The marker blinks at 1 Hz from wall time, independent of the
             // render rate.
-            let flashing = snapshot.heavy.alerter.flash_visible(gpu_info.uuid.as_str());
+            let flashing = snapshot.heavy.alerter.flash_visible(gpu_info);
 
             if matched && !flashing {
                 // Fast path: no filter mismatch, no flash — emit directly.

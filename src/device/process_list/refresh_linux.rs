@@ -46,7 +46,9 @@ use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::sampler_linux::{ProcessSample, ProcessSampler, Sampled};
-use super::{mark_gpu, memory_percent, new_entry_from_sysinfo, refresh_entry_from_sysinfo};
+use super::{
+    mark_gpu, memory_percent, new_entry_from_sysinfo, refresh_entry_from_sysinfo, refresh_metadata,
+};
 use crate::device::types::ProcessInfo;
 
 /// How long the parts of one tick took, for `perf_tick_stages`.
@@ -146,6 +148,7 @@ fn update_cache_full(
                 Some(sample) => apply_sample(cached, sample, total_memory),
                 None => refresh_entry_from_sysinfo(cached, process, total_memory),
             }
+            refresh_metadata(cached, process);
             mark_gpu(cached, uses_gpu);
         } else {
             // New, or a reused PID whose row still described the previous

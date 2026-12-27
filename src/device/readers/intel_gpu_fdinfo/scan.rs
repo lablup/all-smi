@@ -24,9 +24,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::io::read_fdinfo_to_string;
 use super::{GpuProcessUsage, MAX_GPU_PROCESSES, intel_drm_fds_for_pid, parse_fdinfo};
+
+/// How long [`scan_intel_drm_fds_cached`] walks only the processes it already
+/// knows before it looks at every process again. A process that opens the GPU
+/// for the first time shows up at most this much later (plus the time to the
+/// next tick), as in the TUI, which looks for new processes every fifth tick.
+pub const DRM_PID_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The processes known to hold an Intel DRM fd, kept between walks.
+#[derive(Debug, Default)]
+pub struct DrmPidCache {
+    pub(super) pids: HashSet<u32>,
+    /// When every process was last looked at. A walk that could not list
+    /// `/proc` does not count.
+    last_full: Option<Instant>,
+}
 
 /// One Intel DRM fd whose `fdinfo` parsed, as seen by one walk of `/proc`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +66,7 @@ thread_local! {
     static SCAN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Number of [`scan_intel_drm_fds`] walks started on the calling thread.
+/// Number of walks, full or cached, started on the calling thread.
 /// Per thread, so tests running in parallel do not see each other's scans.
 #[cfg(test)]
 pub(crate) fn scans_on_this_thread() -> usize {
@@ -71,37 +87,87 @@ pub fn scan_intel_drm_fds(
     intel_drm_basenames: &HashMap<String, usize>,
     proc_root: &Path,
 ) -> Vec<DrmFdRecord> {
+    let pids = process_ids(proc_root).into_iter().flatten();
+    scan_pids(pids, intel_drm_basenames, proc_root).records
+}
+
+/// [`scan_intel_drm_fds`] that looks at every process only once per
+/// [`DRM_PID_RESCAN_INTERVAL`] and otherwise at the ones in `cache`.
+///
+/// Almost all of the walk's cost is the `read_link` per fd of processes that
+/// never touch the GPU. The fds of a cached process are read again every time,
+/// so its memory is current and another DRM fd it opens is seen at once. A
+/// process that exited leaves the cache with this walk, one that only closed
+/// its last DRM fd with the next full one, so it may open the GPU again before
+/// that and is not taken for a new process.
+///
+/// Between two full walks the records are ordered by PID.
+pub fn scan_intel_drm_fds_cached(
+    intel_drm_basenames: &HashMap<String, usize>,
+    proc_root: &Path,
+    cache: &mut DrmPidCache,
+    now: Instant,
+) -> Vec<DrmFdRecord> {
+    let fresh = cache
+        .last_full
+        .is_some_and(|at| now.saturating_duration_since(at) < DRM_PID_RESCAN_INTERVAL);
+    if !fresh && let Some(pids) = process_ids(proc_root) {
+        let scan = scan_pids(pids, intel_drm_basenames, proc_root);
+        cache.last_full = Some(now);
+        cache.pids = scan.pids;
+        return scan.records;
+    }
+    let mut pids: Vec<u32> = cache.pids.iter().copied().collect();
+    pids.sort_unstable();
+    let scan = scan_pids(pids, intel_drm_basenames, proc_root);
+    cache
+        .pids
+        .retain(|pid| scan.pids.contains(pid) || proc_root.join(pid.to_string()).exists());
+    scan.records
+}
+
+/// What one walk found.
+#[derive(Default)]
+struct Scan {
+    records: Vec<DrmFdRecord>,
+    /// The processes that hold an Intel DRM fd, whether or not its `fdinfo`
+    /// could be read.
+    pids: HashSet<u32>,
+}
+
+/// Every process under `proc_root`, or `None` when it cannot be listed.
+fn process_ids(proc_root: &Path) -> Option<impl Iterator<Item = u32>> {
+    let entries = std::fs::read_dir(proc_root).ok()?;
+    let pids = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+    Some(pids)
+}
+
+/// Look at `pids`, at most [`MAX_GPU_PROCESSES`] of those holding a DRM fd.
+fn scan_pids(
+    pids: impl IntoIterator<Item = u32>,
+    intel_drm_basenames: &HashMap<String, usize>,
+    proc_root: &Path,
+) -> Scan {
     #[cfg(test)]
     SCAN_COUNT.with(|count| count.set(count.get() + 1));
 
-    let mut records = Vec::new();
+    let mut scan = Scan::default();
     // Empty card map means no Intel GPUs were enumerated; nothing to
     // do. This is the steady-state for an AMD-only or NVIDIA-only host.
     if intel_drm_basenames.is_empty() {
-        return records;
+        return scan;
     }
-    let Ok(entries) = std::fs::read_dir(proc_root) else {
-        return records;
-    };
-
-    let mut process_count: usize = 0;
-    for entry in entries.flatten() {
-        if process_count >= MAX_GPU_PROCESSES {
+    for pid in pids {
+        if scan.pids.len() >= MAX_GPU_PROCESSES {
             break;
         }
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let Ok(pid) = name.parse::<u32>() else {
-            continue;
-        };
-
         let fds = intel_drm_fds_for_pid(pid, intel_drm_basenames, proc_root);
         if fds.is_empty() {
             continue;
         }
-        process_count += 1;
+        scan.pids.insert(pid);
 
         for fd in fds {
             let Some(content) = read_fdinfo_to_string(&fd.fdinfo_path) else {
@@ -110,7 +176,7 @@ pub fn scan_intel_drm_fds(
             let Some(info) = parse_fdinfo(&content) else {
                 continue;
             };
-            records.push(DrmFdRecord {
+            scan.records.push(DrmFdRecord {
                 pid,
                 card_index: fd.card_index,
                 drm_client_id: info.drm_client_id,
@@ -120,7 +186,7 @@ pub fn scan_intel_drm_fds(
             });
         }
     }
-    records
+    scan
 }
 
 /// Per-process resident memory: one [`GpuProcessUsage`] per `(pid, card)`

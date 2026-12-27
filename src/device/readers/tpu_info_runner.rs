@@ -48,6 +48,18 @@ const STALE_AFTER: Duration = Duration::from_secs(3 * POLL_INTERVAL_IDLE_SECS);
 /// Longest status message, the most a notification may have.
 const MAX_STATUS_BYTES: usize = 200;
 
+/// Start of the status when `tpu-info` ended with an error.
+const EXITED_WITH_ERROR: &str = "tpu-info error";
+
+/// Start of the status when `tpu-info` could not be started or timed out.
+const COULD_NOT_RUN: &str = "Failed to run tpu-info";
+
+/// Whether a status from [`TpuInfoRunner::get_status`] reports a failure, as
+/// opposed to a run that is still to answer.
+pub fn is_failure(status: &str) -> bool {
+    status.starts_with(EXITED_WITH_ERROR) || status.starts_with(COULD_NOT_RUN)
+}
+
 /// Metric values by name, per device index.
 type DeviceMetrics = HashMap<u32, HashMap<String, f64>>;
 
@@ -176,11 +188,11 @@ impl TpuInfoRunner {
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 format!(
-                    "tpu-info error: {}",
+                    "{EXITED_WITH_ERROR}: {}",
                     stderr.lines().next().unwrap_or("unknown error")
                 )
             }
-            Err(e) => format!("Failed to run tpu-info: {e}"),
+            Err(e) => format!("{COULD_NOT_RUN}: {e}"),
         };
         // The tool's own text goes to the terminal, and a longer message would
         // be refused by the notification bar.
@@ -368,7 +380,14 @@ impl TpuInfoRunner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        if s == "Ready" { None } else { Some(s) }
+        // With the gRPC server answering, the tool is not needed, and a failure
+        // of its one run at startup would stay the status.
+        let irrelevant = is_failure(&s) && self.grpc_available.load(Ordering::Relaxed);
+        if s == "Ready" || irrelevant {
+            None
+        } else {
+            Some(s)
+        }
     }
 
     /// Whether `tpu-info` has answered lately. A device without values is idle
@@ -467,6 +486,20 @@ mod tests {
         runner.record(exited(0, &duty_table(&[(0, 40.0)])), late);
         assert_eq!(runner.get_metric_at(0, KEY, late), Some(40.0));
         assert_eq!(runner.get_status(), None);
+    }
+
+    #[test]
+    fn only_a_failed_run_is_a_failure() {
+        let runner = TpuInfoRunner::idle();
+        assert!(!is_failure(&runner.get_status().unwrap()));
+        runner.record(Err(io::Error::other("no such tool")), Instant::now());
+        let status = runner.get_status().unwrap();
+        assert!(is_failure(&status), "{status}");
+        // Not worth a message while gRPC provides the values.
+        runner.set_grpc_available(true);
+        assert_eq!(runner.get_status(), None);
+        assert!(is_failure("tpu-info error: Initializing backend"));
+        assert!(!is_failure("tpu-info running, no metrics yet..."));
     }
 
     #[test]

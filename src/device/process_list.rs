@@ -22,9 +22,14 @@ mod collect;
 mod policy;
 #[path = "process_list/row_caches.rs"]
 mod row_caches;
+#[path = "process_list/table.rs"]
+mod table;
 
-pub use collect::{collect_process_rows, collect_process_rows_scoped};
+#[cfg(target_os = "linux")]
+pub(crate) use collect::refresh_rows_in_shared_table;
+pub use collect::{collect_process_rows, collect_process_rows_scoped, refresh_rows_for_pids};
 pub use policy::{CommandPolicy, ProcessPolicy, ProcessScope, apply_process_policy};
+pub use table::ProcessTable;
 
 #[cfg(target_os = "macos")]
 #[path = "process_list/pidinfo_macos.rs"]
@@ -156,7 +161,7 @@ impl<'a> RowBuilder<'a> {
             start_time: format!("{}", process.start_time()),
             cpu_time: process.run_time(),
             command: get_process_command(process),
-            ppid: process.parent().map(|p| p.as_u32()).unwrap_or(0),
+            ppid: parent_pid(process),
             threads: 1, // sysinfo doesn't provide thread count directly
             uses_gpu,
             priority,
@@ -204,11 +209,9 @@ pub fn get_all_processes(system: &System, gpu_pids: &HashSet<u32>) -> Vec<Proces
 /// Rows for just `pids`, the rows [`get_all_processes`] would build for them
 /// with `pids` as the GPU set (each row has `uses_gpu` set), sorted by PID.
 ///
-/// For a reader that only needs metadata for its handful of accelerator PIDs:
-/// pair it with `ProcessesToUpdate::Some` and [`process_row_refresh_kind`] so
-/// neither the refresh nor the row building walks the whole process table.
+/// Reads what `system` holds; [`refresh_rows_for_pids`] refreshes it first.
 /// PIDs `system` does not hold are skipped.
-pub(crate) fn rows_for_pids(system: &System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
+fn rows_for_pids(system: &System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
     let mut builder = RowBuilder::new(system);
     let mut processes: Vec<ProcessInfo> = pids
         .iter()
@@ -296,7 +299,7 @@ fn new_entry_from_sysinfo(
         start_time: format!("{}", process.start_time()),
         cpu_time: process.run_time(),
         command: get_process_command(process),
-        ppid: process.parent().map(|p| p.as_u32()).unwrap_or(0),
+        ppid: parent_pid(process),
         threads: 1,
         uses_gpu,
         priority,
@@ -319,10 +322,25 @@ fn refresh_entry_from_sysinfo(
     cached.cpu_time = process.run_time();
 }
 
+/// The metadata of an existing row that can change during the life of its
+/// process, for the caches that live between full refreshes: the parent, when it
+/// exits, the user name, when an earlier lookup failed for the moment, and the
+/// command line, when it was still empty and the row shows the name instead.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn refresh_metadata(cached: &mut ProcessInfo, process: &sysinfo::Process) {
+    cached.ppid = parent_pid(process);
+    cached.user = get_process_user(process);
+    if cached.command.starts_with('[') && !process.cmd().is_empty() {
+        cached.command = get_process_command(process);
+    }
+}
+
 /// GPU attribution for this cycle; a process may start or stop using the GPU.
 fn mark_gpu(cached: &mut ProcessInfo, uses_gpu: bool) {
     cached.uses_gpu = uses_gpu;
-    if uses_gpu && cached.device_uuid.is_empty() {
+    if !uses_gpu {
+        cached.device_uuid.clear();
+    } else if cached.device_uuid.is_empty() {
         cached.device_uuid = "GPU".to_string();
     }
 }
@@ -376,6 +394,11 @@ fn process_user_with(process: &sysinfo::Process) -> String {
         Some(user_id) => user_id.to_string(),
         None => "unknown".to_string(),
     }
+}
+
+/// The parent's PID, 0 when there is none.
+fn parent_pid(process: &sysinfo::Process) -> u32 {
+    process.parent().map_or(0, |parent| parent.as_u32())
 }
 
 /// Get process command line

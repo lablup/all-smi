@@ -48,9 +48,7 @@ use crate::api::handlers::ready::is_ready;
 use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
 use crate::app_state::AppState;
 use crate::cli::SnapshotIncludes;
-use crate::device::process_list::{
-    ProcessPolicy, apply_process_policy, collect_process_rows_scoped,
-};
+use crate::device::process_list::{ProcessPolicy, ProcessTable, apply_process_policy};
 use crate::device::readers::common_cache::RetryGate;
 use crate::device::{
     ChassisInfo, ChassisReader, CpuInfo, CpuReader, GpuInfo, GpuReader, MemoryInfo, MemoryReader,
@@ -161,6 +159,8 @@ pub(crate) struct CollectionReaders {
     disks: Mutex<DiskCache>,
     hostname: String,
     process_policy: ProcessPolicy,
+    /// Kept between ticks so that not every one reads all processes in full.
+    processes: ProcessTable,
 }
 
 impl CollectionReaders {
@@ -195,6 +195,7 @@ impl CollectionReaders {
             disks: Mutex::new(DiskCache::new()),
             hostname: get_hostname(),
             process_policy,
+            processes: ProcessTable::default(),
         }
     }
 
@@ -259,8 +260,9 @@ impl SnapshotCollector for CollectionReaders {
     /// Deliberately the single place the loop assembles processes, so a
     /// different process source can replace this one call.
     fn collect_processes(&self) -> Vec<ProcessInfo> {
-        let mut rows =
-            collect_process_rows_scoped(&self.current_gpu_readers(), self.process_policy.scope);
+        let mut rows = self
+            .processes
+            .collect(&self.current_gpu_readers(), self.process_policy.scope);
         apply_process_policy(&mut rows, &self.process_policy);
         rows
     }

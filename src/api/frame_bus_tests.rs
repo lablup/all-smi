@@ -104,8 +104,20 @@ fn default_filter() -> SectionFilter {
     SectionFilter::default_http()
 }
 
-fn serializations() -> usize {
-    crate::api::handlers::snapshot::SERIALIZE_COUNT.with(|count| count.get())
+fn serializations(bus: &FrameBus) -> usize {
+    bus.inner.probe.started.load(Ordering::SeqCst)
+}
+
+/// Wait until `bus` has started `count` serializations.
+async fn serializations_started(bus: &FrameBus, count: usize) {
+    let started = async {
+        while serializations(bus) < count {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .expect("a serialization starts");
 }
 
 /// Ten receivers of one frame on the same filter cost one serialization
@@ -117,16 +129,17 @@ async fn ten_receivers_of_one_frame_share_one_serialization() {
     let mut receivers: Vec<_> = (0..10).map(|_| bus.subscribe()).collect();
     bus.publish(make_snapshot("shared")).await;
 
-    let before = serializations();
+    let before = serializations(&bus);
     let mut bodies = Vec::new();
     for rx in &mut receivers {
         let frame = rx.recv().await.expect("frame");
         bodies.push(
             bus.body_for(&frame, &default_filter(), false)
+                .await
                 .expect("body"),
         );
     }
-    assert_eq!(serializations() - before, 1);
+    assert_eq!(serializations(&bus) - before, 1);
     for body in &bodies {
         assert!(
             Arc::ptr_eq(body, &bodies[0]),
@@ -150,25 +163,30 @@ async fn body_cache_is_keyed_by_filter_and_pretty_and_reset_per_frame() {
         chassis: false,
         ..default_filter()
     };
-    let before = serializations();
-    let compact = bus.body_for(&first, &default_filter(), false).unwrap();
-    let pretty = bus.body_for(&first, &default_filter(), true).unwrap();
-    let other = bus.body_for(&first, &gpu_only, false).unwrap();
-    assert_eq!(serializations() - before, 3, "three distinct keys");
+    let before = serializations(&bus);
+    let compact = bus
+        .body_for(&first, &default_filter(), false)
+        .await
+        .unwrap();
+    let pretty = bus.body_for(&first, &default_filter(), true).await.unwrap();
+    let other = bus.body_for(&first, &gpu_only, false).await.unwrap();
+    assert_eq!(serializations(&bus) - before, 3, "three distinct keys");
     assert!(!Arc::ptr_eq(&compact, &pretty));
     assert!(pretty.contains('\n') && !compact.contains('\n'));
     for _ in 0..3 {
         assert!(Arc::ptr_eq(
             &compact,
-            &bus.body_for(&first, &default_filter(), false).unwrap()
+            &bus.body_for(&first, &default_filter(), false)
+                .await
+                .unwrap()
         ));
         assert!(Arc::ptr_eq(
             &other,
-            &bus.body_for(&first, &gpu_only, false).unwrap()
+            &bus.body_for(&first, &gpu_only, false).await.unwrap()
         ));
     }
     assert_eq!(
-        serializations() - before,
+        serializations(&bus) - before,
         3,
         "repeat lookups are cache hits"
     );
@@ -176,22 +194,171 @@ async fn body_cache_is_keyed_by_filter_and_pretty_and_reset_per_frame() {
     // A new frame replaces the cache.
     bus.publish(make_snapshot("two")).await;
     let second = bus.latest().await.expect("frame");
-    let body = bus.body_for(&second, &default_filter(), false).unwrap();
+    let body = bus
+        .body_for(&second, &default_filter(), false)
+        .await
+        .unwrap();
     assert!(body.contains("\"hostname\":\"two\""));
-    assert_eq!(serializations() - before, 4);
+    assert_eq!(serializations(&bus) - before, 4);
 
     // A lagging subscriber still gets the right body for its older frame,
     // without evicting the newest frame's entries.
-    let stale = bus.body_for(&first, &default_filter(), false).unwrap();
+    let stale = bus
+        .body_for(&first, &default_filter(), false)
+        .await
+        .unwrap();
     assert!(stale.contains("\"hostname\":\"one\""));
     assert!(Arc::ptr_eq(
         &body,
-        &bus.body_for(&second, &default_filter(), false).unwrap()
+        &bus.body_for(&second, &default_filter(), false)
+            .await
+            .unwrap()
     ));
 }
 
+/// Callers that ask for one key at the same time cost one serialization and
+/// get the same body, and the only async worker stays free while the blocking
+/// pool works on it (issue #577).
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_callers_of_one_key_share_one_serialization() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("concurrent")).await;
+    let frame = bus.latest().await.expect("frame");
+
+    let hold = bus.inner.probe.hold.lock().await;
+    let callers: Vec<_> = (0..8)
+        .map(|_| {
+            let (bus, frame) = (bus.clone(), frame.clone());
+            tokio::spawn(async move { bus.body_for(&frame, &default_filter(), false).await })
+        })
+        .collect();
+    // This runs on the same thread as the callers, so it would never get here
+    // if one of them serialized on the worker.
+    serializations_started(&bus, 1).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(callers.iter().all(|caller| !caller.is_finished()));
+    drop(hold);
+
+    let mut bodies = Vec::new();
+    for caller in callers {
+        bodies.push(caller.await.unwrap().expect("body"));
+    }
+    assert!(bodies.iter().all(|body| Arc::ptr_eq(body, &bodies[0])));
+    assert_eq!(serializations(&bus), 1);
+}
+
+/// A client that disconnects drops the future that asked first. The callers
+/// waiting for the same key still get the body, from the same serialization.
+#[tokio::test(flavor = "current_thread")]
+async fn a_disconnecting_client_does_not_lose_the_body_others_wait_for() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("disconnect")).await;
+    let frame = bus.latest().await.expect("frame");
+    let ask = || {
+        let (bus, frame) = (bus.clone(), frame.clone());
+        tokio::spawn(async move { bus.body_for(&frame, &default_filter(), false).await })
+    };
+
+    let hold = bus.inner.probe.hold.lock().await;
+    let first = ask();
+    serializations_started(&bus, 1).await;
+    let waiting = ask();
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    drop(hold);
+
+    let body = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the waiter must not hang")
+        .unwrap()
+        .expect("body");
+    assert!(body.contains("\"hostname\":\"disconnect\""));
+    assert_eq!(serializations(&bus), 1);
+}
+
+/// A finished body is handed out without the lock of the caller that fills it:
+/// queueing for that lock halved the throughput of concurrent requests.
+#[tokio::test(flavor = "current_thread")]
+async fn a_finished_body_is_read_without_the_fill_lock() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("finished")).await;
+    let frame = bus.latest().await.expect("frame");
+    let filter = default_filter();
+    let body = bus.body_for(&frame, &filter, false).await.expect("body");
+
+    let cell = bus.body_cell(frame.seq, filter, false).expect("cell");
+    let _filling = cell.filling.lock().await;
+    let again = tokio::time::timeout(
+        Duration::from_secs(10),
+        bus.body_for(&frame, &filter, false),
+    )
+    .await
+    .expect("a finished body must not wait for the lock")
+    .expect("body");
+    assert!(Arc::ptr_eq(&body, &again));
+}
+
+/// Requests for many different bodies occupy a few threads of the blocking
+/// pool, which the device readers use as well. A client that disconnects while
+/// its request waits leaves no work behind.
+#[tokio::test(flavor = "current_thread")]
+async fn only_a_few_bodies_are_serialized_at_a_time() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("many-keys")).await;
+    let frame = bus.latest().await.expect("frame");
+
+    let hold = bus.inner.probe.hold.lock().await;
+    let clients: Vec<_> = (1..=12_u8)
+        .map(|sections| {
+            let filter = SectionFilter {
+                gpu: sections & 1 != 0,
+                cpu: sections & 2 != 0,
+                memory: sections & 4 != 0,
+                chassis: sections & 8 != 0,
+                ..default_filter()
+            };
+            let (bus, frame) = (bus.clone(), frame.clone());
+            tokio::spawn(async move { bus.body_for(&frame, &filter, false).await })
+        })
+        .collect();
+    serializations_started(&bus, MAX_PARALLEL_BODIES).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(serializations(&bus), MAX_PARALLEL_BODIES);
+
+    clients.iter().for_each(|client| client.abort());
+    for client in clients {
+        assert!(client.await.unwrap_err().is_cancelled());
+    }
+    drop(hold);
+    // This one waits for a slot, so the abandoned ones would have run first.
+    let limit = Duration::from_secs(10);
+    tokio::time::timeout(limit, bus.body_for(&frame, &default_filter(), false))
+        .await
+        .expect("a slot becomes free")
+        .expect("body");
+    assert_eq!(serializations(&bus), MAX_PARALLEL_BODIES + 1);
+}
+
+/// The bodies of a frame are dropped when the next one is published, not when
+/// a client asks for the next one, which may never happen.
+#[tokio::test(flavor = "current_thread")]
+async fn publishing_drops_the_bodies_of_the_previous_frame() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("one")).await;
+    let frame = bus.latest().await.expect("frame");
+    let body = bus.body_for(&frame, &default_filter(), false).await;
+    let body = Arc::downgrade(&body.expect("body"));
+    assert!(
+        body.upgrade().is_some(),
+        "cached while the frame is current"
+    );
+    bus.publish(make_snapshot("two")).await;
+    assert!(body.upgrade().is_none());
+}
+
 /// A serialization in progress for one key must not block other keys: the
-/// global cache lock is only held to fetch the per-key cell.
+/// global cache lock is only held to fetch the per-key cell. If the one in
+/// progress goes away, a waiter takes over.
 #[tokio::test(flavor = "current_thread")]
 async fn different_keys_do_not_block_each_other() {
     let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
@@ -204,28 +371,25 @@ async fn different_keys_do_not_block_each_other() {
         ..default_filter()
     };
 
-    // Create the cell for the default key and hold its lock, as a slow
-    // serialization would.
-    bus.body_for(&frame, &default_filter(), false).unwrap();
+    // Hold the cell of the default key, as a slow serialization would.
     let cell = bus
-        .inner
-        .bodies
-        .lock()
-        .unwrap()
-        .bodies
-        .get(&(default_filter(), false))
-        .cloned()
+        .body_cell(frame.seq, default_filter(), false)
         .expect("cell");
-    let _held = cell.lock().unwrap();
+    let slow = cell.filling.lock().await;
 
-    let other_bus = bus.clone();
-    let other_frame = frame.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(other_bus.body_for(&other_frame, &gpu_only, false).is_ok());
-    });
-    let finished = rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("another key must not wait for the held cell");
-    assert!(finished);
+    let limit = Duration::from_secs(10);
+    tokio::time::timeout(limit, bus.body_for(&frame, &gpu_only, false))
+        .await
+        .expect("another key must not wait for the held cell")
+        .unwrap();
+
+    let filter = default_filter();
+    let mut same_key = std::pin::pin!(bus.body_for(&frame, &filter, false));
+    let wait = Duration::from_millis(20);
+    assert!(tokio::time::timeout(wait, &mut same_key).await.is_err());
+    drop(slow);
+    tokio::time::timeout(limit, same_key)
+        .await
+        .expect("a waiter takes over")
+        .unwrap();
 }

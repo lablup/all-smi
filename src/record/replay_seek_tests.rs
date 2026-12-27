@@ -23,7 +23,10 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{DECODED_FRAMES, FILE_OPENS, FRAME_CACHE_MAX, Replayer};
+use super::{
+    DECODED_FRAMES, FILE_OPENS, FRAME_CACHE_MAX, FRAME_CACHE_MAX_BYTES, MAX_INDEX_POINTS, Replayer,
+    SCAN_BUDGET_PER_TICK,
+};
 
 /// Index frame spacing the recorder uses (`record::INDEX_EVERY_N_FRAMES`).
 const INDEX_EVERY: u64 = 1000;
@@ -282,4 +285,211 @@ fn an_overshooting_estimate_is_corrected_with_one_reopen() {
             decoded() - decoded_before
         );
     }
+}
+
+/// Write `frames` data frames one second apart, each padded to at least
+/// `padding` bytes, with no header or index frames.
+fn write_padded_fixture(path: &Path, frames: u64, padding: usize) {
+    let mut f = BufWriter::new(File::create(path).unwrap());
+    let error = format!(
+        "{{\"section\":\"gpu\",\"kind\":\"error\",\"message\":\"{}\"}}",
+        "x".repeat(1000)
+    );
+    let errors = vec![error; padding.div_ceil(1000)].join(",");
+    let start: Timestamp = "2026-04-20T00:00:00Z".parse().unwrap();
+    for i in 0..frames {
+        let ts = start + SignedDuration::from_secs(i as i64);
+        writeln!(
+            f,
+            "{{\"schema\":1,\"timestamp\":\"{ts}\",\"hostname\":\"a\",\"errors\":[{errors}]}}"
+        )
+        .unwrap();
+    }
+    f.flush().unwrap();
+}
+
+fn charged(r: &Replayer) -> usize {
+    r.cache.iter().map(|frame| frame.charged_bytes).sum()
+}
+
+/// The frame cache is limited by memory as well as by count, and stepping and
+/// seeking still land on the right frames once frames were evicted for it
+/// (issue #577).
+#[test]
+fn the_frame_cache_stays_within_its_byte_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.ndjson");
+    write_padded_fixture(&path, 40, 20_000);
+
+    let mut r = Replayer::open(&path).unwrap();
+    assert_eq!(r.max_cache_bytes, FRAME_CACHE_MAX_BYTES);
+    r.max_cache_bytes = 100_000;
+    for seq in 1..40 {
+        assert_eq!(r.next().unwrap().expect("frame").seq, seq);
+        assert!(r.cache_bytes <= r.max_cache_bytes, "{}", r.cache_bytes);
+        assert_eq!(r.cache_bytes, charged(&r));
+    }
+    let cached = r.cache.len() as u64;
+    assert!((2..=5).contains(&cached), "{cached} frames cached");
+
+    // Back through the cache and past its front, which reads the file again.
+    for seq in (30..39).rev() {
+        assert_eq!(r.prev().unwrap().expect("frame").seq, seq);
+        assert!(r.cache_bytes <= r.max_cache_bytes);
+        assert_eq!(r.cache_bytes, charged(&r));
+    }
+    for target in [3, 35, 0, 20, 39] {
+        let landed = r.seek(secs(target)).unwrap().expect("frame").seq;
+        assert_eq!(landed, target);
+        assert_eq!(r.elapsed(), Some(secs(target)));
+        assert_eq!(r.cache_bytes, charged(&r));
+    }
+}
+
+/// Frames that are each larger than the budget: two stay, so the driver can
+/// look at the next frame and step back without reading the file again.
+#[test]
+fn two_frames_stay_cached_when_each_exceeds_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("huge.ndjson");
+    write_padded_fixture(&path, 6, 5_000);
+
+    let mut r = Replayer::open(&path).unwrap();
+    r.max_cache_bytes = 1;
+    let opens_before = opens();
+    for seq in 1..6 {
+        assert_eq!(r.next().unwrap().expect("frame").seq, seq);
+        assert_eq!(r.cache.len(), 2);
+        assert_eq!(r.prev().unwrap().expect("frame").seq, seq - 1);
+        assert_eq!(r.next().unwrap().expect("frame").seq, seq);
+    }
+    assert_eq!(opens(), opens_before);
+    assert_eq!(r.seek(secs(1)).unwrap().expect("frame").seq, 1);
+}
+
+/// A frame that takes more memory decoded than as text is charged for the
+/// memory.
+#[test]
+fn a_frame_is_charged_for_its_decoded_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dense.ndjson");
+    let detail: Vec<String> = (0..200).map(|i| format!("\"{i}\":\"\"")).collect();
+    let line = format!(
+        "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:00:00Z\",\"hostname\":\"a\",\"chassis\":[{{\
+         \"host_id\":\"\",\"hostname\":\"\",\"instance\":\"\",\"fan_speeds\":[],\"psu_status\":[],\
+         \"detail\":{{{}}},\"time\":\"\"}}]}}",
+        detail.join(",")
+    );
+    std::fs::write(&path, format!("{line}\n")).unwrap();
+
+    let r = Replayer::open(&path).unwrap();
+    let frame = r.current().expect("frame");
+    let chassis = frame.snapshot.chassis.as_ref().unwrap();
+    assert_eq!(chassis[0].detail.len(), 200);
+    assert!(
+        r.cache_bytes > 3 * line.len(),
+        "{} bytes charged for a line of {}",
+        r.cache_bytes,
+        line.len()
+    );
+}
+
+/// A step back that has to read the file again goes on when more lines than one
+/// call looks at are malformed, and does not stop at the frame before them.
+#[test]
+fn stepping_back_reads_past_a_long_run_of_malformed_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.ndjson");
+    let mut f = BufWriter::new(File::create(&path).unwrap());
+    for i in 0..6 {
+        if i == 2 {
+            for _ in 0..2 * SCAN_BUDGET_PER_TICK {
+                writeln!(f, "not-json").unwrap();
+            }
+        }
+        writeln!(
+            f,
+            "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:00:0{i}Z\",\"hostname\":\"a\"}}"
+        )
+        .unwrap();
+    }
+    f.flush().unwrap();
+
+    let mut r = Replayer::open(&path).unwrap();
+    r.max_cache_bytes = 1;
+    assert_eq!(r.seek(secs(5)).unwrap().expect("frame").seq, 5);
+    let opens_before = opens();
+    for seq in (0..5).rev() {
+        assert_eq!(r.prev().unwrap().expect("frame").seq, seq);
+    }
+    assert!(opens() > opens_before, "the cache holds two frames");
+}
+
+/// A file can hold an index line after every frame. The checkpoints kept from
+/// it are limited, and still spread over all of it.
+#[test]
+fn the_number_of_checkpoints_is_limited() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.ndjson");
+    write_fixture(&path, 1, 1, None);
+    let mut r = Replayer::open(&path).unwrap();
+    let last = 5 * MAX_INDEX_POINTS as u64;
+    r.next_disk_seq = last + 1;
+    for seq in 1..=last {
+        r.line_number = 2 * seq;
+        r.record_index_point(seq);
+        assert!(r.index_points.len() <= MAX_INDEX_POINTS);
+    }
+    // Thinned out three times: every eighth is left, from the first on.
+    let kept: Vec<u64> = r.index_points.iter().map(|p| p.seq).collect();
+    assert!(kept.iter().copied().eq((1..=last).step_by(8)));
+}
+
+/// Play a recording of 2000 frames of about 1 MiB each to its end. The number
+/// of interest is the peak memory of the process (issue #577):
+///
+/// ```text
+/// cargo test --lib --no-run
+/// /usr/bin/time -v <test binary> bench_replay_of_large_frames --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn bench_replay_of_large_frames() {
+    const FRAMES: usize = 2000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.ndjson.zst");
+    let row = |pid: usize| {
+        format!(
+            "{{\"device_id\":0,\"device_uuid\":\"GPU-0\",\"pid\":{pid},\"process_name\":\"python\",\
+             \"used_memory\":1048576,\"cpu_percent\":1.5,\"memory_percent\":0.5,\"memory_rss\":1048576,\
+             \"memory_vms\":2097152,\"user\":\"user\",\"state\":\"S\",\"start_time\":\"1770000000\",\
+             \"cpu_time\":10,\"command\":\"{}\",\"ppid\":1,\"threads\":1,\"uses_gpu\":true,\
+             \"priority\":20,\"nice_value\":0,\"gpu_utilization\":0.0}}",
+            "x".repeat(3700)
+        )
+    };
+    let rows = (0..256).map(row).collect::<Vec<_>>().join(",");
+    let mut enc = zstd::stream::write::Encoder::new(File::create(&path).unwrap(), 1).unwrap();
+    for i in 0..FRAMES {
+        writeln!(
+            enc,
+            "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:{:02}:{:02}Z\",\"hostname\":\"a\",\
+             \"processes\":[{rows}]}}",
+            i / 60,
+            i % 60
+        )
+        .unwrap();
+    }
+    enc.finish().unwrap();
+    drop(rows);
+
+    let started = std::time::Instant::now();
+    let mut r = Replayer::open(&path).unwrap();
+    read_to_end(&mut r);
+    assert_eq!(r.current().unwrap().seq, FRAMES as u64 - 1);
+    println!(
+        "{FRAMES} frames in {:?}, {} cached",
+        started.elapsed(),
+        r.cache.len()
+    );
 }

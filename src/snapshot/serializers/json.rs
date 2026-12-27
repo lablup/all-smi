@@ -30,11 +30,13 @@
 //! device carries a non-finite number — flaky NVML drivers and TPU reader
 //! failures have both been observed to emit such values.
 
+use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use crate::parsing::sanitize::is_terminal_unsafe;
 use crate::snapshot::{Snapshot, sanitize_json_floats};
 
 /// Convert a snapshot slice into a sanitized `serde_json::Value` tree.
@@ -48,6 +50,29 @@ fn snapshots_to_sanitized_value(snapshots: &[Snapshot]) -> Result<Value> {
     };
     sanitize_json_floats(&mut value);
     Ok(value)
+}
+
+/// Escape what `serde_json` leaves raw inside strings but a terminal may act
+/// on: DEL, the C1 controls, and the bidirectional and invisible format
+/// characters. A parser reads the same values as before.
+fn escape_terminal_unsafe(json: String) -> String {
+    // The line breaks of pretty-printed output are outside of strings, where
+    // they have to stay. Those inside are escaped already.
+    let unsafe_char = |c: char| c != '\n' && is_terminal_unsafe(c);
+    if !json.contains(unsafe_char) {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for c in json.chars() {
+        if unsafe_char(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Write a single snapshot as one compact JSON line (newline-terminated).
@@ -87,11 +112,12 @@ pub fn write_frame_json<W: Write>(w: &mut W, snapshot: &Snapshot) -> io::Result<
 /// terminal prompt glued to the last `}`.
 pub fn render(snapshots: &[Snapshot], pretty: bool) -> Result<String> {
     let value = snapshots_to_sanitized_value(snapshots)?;
-    let mut out = if pretty {
+    let out = if pretty {
         serde_json::to_string_pretty(&value).context("failed to serialize snapshot to JSON")?
     } else {
         serde_json::to_string(&value).context("failed to serialize snapshot to JSON")?
     };
+    let mut out = escape_terminal_unsafe(out);
     out.push('\n');
     Ok(out)
 }
@@ -101,6 +127,22 @@ mod tests {
     use super::*;
     use crate::snapshot::Snapshot;
     use serde_json::Value;
+
+    #[test]
+    fn terminal_control_characters_are_escaped_without_changing_the_value() {
+        let mut snapshot = minimal_snapshot();
+        snapshot.hostname = "a\u{1b}\n\u{7f}\u{9b}\u{202e}\u{e0041}한".to_string();
+        for pretty in [false, true] {
+            let rendered = render(std::slice::from_ref(&snapshot), pretty).unwrap();
+            assert!(
+                !rendered.contains(|c| c != '\n' && is_terminal_unsafe(c)),
+                "{rendered:?}"
+            );
+            assert!(rendered.contains('한'));
+            let parsed: Value = serde_json::from_str(&rendered).unwrap();
+            assert_eq!(parsed["hostname"], snapshot.hostname.as_str());
+        }
+    }
 
     fn minimal_snapshot() -> Snapshot {
         Snapshot {
