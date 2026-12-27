@@ -341,6 +341,7 @@ pub fn refresh_with_lock(state: &Mutex<EngineState>, device_dir: &Path) -> Engin
             // rare with modern std but worth defending against.
             // `catch_unwind` keeps a faulty mutex from crashing the
             // entire collector.
+            // Effective only in builds that unwind: the release binary aborts on panic.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poisoned.into_inner())) {
                 Ok(mut g) => {
                     *g = EngineState::empty();

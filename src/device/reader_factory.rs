@@ -53,11 +53,32 @@ use crate::device::platform_detection::has_amd;
 #[cfg(all(target_os = "linux", not(target_env = "musl")))]
 use crate::device::readers::amd;
 
+/// Whether the environment turns GPU detection off (useful for containers).
+fn gpu_detection_skipped() -> bool {
+    std::env::var("SKIP_GPU_DETECTION").is_ok() || std::env::var("NO_GPU").is_ok()
+}
+
+/// Whether [`get_gpu_readers`] left out the NVIDIA reader only because no
+/// NVIDIA GPU answered, so that [`late_nvidia_reader`] may still find one.
+#[cfg(all(target_os = "windows", feature = "cli"))]
+pub(crate) fn nvidia_reader_may_appear() -> bool {
+    !gpu_detection_skipped() && !has_nvidia()
+}
+
+/// The NVIDIA reader [`get_gpu_readers`] would have built, if the driver has
+/// become ready since. Costs one `nvidia-smi -L` run.
+#[cfg(all(target_os = "windows", feature = "cli"))]
+pub(crate) fn late_nvidia_reader() -> Option<Box<dyn GpuReader>> {
+    if gpu_detection_skipped() || !crate::device::platform_detection::recheck_nvidia() {
+        return None;
+    }
+    Some(Box::new(nvidia::NvidiaGpuReader::new()))
+}
+
 pub fn get_gpu_readers() -> Vec<Box<dyn GpuReader>> {
     let mut readers: Vec<Box<dyn GpuReader>> = Vec::new();
 
-    // Check if GPU detection should be skipped (useful for containers)
-    if std::env::var("SKIP_GPU_DETECTION").is_ok() || std::env::var("NO_GPU").is_ok() {
+    if gpu_detection_skipped() {
         eprintln!("GPU detection skipped (SKIP_GPU_DETECTION or NO_GPU environment variable set)");
         return readers;
     }

@@ -40,7 +40,8 @@
 #
 #   Build first:  cargo build --release --bin all-smi
 #                 On a Linux host with an AMD GPU, also build the companion
-#                 (cargo build --release -p all-smi-amd-plugin) so
+#                 (CARGO_PROFILE_RELEASE_PANIC=unwind \
+#                  cargo build --release -p all-smi-amd-plugin) so
 #                 liball_smi_amd.so sits beside the binary; without it the
 #                 AMD reader is empty and the run under-measures collection
 #                 cost. Only the companion build needs libdrm-dev

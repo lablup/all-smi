@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::sampler_linux::{ProcessSample, ProcessSampler, Sampled};
-use super::{mark_gpu, new_entry_from_sysinfo, refresh_entry_from_sysinfo};
+use super::{mark_gpu, memory_percent, new_entry_from_sysinfo, refresh_entry_from_sysinfo};
 use crate::device::types::ProcessInfo;
 
 /// How long the parts of one tick took, for `perf_tick_stages`.
@@ -211,7 +211,7 @@ fn apply_sample(row: &mut ProcessInfo, sample: &ProcessSample, total_memory: u64
     }
     row.memory_rss = sample.memory_rss;
     row.memory_vms = sample.memory_vms;
-    row.memory_percent = (sample.memory_rss as f64 / total_memory as f64) * 100.0;
+    row.memory_percent = memory_percent(sample.memory_rss, total_memory);
     if row.state != sample.state {
         row.state = sample.state.to_string();
     }
@@ -222,4 +222,49 @@ fn rows_of(cache: &HashMap<u32, ProcessInfo>) -> Vec<ProcessInfo> {
     let mut rows: Vec<ProcessInfo> = cache.values().cloned().collect();
     rows.sort_by_key(|row| row.pid);
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `System` whose memory was never refreshed reports a total of 0.
+    #[test]
+    fn a_sample_without_a_memory_total_has_zero_percent() {
+        let sample = ProcessSample {
+            cpu_percent: None,
+            memory_rss: 4096,
+            memory_vms: 8192,
+            state: "S",
+            run_time: 1,
+            start_time: 1,
+        };
+        let mut row = ProcessInfo {
+            device_id: 0,
+            device_uuid: String::new(),
+            pid: 1,
+            process_name: String::new(),
+            used_memory: 0,
+            cpu_percent: 0.0,
+            memory_percent: 7.0,
+            memory_rss: 0,
+            memory_vms: 0,
+            user: String::new(),
+            state: String::new(),
+            start_time: String::new(),
+            cpu_time: 0,
+            command: String::new(),
+            ppid: 0,
+            threads: 0,
+            uses_gpu: false,
+            priority: 0,
+            nice_value: 0,
+            gpu_utilization: 0.0,
+        };
+        apply_sample(&mut row, &sample, 0);
+        assert_eq!(row.memory_percent, 0.0);
+
+        apply_sample(&mut row, &sample, 8192);
+        assert_eq!(row.memory_percent, 50.0);
+    }
 }

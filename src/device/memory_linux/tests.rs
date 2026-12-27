@@ -15,7 +15,7 @@
 #[cfg(test)]
 use crate::device::MemoryReader;
 #[cfg(test)]
-use crate::device::memory_linux::LinuxMemoryReader;
+use crate::device::memory_linux::{LinuxMemoryReader, Meminfo};
 
 #[test]
 fn test_memory_reader_creation() {
@@ -102,4 +102,22 @@ fn test_container_memory_detection() {
     } else {
         println!("No container info available");
     }
+}
+
+/// A virtualised `/proc/meminfo` can report more available than total.
+#[test]
+fn more_available_than_total_memory_is_zero_used() {
+    let info = Meminfo::parse(
+        "MemTotal:       1000 kB\nMemAvailable:   1500 kB\nMemFree:  900 kB\n\
+         SwapTotal:       100 kB\nSwapFree:        200 kB\n",
+    );
+    assert_eq!(info.total_bytes, 1000 * 1024);
+    assert_eq!(info.used_bytes(), 0);
+    assert_eq!(info.swap_used_bytes(), 0);
+}
+
+#[test]
+fn an_oversized_meminfo_value_saturates() {
+    let info = Meminfo::parse(&format!("MemTotal: {} kB\n", u64::MAX));
+    assert_eq!(info.total_bytes, u64::MAX);
 }

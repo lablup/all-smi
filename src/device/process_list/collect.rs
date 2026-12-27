@@ -44,8 +44,10 @@ pub fn collect_process_rows(readers: &[Box<dyn GpuReader>]) -> Vec<ProcessInfo> 
 /// and for no other process, so another process's user and command line are
 /// never collected. Reader sets that list no system processes return the same
 /// rows for both scopes.
-pub fn collect_process_rows_scoped(
-    readers: &[Box<dyn GpuReader>],
+///
+/// `R` is a `Box` or an `Arc` of a reader.
+pub fn collect_process_rows_scoped<R: AsRef<dyn GpuReader>>(
+    readers: &[R],
     scope: ProcessScope,
 ) -> Vec<ProcessInfo> {
     // Such a reader matches process names in the shared table, which the
@@ -53,8 +55,10 @@ pub fn collect_process_rows_scoped(
     // read the names. CPU usage has to come from this pass as well: every
     // sysinfo refresh of a process restarts its CPU measurement, so one taken
     // by the PID pass below would cover only the moment between the two.
-    let names_read =
-        scope == ProcessScope::Gpu && readers.iter().any(|r| r.gpu_processes_need_process_names());
+    let names_read = scope == ProcessScope::Gpu
+        && readers
+            .iter()
+            .any(|r| r.as_ref().gpu_processes_need_process_names());
     if names_read {
         with_global_system(|system| {
             system.refresh_processes_specifics(
@@ -124,23 +128,27 @@ fn drop_exited_processes(system: &mut System, gpu_pids: &HashSet<u32>) {
 /// `all_rows` is the whole-system pass and `rows_for` the pass limited to the
 /// given PIDs. At most one of them runs, at most once, and only when some
 /// reader reports [`GpuReader::includes_system_processes`].
-pub(super) fn collect_process_rows_scoped_with<A, S>(
-    readers: &[Box<dyn GpuReader>],
+pub(super) fn collect_process_rows_scoped_with<R, A, S>(
+    readers: &[R],
     scope: ProcessScope,
     all_rows: A,
     rows_for: S,
 ) -> Vec<ProcessInfo>
 where
+    R: AsRef<dyn GpuReader>,
     A: FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
     S: FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
 {
-    if !readers.iter().any(|r| r.includes_system_processes()) {
+    if !readers
+        .iter()
+        .any(|r| r.as_ref().includes_system_processes())
+    {
         // GPU-only readers return GPU rows from `get_process_info`. Use it
         // rather than `get_gpu_processes`, which on Intel Linux yields bare
         // fdinfo rows with no name, user, CPU, or RSS.
         let mut gpu_rows = Vec::new();
         for reader in readers {
-            gpu_rows.extend(reader.get_process_info());
+            gpu_rows.extend(reader.as_ref().get_process_info());
         }
         return merge_gpu_processes(Vec::new(), gpu_rows);
     }
@@ -148,7 +156,7 @@ where
     let mut gpu_rows = Vec::new();
     let mut gpu_pids = HashSet::new();
     for reader in readers {
-        let (rows, pids) = reader.get_gpu_processes();
+        let (rows, pids) = reader.as_ref().get_gpu_processes();
         gpu_rows.extend(rows);
         gpu_pids.extend(pids);
     }

@@ -76,6 +76,16 @@
 - `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone. A host whose probes all time out is no longer shown as connected (#565).
 - The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
 - `--ssh-hostfile` is never read past its 10 MiB limit (#565).
+- A panic in the AMD driver library no longer ends all-smi. The shipped `liball_smi_amd.so` is now built so that its panic guards work, and one card is missing from one reading instead (#571).
+- An AMD GPU whose render node cannot be opened is now skipped with a warning and no longer hides the other AMD GPUs (#571).
+- Building the AMD companion in release mode now needs `CARGO_PROFILE_RELEASE_PANIC=unwind` and stops with an error without it. `cargo build --release --workspace` is affected as well (#571).
+- Fixed Intel GPU readings from Level Zero staying empty until restart after a driver reload or a display-driver reset, or when the Level Zero loader library was installed after all-smi started (#571).
+- On Windows, `all-smi api` now finds an NVIDIA GPU whose driver became ready after it started. It looks again after 1 minute, doubling to 15 minutes (#571).
+- Fixed Mac temperatures staying absent until restart when the first search for SMC sensors failed or missed some. On Intel Macs, an SMC that could not be opened is tried again every minute (#571).
+- Fixed Linux hosts being treated as containers when all-smi runs in a systemd service or login session, which reported one CPU socket on multi-socket machines. A cgroup without a CPU, memory, or cpuset limit no longer counts as a container unless something else marks it as one (#571).
+- Podman containers are now recognised also when they have a cgroup namespace of their own, so `podman run --memory` and `--cpus` limits are reported (#571).
+- Fixed used memory wrapping to a huge value when `/proc/meminfo` reports more available than total memory, and a malformed cpuset range using gigabytes of memory (#571).
+- Library: removed `NativeMetricsManager::start` on macOS, which never delivered data and made `shutdown` hang. Use `collect_once` (#571).
 - **Breaking:** with `ALL_SMI_AUTH_TOKEN` set, `view` and `record --source remote` no longer contact `http://` or bare `host:port` hosts other than loopback, because the shared token would cross the network in cleartext. Their tabs show `insecure-auth`, and `record` stops with an error when no other host is left. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to restore the old behavior (#576).
 - **Breaking:** `view` and `record --source remote` no longer follow HTTP redirects. A host that answers with one is shown as disconnected with a message to configure the final URL (#576).
 - **Breaking:** more than 1000 entries in `--hosts` are now an error, and `--hosts` and a hostfile together are cut at 1000 with a warning (#576).

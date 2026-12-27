@@ -332,6 +332,7 @@ impl Supervisor {
             .spawn(move || {
                 // Dropped when the thread ends, which is the signal.
                 let _done = done;
+                // Effective only in builds that unwind: the release binary aborts on panic.
                 let _ = panic::catch_unwind(AssertUnwindSafe(|| {
                     Self::reader_thread(stdout, &store, &given_up);
                 }));
