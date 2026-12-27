@@ -52,6 +52,14 @@
 - Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
 - On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It waits up to 6 seconds for the first one to shut down, then logs a warning and starts from the recorded totals (#568).
 - Moving the energy WAL from `~/.cache` to a newly configured cache directory is skipped while a running all-smi on Unix uses the file (#568).
+- `view --ssh` no longer waits for the slowest host before it updates. Each update takes at most 4 seconds and shows the latest result of every host, and a slow host keeps connecting in the background (#565).
+- `--ssh-timeout-secs` now also covers SSH authentication. A server that stalled there held the attempt for 60 seconds or longer. An abandoned attempt also closes its socket at once (#565).
+- `view --ssh` now backs off from failing hosts, from 2 seconds up to 60 seconds. After a rejected login, a rejected host key, or a missing private key it waits at least 5 minutes, instead of sending a login attempt on every update (#565).
+- An SSH target given more than once in `--ssh` or `--ssh-hostfile` now gets one tab and one connection (#565).
+- The tab bar now scrolls far enough to keep the selected tab visible when labels are longer than the host names (#565).
+- `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone. A host whose probes all time out is no longer shown as connected (#565).
+- The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
+- `--ssh-hostfile` is never read past its 10 MiB limit (#565).
 
 ## v0.31.3 (2026/12/27)
 

@@ -675,7 +675,8 @@ The trait defines a unified interface for all data collection strategies, enabli
   - Deduplication of storage information
 
 ###### SSH and replay collectors
-- `ssh_strategy.rs` runs `all-smi snapshot` or a vendor tool on each host over SSH
+- `ssh_strategy.rs` runs `all-smi snapshot` or a vendor tool on each host over SSH. A tick publishes the latest sample of every host after at most 4 seconds. A slower host task is not aborted, and its result appears on a later tick
+- `ssh_host.rs` holds the state shared with the host tasks (session, latest sample, back-off), and `ssh_collect.rs` is the task that connects, probes, and collects
 - `replay_collector.rs` feeds recorded frames into the same state update path
 
 ##### 3. DataAggregator
@@ -797,6 +798,8 @@ strategy.rs         # Trait definition and common types
 local_collector.rs  # Local data collection
 remote_collector.rs # Remote collection over HTTP
 ssh_strategy.rs     # Remote collection over SSH
+ssh_host.rs         # Per-host state of the SSH collection
+ssh_collect.rs      # Connect, probe, and collect from one SSH host
 replay_collector.rs # Playback of recorded frames
 hostfile.rs         # Hostfile parsing and reload
 aggregator.rs       # Data aggregation logic

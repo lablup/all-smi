@@ -19,8 +19,8 @@ use std::fmt;
 
 /// Which command a given SSH host is actually reachable through.
 ///
-/// The SSH strategy probes each host once on first connect and caches
-/// the result for the lifetime of the view session.
+/// The SSH strategy probes each host when it connects, and again every
+/// minute while no usable tool was found or a probe timed out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SshTransport {
     /// Host has `all-smi` installed and we run the native `snapshot`
@@ -136,7 +136,7 @@ pub enum StrictHostKey {
     /// Accept unknown hosts on first connect; reject when a known key
     /// changes.
     AcceptNew,
-    /// Accept any key (emits a prominent TUI warning).
+    /// Accept any key (the TUI shows no warning).
     No,
 }
 
