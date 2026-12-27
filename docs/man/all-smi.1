@@ -574,6 +574,16 @@ here. Environment variables such as \fBRUST_LOG\fR are set for the service
 through the \fBEnvironment\fR value (\fBREG_MULTI_SZ\fR) under
 \fIHKLM\\SYSTEM\\CurrentControlSet\\Services\\all\-smi\fR.
 .PP
+.B service install
+gives \fI%PROGRAMDATA%\\all\-smi\fR and its \fIlogs\fR subdirectory their own
+permissions: Users can read the former and have no access to the latter. An
+existing directory that is a junction, or is not owned by the system or
+Administrators, is refused and nothing is registered. The service likewise
+ignores a configuration file, log directory, or \fB[energy] wal_path\fR parent
+directory that fails this check, and logs an error where it can. Re\-run
+.B all\-smi service install
+once after upgrading from an earlier release.
+.PP
 Because stdout is void under the Service Control Manager, the service logs to
 \fI%PROGRAMDATA%\\all\-smi\\logs\\all\-smi.<date>.log\fR, rotated daily and
 pruned to the last 14 files. The default level is \fBinfo\fR.

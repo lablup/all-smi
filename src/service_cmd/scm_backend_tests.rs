@@ -194,3 +194,47 @@ fn a_non_winapi_error_has_no_raw_code_and_still_maps() {
         ServiceError::CommandFailed { .. }
     ));
 }
+
+#[test]
+fn a_refused_directory_is_a_conflict_before_anything_is_registered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = tmp.path().join("all-smi");
+    let out = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    let mut registered = false;
+    let err = prepare_then_register(&link, None, || {
+        registered = true;
+        Ok(())
+    })
+    .unwrap_err();
+
+    assert!(matches!(err, ServiceError::Conflict(_)), "got {err:?}");
+    assert!(err.to_string().contains(&link.display().to_string()));
+    assert!(!registered);
+    assert!(!target.join(scm::LOG_DIR_NAME).exists());
+}
+
+#[test]
+fn an_unknown_service_account_is_a_conflict_before_anything_is_registered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = tmp.path().join("all-smi");
+    let mut registered = false;
+    let err = prepare_then_register(&app_dir, Some("all-smi-no-such-account"), || {
+        registered = true;
+        Ok(())
+    })
+    .unwrap_err();
+
+    assert!(matches!(err, ServiceError::Conflict(_)), "got {err:?}");
+    assert!(err.to_string().contains("all-smi-no-such-account"));
+    assert!(!registered);
+    assert!(!app_dir.exists());
+}

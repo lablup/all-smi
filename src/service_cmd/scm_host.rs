@@ -55,6 +55,7 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 
 use super::scm_backend::{describe, raw_code};
+use super::win_acl::{confine_wal_path, verify_trusted};
 use super::{EXIT_ERROR, EXIT_OK, SERVICE_NAME, scm, scm_log};
 use crate::api::shutdown as api_shutdown;
 use crate::cli::ApiArgs;
@@ -156,7 +157,8 @@ fn run_service(log_dir: &Result<std::path::PathBuf, String>) -> Result<(), Strin
         Err(e) => eprintln!("warning: {e}"),
     }
 
-    let settings = load_settings()?;
+    let mut settings = load_settings()?;
+    confine_wal(&mut settings);
     let args = api_args(&settings);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -244,22 +246,51 @@ fn report(
 /// `%PROGRAMDATA%\all-smi\config.toml` is the one that matters here:
 /// LocalSystem's `%APPDATA%` resolves into the systemprofile directory,
 /// which no operator will ever edit.
+///
+/// A file that is not owned by the system or Administrators, or sits in a
+/// directory that is not, is skipped rather than fatal: whoever put it
+/// there must not be able to configure the service, nor to stop it.
 fn load_settings() -> Result<Settings, String> {
-    let outcome = config_file::load(None).map_err(|e| format!("configuration error: {e}"))?;
+    let outcome = config_file::load_with(None, &|path| {
+        verify_trusted(path)?;
+        path.parent().map_or(Ok(()), verify_trusted)
+    })
+    .map_err(|e| format!("configuration error: {e}"))?;
+    // These already start with `config:`.
     for w in &outcome.warnings {
-        tracing::warn!("config: {w}");
+        if w.starts_with(config_file::IGNORED_CANDIDATE_PREFIX) {
+            tracing::error!("{w}");
+        } else {
+            tracing::warn!("{w}");
+        }
     }
     for k in &outcome.settings.unknown_keys {
         tracing::warn!("config: unknown key `{k}` (forward-compatible, preserved)");
     }
-    match crate::common::paths::discover_existing_config() {
+    match &outcome.settings.source_path {
         Some(path) => tracing::info!("config: loaded {}", path.display()),
         None => tracing::info!(
-            "config: no file found in the search path; using compiled defaults plus environment \
+            "config: no usable file in the search path; using compiled defaults plus environment \
              overrides"
         ),
     }
     Ok(outcome.settings)
+}
+
+/// Keep the energy WAL out of directories the service cannot trust.
+fn confine_wal(settings: &mut Settings) {
+    let configured = settings.energy.wal_path.take();
+    settings.energy.wal_path = confine_wal_path(configured.clone(), |dir| {
+        verify_trusted(dir)
+            .inspect_err(|reason| tracing::error!("config: energy.wal_path: {reason}"))
+            .is_ok()
+    });
+    if let (Some(path), None) = (configured, &settings.energy.wal_path) {
+        tracing::error!(
+            "config: ignoring energy.wal_path {path}: its directory must exist and be owned by \
+             the system or Administrators; using the service account's cache directory"
+        );
+    }
 }
 
 /// Build the API arguments from configuration alone.

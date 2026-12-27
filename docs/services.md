@@ -157,7 +157,20 @@ interval_secs = 3
 
 Restart the service after editing it. Environment variables such as `RUST_LOG` are set for the service through its registry key, in the `Environment` value (type `REG_MULTI_SZ`) under `HKLM\SYSTEM\CurrentControlSet\Services\all-smi`.
 
-**Logs.** stdout is void under the SCM, so the service writes to `%PROGRAMDATA%\all-smi\logs\all-smi.<date>.log`, rotated daily and pruned to the last 14 files. The default level is `info`; raise it with `RUST_LOG` through the registry value above.
+**Data directory permissions.** `service install` gives `%PROGRAMDATA%\all-smi` and its `logs` subdirectory their own permissions instead of inheriting those of `%PROGRAMDATA%`. Both are owned by Administrators.
+
+| Directory | SYSTEM, Administrators | Users | `--service-user` account |
+|---|---|---|---|
+| `all-smi` | full control | read | read |
+| `all-smi\logs` | full control | no access | modify |
+
+- An existing directory is taken over only when it is owned by the system or Administrators and is not a junction or symbolic link. Otherwise `install` names the directory, exits `1`, and registers nothing. Inspect the directory and remove it, or, if it is your own, run the `icacls "<path>" /setowner *S-1-5-32-544` command from the message, then install again.
+- The service ignores a `config.toml` that is not owned by the system or Administrators, or that sits in a directory that is not. It logs an error and starts with the defaults and environment overrides. A file moved in from your own profile keeps your account as its owner, so hand it over with the same `icacls` command, or create it from an elevated prompt.
+- The service uses `[energy] wal_path` only when the parent directory exists and is owned by the system or Administrators. Otherwise it logs an error and uses its own cache directory.
+- A log directory that fails the same check is not written to. The service still exports metrics.
+- **Upgrading from an earlier release:** run `all-smi service install` once more from an elevated prompt to repair the permissions. A service running as LocalSystem also repairs directories that still inherit theirs when it starts. Permissions you have set yourself on a directory with inheritance disabled stay until the next `install`. Files that already exist keep their permissions.
+
+**Logs.** stdout is void under the SCM, so the service writes to `%PROGRAMDATA%\all-smi\logs\all-smi.<date>.log`, rotated daily and pruned to the last 14 files. The default level is `info`; raise it with `RUST_LOG` through the registry value above. Reading the logs needs Administrator rights.
 
 **Firewall.** `all-smi` never touches the firewall. To let other hosts scrape the exporter, open the port yourself from an elevated prompt:
 

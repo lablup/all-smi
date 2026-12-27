@@ -52,3 +52,13 @@ fn the_unexpected_stop_exit_code_is_non_zero() {
     // configured failure actions never fire.
     assert_ne!(EXIT_CODE_UNEXPECTED_STOP, 0);
 }
+
+#[test]
+fn a_wal_path_in_a_missing_directory_is_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut settings = Settings::default();
+    let path = tmp.path().join("missing").join("wal.bin");
+    settings.energy.wal_path = Some(path.to_string_lossy().into_owned());
+    confine_wal(&mut settings);
+    assert_eq!(settings.energy.wal_path, None);
+}

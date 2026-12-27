@@ -394,6 +394,29 @@ jobs:
             if (-not (Get-ChildItem $logDir -File)) { throw "the log directory at $logDir is empty" }
           }
 
+          # Entries are compared by SID because account names are localized.
+          # S-1-5-32-545 is BUILTIN\Users, S-1-5-32-544 is Administrators.
+          Invoke-Step "the data directory has its own permissions" {
+            foreach ($dir in @($appDir, $logDir)) {
+              & icacls $dir | Out-Host
+              $acl = Get-Acl -LiteralPath $dir
+              $sidType = [Security.Principal.SecurityIdentifier]
+              $owner = $acl.GetOwner($sidType).Value
+              if ($owner -ne "S-1-5-32-544") { throw "$dir must be owned by Administrators, got $owner" }
+              if (-not $acl.AreAccessRulesProtected) { throw "$dir still inherits its permissions" }
+              $rules = @($acl.GetAccessRules($true, $true, $sidType))
+              if ($rules | Where-Object { $_.IsInherited }) { throw "$dir has inherited entries" }
+              $users = @($rules | Where-Object { $_.IdentityReference.Value -eq "S-1-5-32-545" })
+              if ($dir -eq $logDir -and $users.Count -ne 0) { throw "Users must have no access to $dir" }
+              $readOnly = [int][Security.AccessControl.FileSystemRights]"ReadAndExecute, Synchronize"
+              foreach ($rule in $users) {
+                if (([int]$rule.FileSystemRights -band (-bnot $readOnly)) -ne 0) {
+                  throw "Users can write to ${dir}: $($rule.FileSystemRights)"
+                }
+              }
+            }
+          }
+
           Invoke-Step "a killed process is restarted by the configured failure actions" {
             $pidBefore = ((& $bin service status --json | Out-String) | ConvertFrom-Json).pid
             & taskkill /F /PID $pidBefore | Out-Host

@@ -36,6 +36,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::scm;
+use super::win_acl::{self, DirRole};
 use crate::common::paths;
 
 /// Filter applied when `RUST_LOG` is unset.
@@ -46,9 +47,14 @@ use crate::common::paths;
 /// service's `Environment` registry value to raise it.
 pub const DEFAULT_FILTER: &str = "all_smi=info,tower_http=warn";
 
+/// `%PROGRAMDATA%\all-smi`, which also holds the machine-wide config.
+pub fn app_dir() -> PathBuf {
+    paths::program_data_app_dir(&paths::program_data_root())
+}
+
 /// `%PROGRAMDATA%\all-smi\logs`.
 pub fn log_dir() -> PathBuf {
-    paths::program_data_app_dir(&paths::program_data_root()).join(scm::LOG_DIR_NAME)
+    app_dir().join(scm::LOG_DIR_NAME)
 }
 
 /// Install the rolling file subscriber.
@@ -57,11 +63,13 @@ pub fn log_dir() -> PathBuf {
 /// why they could not be. The caller reports the failure through the
 /// SCM rather than aborting: a service that cannot write logs is
 /// degraded, not broken, and refusing to export metrics because of it
-/// would be the worse outcome.
+/// would be the worse outcome. The same applies to a directory that
+/// cannot be trusted: nothing is written to it.
 pub fn init() -> Result<PathBuf, String> {
     let dir = log_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create the log directory {}: {e}", dir.display()))?;
+    win_acl::prepare_dir_at_service_start(&app_dir(), DirRole::AppData)
+        .and_then(|()| win_acl::prepare_dir_at_service_start(&dir, DirRole::Logs))
+        .map_err(|e| format!("no log file will be written: {e}"))?;
 
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
