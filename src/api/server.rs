@@ -14,6 +14,7 @@
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::{Router, middleware, routing::get};
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,12 +35,12 @@ use crate::api::file_log;
 use crate::api::handlers::events::events_handler;
 use crate::api::handlers::snapshot::snapshot_handler;
 use crate::api::handlers::{SharedState, metrics_handler, ready_handler};
-use crate::api::listen::{self, ConnLimits, Endpoints};
+use crate::api::listen::{self, Bound, ConnLimits, Endpoints};
 use crate::api::server_state::ApiState;
 use crate::api::shutdown::{request_fatal_shutdown, shutdown_signal};
 use crate::app_state::AppState;
 use crate::cli::ApiArgs;
-use crate::common::config_file::Settings;
+use crate::common::config_file::{Settings, UnreadableFile};
 use crate::common::secure_write::create_trusted_dir;
 
 /// Log to daily files in `ALL_SMI_LOG_DIR` when that is set and usable, and
@@ -83,6 +84,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     init_logging();
 
     println!("Starting API mode...");
+    let limits = ConnLimits::from_env();
+    limits.fit_open_files();
     // First, so that an unusable token or allowlist stops the server before
     // anything else happens.
     let admission = match Admission::load(settings.api.auth_token_file.as_deref()) {
@@ -93,6 +96,22 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
             return;
         }
     };
+    let endpoints = endpoints(args);
+    if let Some(problem) =
+        unread_restrictions(settings.unreadable_file.as_ref(), &endpoints, &admission)
+    {
+        listen::report(&problem);
+        request_fatal_shutdown();
+        return;
+    }
+    if !admission.requires_token()
+        && std::env::var_os("ALL_SMI_AUTH_TOKEN").is_some_and(|token| !token.is_empty())
+    {
+        tracing::warn!(
+            "ALL_SMI_AUTH_TOKEN is the token that `all-smi view` sends and has no effect here. \
+             Set ALL_SMI_API_AUTH_TOKEN_FILE or ALL_SMI_API_AUTH_TOKEN to require a token."
+        );
+    }
     // Build the state with the merged energy config so the integrator's
     // `gap_interpolate_seconds` honours the TOML value. Without this
     // constructor, later assignments to `energy_config` would not
@@ -167,7 +186,7 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
         )
     });
 
-    match listen::bind(endpoints(args)).await {
+    match listen::bind(endpoints).await {
         Some(bound) => {
             bound.warn_about_exposure(admission.requires_token());
             // The collectors start after the listeners are bound: binding the
@@ -202,21 +221,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
                 health.clone(),
                 request_fatal_shutdown,
             ));
-            let cors = build_cors_layer(admission.requires_token());
             let state = ApiState::new(state, bus, health);
-            // The mode of the Unix socket is the authentication there.
-            #[cfg(unix)]
-            let unix_app = router(state.clone(), &Admission::open(), cors.clone());
-            let tcp_app = router(state, &admission, cors);
-            bound
-                .serve(
-                    tcp_app,
-                    #[cfg(unix)]
-                    unix_app,
-                    ConnLimits::from_env(),
-                    shutdown_signal(),
-                )
-                .await;
+            serve(bound, state, &admission, limits, shutdown_signal()).await;
         }
         // The reasons are reported already.
         None => request_fatal_shutdown(),
@@ -235,8 +241,34 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     drop(wal_lock);
 }
 
-/// The router [`run_api_mode`] serves. Each handler extracts only the
-/// sub-state it needs from `state`.
+/// Serve the API on `bound` until `shutdown`, with `admission` on TCP only:
+/// the mode of the Unix socket is the authentication there.
+async fn serve(
+    bound: Bound,
+    state: ApiState,
+    admission: &Admission,
+    limits: ConnLimits,
+    shutdown: impl Future<Output = ()>,
+) {
+    // One layer for both routers, because building it can log a warning.
+    let cors = build_cors_layer(admission.requires_token());
+    #[cfg(unix)]
+    let unix_app = router(state.clone(), &Admission::open(), cors.clone());
+    let tcp_app = router(state, admission, cors);
+    bound
+        .serve(
+            tcp_app,
+            #[cfg(unix)]
+            unix_app,
+            limits,
+            shutdown,
+        )
+        .await;
+}
+
+/// The router with the given checks, the same one that [`run_api_mode`] builds
+/// for each of its listeners. Each handler extracts only the sub-state it
+/// needs from `state`.
 ///
 /// `/-/ready` (issue #324) is the readiness gate: 200 while the collection
 /// loop completes cycles, 503 before the first one and once they stop.
@@ -277,6 +309,31 @@ fn endpoints(args: &ApiArgs) -> Endpoints {
         #[cfg(unix)]
         socket: args.socket.clone(),
     }
+}
+
+/// Why the server must not start with these settings: a config file exists but
+/// could not be read, and without its settings everyone on the network would
+/// get an answer. The operator may have restricted that in the file.
+fn unread_restrictions(
+    unreadable: Option<&UnreadableFile>,
+    endpoints: &Endpoints,
+    admission: &Admission,
+) -> Option<String> {
+    let file = unreadable?;
+    let address = endpoints
+        .tcp
+        .filter(|address| !address.ip().to_canonical().is_loopback())?;
+    if admission.requires_token() {
+        return None;
+    }
+    Some(format!(
+        "the config file {} exists but could not be read: {}. It may restrict who can use the API, \
+         so all-smi does not serve {address} without it. Fix or remove the file, listen on a \
+         loopback address (--bind 127.0.0.1 or ALL_SMI_API_BIND), or require a token \
+         (ALL_SMI_API_AUTH_TOKEN_FILE or ALL_SMI_API_AUTH_TOKEN).",
+        file.path.display(),
+        file.reason
+    ))
 }
 
 /// Build the CORS layer for the API router.
@@ -377,6 +434,10 @@ fn build_cors_layer(accepts_token: bool) -> CorsLayer {
 #[cfg(test)]
 #[path = "server_log_tests.rs"]
 mod log_tests;
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "server_drain_tests.rs"]

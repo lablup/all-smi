@@ -33,6 +33,8 @@ pub mod server_state;
 pub mod shutdown;
 /// State of the `/snapshot` fresh-collect fallback (issue #503).
 pub(crate) mod snapshot_fallback;
+/// Closes connections whose client stops reading (issue #563).
+mod stall_timeout;
 /// Default path and life cycle of the Unix socket (issue #563).
 #[cfg(unix)]
 mod unix_socket;

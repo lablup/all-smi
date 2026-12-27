@@ -27,7 +27,9 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::api::latch::Latch;
-use crate::api::listen::{serve_both, serve_one};
+#[cfg(unix)]
+use crate::api::listen::serve_both;
+use crate::api::listen::serve_one;
 use crate::api::shutdown::DRAIN_LIMIT;
 use crate::device::process_list::ProcessPolicy;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator};

@@ -22,12 +22,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tokio::net::UnixListener;
+use axum::serve::Listener;
+use tokio::net::{UnixListener, UnixStream};
+
+use crate::utils::path_trust::effective_uid;
 
 const SOCKET_NAME: &str = "all-smi.sock";
 
-/// How long an existing socket has to accept or refuse a connection. A live
-/// server whose listen queue is full does neither.
+/// How long an existing socket has to accept or refuse a connection. Linux
+/// answers at once, with `EAGAIN` when the listen queue of a live server is
+/// full. This is for a platform that waits instead.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The path for the `--socket` value `configured`, where an empty one means
@@ -55,8 +59,7 @@ impl Surroundings {
             runtime_directory: std::env::var_os("RUNTIME_DIRECTORY"),
             xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
             temp_dir: std::env::temp_dir(),
-            // SAFETY: geteuid(2) takes no arguments and cannot fail.
-            uid: unsafe { libc::geteuid() },
+            uid: effective_uid(),
         }
     }
 }
@@ -66,7 +69,7 @@ impl Surroundings {
 /// this server or answer its clients.
 fn default_path(from: &Surroundings) -> io::Result<PathBuf> {
     if let Some(dir) = from.runtime_directory.as_deref().and_then(first_entry)
-        && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir() && m.mode() & 0o002 == 0)
+        && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir() && m.mode() & 0o022 == 0)
     {
         return Ok(dir.join(SOCKET_NAME));
     }
@@ -79,6 +82,12 @@ fn default_path(from: &Surroundings) -> io::Result<PathBuf> {
             .is_ok_and(|m| m.is_dir() && m.uid() == from.uid && m.mode() & 0o077 == 0)
     {
         return Ok(dir.join(SOCKET_NAME));
+    }
+    if !from.temp_dir.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the temporary directory (TMPDIR) is not an absolute path",
+        ));
     }
     let dir = from.temp_dir.join(format!("all-smi-{}", from.uid));
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -114,8 +123,36 @@ fn first_entry(value: &OsStr) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// A listening Unix socket and its file. The file is removed when this is
+/// dropped, while the socket still listens: once it is closed, the next server
+/// takes over the path, and its file can have the same inode number.
+pub(super) struct SocketListener {
+    listener: UnixListener,
+    file: SocketFile,
+}
+
+impl Drop for SocketListener {
+    fn drop(&mut self) {
+        self.file.remove();
+    }
+}
+
+impl Listener for SocketListener {
+    type Io = UnixStream;
+    type Addr = tokio::net::unix::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        // Not the inherent method, which returns errors.
+        Listener::accept(&mut self.listener).await
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+}
+
 /// The socket file this process created.
-pub(super) struct SocketFile {
+struct SocketFile {
     path: PathBuf,
     /// Device and inode, so that [`Self::remove`] can tell it from a file that
     /// has taken its place.
@@ -128,12 +165,8 @@ impl SocketFile {
         Self { path, id }
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// Remove the file on shutdown, unless it is no longer ours.
-    pub(super) fn remove(self) {
+    fn remove(&self) {
         if self.id.is_none() || file_id(&self.path) != self.id {
             return;
         }
@@ -152,7 +185,7 @@ fn file_id(path: &Path) -> Option<(u64, u64)> {
 
 /// Listen on `path` with mode 0600, in place of a socket that a dead server
 /// left there. Anything else at the path is an error and stays.
-pub(super) async fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketFile)> {
+pub(super) async fn bind(path: PathBuf) -> io::Result<SocketListener> {
     if let Some(parent) = path.parent()
         && !parent.exists()
     {
@@ -168,14 +201,23 @@ pub(super) async fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketFile)
     let file = SocketFile::at(path);
     // The mode is right already. This only makes it independent of how the
     // platform applies the umask to a socket.
-    if let Err(e) = std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o600)) {
+    if let Err(e) = std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(0o600)) {
         tracing::warn!("Failed to set socket permissions: {e}");
     }
     listener.set_nonblocking(true)?;
-    Ok((UnixListener::from_std(listener)?, file))
+    Ok(SocketListener {
+        listener: UnixListener::from_std(listener)?,
+        file,
+    })
 }
 
 /// Remove the socket at `path` if no server listens on it any more.
+///
+/// Two servers that start at the same moment can both find the same dead
+/// socket. The slower one can then remove the new socket of the other, which
+/// keeps running without a reachable socket. This is accepted: it takes two
+/// servers on one path, started within the same few microseconds, after a
+/// crash. A lock file next to the socket would be the price for closing it.
 async fn remove_stale_socket(path: &Path) -> io::Result<()> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -189,7 +231,7 @@ async fn remove_stale_socket(path: &Path) -> io::Result<()> {
         ));
     }
     let in_use = |reason: String| Err(io::Error::new(io::ErrorKind::AddrInUse, reason));
-    let probe = tokio::net::UnixStream::connect(path);
+    let probe = UnixStream::connect(path);
     match tokio::time::timeout(PROBE_TIMEOUT, probe).await {
         Err(_) | Ok(Ok(_)) => in_use("another process is listening on it".to_string()),
         Ok(Err(e)) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -211,7 +253,8 @@ fn bind_restricted(path: &Path) -> io::Result<std::os::unix::net::UnixListener> 
     let _changing = CHANGING_UMASK.lock().unwrap_or_else(|e| e.into_inner());
     // The umask belongs to the whole process. What another thread creates
     // between these calls is more restricted than intended, never less. The
-    // collectors start only after this, so in practice nothing does.
+    // collectors start only after this. The energy WAL task runs already, but
+    // does not write until its first interval has passed.
     // SAFETY: umask(2) only swaps a number in the kernel and cannot fail.
     let previous = unsafe { libc::umask(0o177) };
     let listener = std::os::unix::net::UnixListener::bind(path);

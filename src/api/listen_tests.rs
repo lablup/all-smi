@@ -38,6 +38,7 @@ fn limits(max_connections: usize, header_read_timeout: Duration) -> ConnLimits {
     ConnLimits {
         max_connections,
         header_read_timeout,
+        write_stall_timeout: PATIENCE * 2,
     }
 }
 
@@ -177,26 +178,51 @@ fn an_empty_limit_means_the_default() {
 }
 
 #[test]
-fn every_listener_gets_a_permit_and_zero_means_no_limit() {
-    let available = |max, listeners| {
-        limits(max, HEADER_TIMEOUT)
-            .permits(listeners)
-            .map(|permits| permits.available_permits())
-    };
-    assert_eq!(available(0, 2), None);
-    assert_eq!(available(1, 1), Some(1));
-    assert_eq!(available(1, 2), Some(2));
-    assert_eq!(available(512, 2), Some(512));
-    assert_eq!(available(usize::MAX, 1), Some(Semaphore::MAX_PERMITS));
+fn a_semaphore_stays_within_its_maximum_and_zero_means_no_limit() {
+    assert!(semaphore(0).is_none());
+    assert_eq!(semaphore(3).unwrap().available_permits(), 3);
+    assert_eq!(
+        semaphore(usize::MAX).unwrap().available_permits(),
+        Semaphore::MAX_PERMITS
+    );
 }
 
-/// Both listeners take permits from one pool. With a pool of two and a quiet
-/// Unix socket, TCP still has one connection at a time.
+#[cfg(unix)]
+#[test]
+fn the_unix_socket_has_connections_of_its_own() {
+    let pools = |max| {
+        limits(max, HEADER_TIMEOUT)
+            .pools()
+            .map(|pool| pool.map(|permits| permits.available_permits()))
+    };
+    assert_eq!(pools(0), [None, None]);
+    // Each listener needs one to accept anybody.
+    assert_eq!(pools(1), [Some(1), Some(1)]);
+    assert_eq!(pools(2), [Some(1), Some(1)]);
+    assert_eq!(pools(5), [Some(3), Some(2)]);
+    assert_eq!(pools(32), [Some(16), Some(16)]);
+    assert_eq!(pools(512), [Some(496), Some(16)]);
+}
+
+#[test]
+fn connections_that_do_not_fit_in_the_open_files_are_warned_about() {
+    let warning = |max, soft| limits(max, HEADER_TIMEOUT).open_files_warning(soft);
+    assert_eq!(warning(512, Some(1024)), None);
+    assert_eq!(warning(512, Some(576)), None);
+    assert_eq!(warning(512, None), None);
+    let warning = warning(512, Some(256)).unwrap();
+    assert!(warning.contains("512") && warning.contains("256"));
+}
+
+/// One request is answered, one waits: the smallest limit still lets a client
+/// of either listener in, and a quiet or a busy one does not block the other.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_quiet_listener_does_not_block_the_other_at_the_smallest_limit() {
+async fn each_listener_serves_at_the_smallest_limit() {
+    use tokio::net::{UnixListener, UnixStream};
+
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("quiet.sock");
+    let path = dir.path().join("all-smi.sock");
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let unix = UnixListener::bind(&path).unwrap();
     let address = tcp.local_addr().unwrap();
@@ -213,9 +239,118 @@ async fn a_quiet_listener_does_not_block_the_other_at_the_smallest_limit() {
     tokio::time::timeout(SILENCE, second.peek(&mut byte))
         .await
         .expect_err("served over the limit");
+
+    let mut local = UnixStream::connect(&path).await.unwrap();
+    local.write_all(b"GET / HTTP/1.0\r\n\r\n").await.unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(PATIENCE, local.read_to_string(&mut response))
+        .await
+        .expect("TCP clients locked out the Unix socket")
+        .unwrap();
+    assert!(response.ends_with("hello"), "{response}");
+
     drop(first);
     assert_answered(&mut second).await;
     server.abort();
+}
+
+/// A client that never reads is cut off once the socket buffers are full. One
+/// that reads the same endless response is not.
+#[tokio::test]
+async fn a_client_that_stops_reading_is_disconnected() {
+    // Set when the server drops the response.
+    let dropped = Latch::new();
+    struct OnDrop(Latch);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.0.trigger();
+        }
+    }
+    let flood = {
+        let dropped = dropped.clone();
+        move |axum::extract::Path(client): axum::extract::Path<String>| {
+            let guard = (client == "silent").then(|| OnDrop(dropped.clone()));
+            async move {
+                axum::body::Body::from_stream(futures_util::stream::unfold(guard, |guard| async {
+                    tokio::task::yield_now().await;
+                    let chunk = Ok::<_, std::convert::Infallible>(vec![b'x'; 32 * 1024]);
+                    Some((chunk, guard))
+                }))
+            }
+        }
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut limits = limits(0, PATIENCE * 2);
+    limits.write_stall_timeout = Duration::from_millis(500);
+    let app = Router::new().route("/{client}", get(flood));
+    let server = tokio::spawn(async move {
+        serve_one("TCP", listener, app, limits, std::future::pending()).await;
+    });
+
+    let mut reading = request(address, "/reading").await;
+    let _silent = request(address, "/silent").await;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let read_until_dropped = async {
+        while !dropped.is_triggered() {
+            let read = reading.read(&mut buffer).await.unwrap();
+            assert!(read > 0, "the reading client was disconnected");
+        }
+        reading.read_exact(&mut buffer).await.unwrap();
+    };
+    tokio::time::timeout(PATIENCE, read_until_dropped)
+        .await
+        .expect("the silent client kept its connection");
+    server.abort();
+}
+
+/// The file has to be gone before the socket closes. Otherwise the next server
+/// can take over the path in between and lose its own file to this one.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_socket_file_is_gone_while_open_requests_drain() {
+    if !crate::common::test_env::in_own_process(
+        module_path!(),
+        "the_socket_file_is_gone_while_open_requests_drain",
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("all-smi.sock");
+    let socket_only = || {
+        bind(Endpoints {
+            tcp: None,
+            socket: Some(path.to_str().unwrap().to_string()),
+        })
+    };
+    let bound = socket_only().await.unwrap();
+    let stop = Latch::new();
+    let shutdown = stop.clone();
+    let server = tokio::spawn(async move {
+        let limits = limits(0, PATIENCE);
+        bound
+            .serve(Router::new(), app(), limits, shutdown.wait())
+            .await;
+    });
+    let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(b"GET /stream HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    stream.read_u8().await.unwrap();
+
+    stop.trigger();
+    tokio::time::timeout(PATIENCE, async {
+        while path.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the socket file was not removed");
+    assert!(!server.is_finished(), "the stream is still open");
+    let _successor = socket_only().await.expect("the path is free");
+    server.await.unwrap();
+    assert!(path.exists(), "the file of the next server was removed");
 }
 
 fn endpoints(tcp: Option<SocketAddr>) -> Endpoints {

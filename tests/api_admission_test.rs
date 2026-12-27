@@ -65,9 +65,8 @@ async fn serve(token: Option<&str>, allowed_hosts: Option<&str>) -> SocketAddr {
     address
 }
 
-/// Send `head` as it is and return the response head in lowercase together
-/// with the start of the body. `/events` never ends, so this does not wait for
-/// the end of the body.
+/// Send `head` as it is and return the response in lowercase. The body is
+/// included when its length is known: `/events` never ends.
 async fn exchange(address: SocketAddr, head: &str) -> String {
     let exchange = async {
         let mut stream = TcpStream::connect(address).await.unwrap();
@@ -79,6 +78,16 @@ async fn exchange(address: SocketAddr, head: &str) -> String {
             assert!(read > 0, "closed before the response head was complete");
             received.extend_from_slice(&chunk[..read]);
         }
+        let end = received.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = String::from_utf8_lossy(&received[..end]).to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .map_or(0, |length| length.parse::<usize>().unwrap());
+        let missing = (end + length).saturating_sub(received.len());
+        let mut rest = vec![0u8; missing];
+        stream.read_exact(&mut rest).await.unwrap();
+        received.extend_from_slice(&rest);
         String::from_utf8_lossy(&received).to_ascii_lowercase()
     };
     tokio::time::timeout(Duration::from_secs(10), exchange)
@@ -117,7 +126,8 @@ async fn data_needs_the_token_and_readiness_does_not() {
                 refused.contains("\r\ncache-control: no-store\r\n"),
                 "{refused}"
             );
-            assert!(!refused.contains("token\r\n"), "{refused}");
+            assert!(refused.contains("bearer token is required"), "{refused}");
+            assert!(!refused.contains(TOKEN), "{refused}");
             assert!(!refused.contains("other-token"), "{refused}");
         }
         for scheme in ["Bearer", "bearer"] {

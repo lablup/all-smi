@@ -105,12 +105,16 @@
 - Added `--bind` (`[api] bind`, `ALL_SMI_API_BIND`) to choose the address `all-smi api` listens on, IPv6 included. The default is still `0.0.0.0`, now with a warning at startup when no token is set. An invalid address stops all-smi with an error (#563).
 - Added an optional bearer token for `/metrics`, `/snapshot`, and `/events` on TCP: `ALL_SMI_API_AUTH_TOKEN_FILE` (`[api] auth_token_file`) or `ALL_SMI_API_AUTH_TOKEN`. `/-/ready` and the Unix socket need none, and an unusable token source stops the server (#563).
 - Added `ALL_SMI_API_ALLOWED_HOSTS`, which limits the `Host` values that `all-smi api` answers (#563).
-- `all-smi api` now closes connections that send no request headers for 30 seconds, which includes idle keep-alive connections, and keeps at most 512 connections open. `ALL_SMI_API_MAX_CONNECTIONS` changes the limit (#563).
+- `all-smi api` now closes connections that send no request headers for 30 seconds, which includes idle keep-alive connections, and connections whose client takes no data for 30 seconds. It keeps at most 512 connections open, of which 16 are reserved for the Unix socket when both listeners are used. `ALL_SMI_API_MAX_CONNECTIONS` changes the limit (#563).
+- **Breaking:** `all-smi api` now exits with status 1 when a config file exists but cannot be read, for example because it is a symlink, and it would serve the network without a token. It used to start with the defaults. Fix the file, use `--bind 127.0.0.1`, or set a token through the environment (#563).
+- `auth_token` and `allowed_hosts` in the `[api]` section are now errors that name the right setting, and a config file that cannot be looked for because of directory permissions is reported (#563).
+- `?heartbeat=` of `/events` is now at most 60 seconds (#563).
+- `all-smi api` raises its soft limit on open files and warns when the connection limit does not fit in it (#563).
 - The default path of `--socket` changed for users other than root on Linux and for everyone on macOS, where it was `/tmp/all-smi.sock`. It is now in `$RUNTIME_DIRECTORY` under systemd, `/var/run` as root, `$XDG_RUNTIME_DIR`, or a private directory below the temporary directory. The log names it. Pass `--socket /tmp/all-smi.sock` for the old path (#563).
 - `all-smi api` no longer deletes a file at the socket path that is not a socket, nor the socket of a running server. When the Unix socket cannot be opened, the TCP listener now serves anyway, and the other way round (#563).
 - `all-smi api` now exits with status 1 when it cannot listen anywhere, for example because the port is in use, so that the service manager restarts it (#563).
 - The `/events` subscriber cap is now exact, and waiting `/snapshot` requests no longer count towards it (#563).
-- Library: `api::build_router` takes an `api::admission::Admission`, `build_sse_stream` takes the stream's slot, and `ApiArgs`, `ApiSettings`, and `ApiSection` have new fields (#563).
+- Library: `api::build_router` takes an `api::admission::Admission`, `build_sse_stream` takes the stream's slot, and `ApiArgs`, `ApiSettings`, and `ApiSection` have new fields, and `Settings` has `unreadable_file` (#563).
 
 ## v0.31.3 (2026/12/27)
 

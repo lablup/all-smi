@@ -46,9 +46,13 @@ use super::snapshot::{SectionFilter, parse_include};
 /// so 30 s sits comfortably under both.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
 
-/// Upper bound for `?throttle=` and `?heartbeat=` so a buggy client cannot
-/// silently request an hour-long gap and block a reverse-proxy timeout
-/// from triggering. 24 h feels like a generous ceiling for both.
+/// Upper bound for `?heartbeat=`. Writing to a client is how the server finds
+/// out that it is gone, so a long interval would keep its slot and its
+/// connection in use for as long (issue #563).
+pub const MAX_HEARTBEAT_SECS: u64 = 60;
+
+/// Upper bound for `?throttle=` so a buggy client cannot silently request a
+/// gap without end. 24 h feels like a generous ceiling.
 pub const MAX_INTERVAL_SECS: u64 = 86_400;
 
 /// Default cap on the number of concurrent SSE subscribers. 256 fits the
@@ -133,7 +137,7 @@ pub struct EventsQuery {
     pub throttle: Option<u64>,
     /// Keep-alive interval in seconds. Falls back to
     /// [`DEFAULT_HEARTBEAT_SECS`] when omitted or when a value of `0` is
-    /// supplied.
+    /// supplied, and is at most [`MAX_HEARTBEAT_SECS`].
     pub heartbeat: Option<u64>,
 }
 
@@ -166,12 +170,13 @@ pub async fn events_handler(
                 );
             }
             let body = serde_json::json!({
-            "error": "subscriber_cap_exceeded",
-            "message": format!(
-                "SSE subscriber cap {cap} reached; retry later or tune ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
-            ),
-        })
-        .to_string();
+                "error": "subscriber_cap_exceeded",
+                "message": format!(
+                    "SSE subscriber cap {cap} reached; retry later or tune \
+                     ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
+                ),
+            })
+            .to_string();
             let mut resp = (StatusCode::SERVICE_UNAVAILABLE, body).into_response();
             resp.headers_mut().insert(
                 header::CONTENT_TYPE,
@@ -244,7 +249,7 @@ fn resolve_heartbeat(user: Option<u64>) -> Duration {
     if secs == 0 {
         Duration::from_secs(DEFAULT_HEARTBEAT_SECS)
     } else {
-        Duration::from_secs(secs.clamp(1, MAX_INTERVAL_SECS))
+        Duration::from_secs(secs.clamp(1, MAX_HEARTBEAT_SECS))
     }
 }
 
@@ -407,6 +412,16 @@ mod tests {
     fn resolve_heartbeat_accepts_custom_value() {
         let d = resolve_heartbeat(Some(10));
         assert_eq!(d, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_heartbeat_is_at_most_a_minute() {
+        for (asked, expected) in [(59, 59), (60, 60), (61, 60), (MAX_INTERVAL_SECS, 60)] {
+            assert_eq!(
+                resolve_heartbeat(Some(asked)),
+                Duration::from_secs(expected)
+            );
+        }
     }
 
     /// Regression for the security review of #193: `u64::clamp(lo, hi)`

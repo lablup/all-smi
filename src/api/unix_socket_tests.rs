@@ -18,34 +18,10 @@
 use std::os::unix::net::UnixListener as StdUnixListener;
 
 use super::*;
-use crate::utils::command::new_command;
-
-/// Run the test `name` of this module alone in a process of its own, and
-/// return `true` in that process. Binding a socket changes the umask of the
-/// process for a moment, and a test that creates a directory at the same time
-/// would get one it cannot use.
-fn in_own_process(name: &str) -> bool {
-    const MARKER: &str = "ALL_SMI_TEST_OWN_PROCESS";
-    if std::env::var_os(MARKER).is_some() {
-        return true;
-    }
-    let module = module_path!().split_once("::").unwrap().1;
-    let output = new_command(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{module}::{name}")])
-        .env(MARKER, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
-}
+use crate::common::test_env::in_own_process;
 
 fn own_uid() -> u32 {
-    Surroundings::of_process().uid
+    effective_uid()
 }
 
 /// A user other than root without any of the directories.
@@ -105,6 +81,7 @@ fn a_directory_that_others_can_use_is_never_the_default() {
     let private = make_dir(tmp.path(), "private", 0o700);
     let shared = make_dir(tmp.path(), "shared", 0o1777);
     let readable = make_dir(tmp.path(), "readable", 0o755);
+    let group = make_dir(tmp.path(), "group", 0o775);
     let fallback = tmp.path().join(format!("all-smi-{uid}/all-smi.sock"));
 
     let with_xdg = |dir: &Path| Surroundings {
@@ -119,7 +96,12 @@ fn a_directory_that_others_can_use_is_never_the_default() {
     for dir in [&shared, &readable, &missing, Path::new("relative")] {
         assert_eq!(default_path(&with_xdg(dir)).unwrap(), fallback, "{dir:?}");
     }
-    for value in [shared.as_os_str(), "".as_ref(), "relative".as_ref()] {
+    for value in [
+        shared.as_os_str(),
+        group.as_os_str(),
+        "".as_ref(),
+        "relative".as_ref(),
+    ] {
         let from = Surroundings {
             runtime_directory: Some(value.into()),
             ..surroundings(tmp.path(), uid)
@@ -157,6 +139,10 @@ fn a_fallback_directory_prepared_by_someone_else_is_refused() {
     std::fs::write(tmp.path().join(&name), "").unwrap();
     refused(tmp.path(), uid);
 
+    let relative = default_path(&surroundings(Path::new("relative"), uid)).unwrap_err();
+    assert_eq!(relative.kind(), io::ErrorKind::InvalidInput);
+    assert!(!Path::new("relative").exists());
+
     // Owned by this user, asked for by another one.
     let tmp = tempfile::tempdir().unwrap();
     make_dir(tmp.path(), &format!("all-smi-{}", uid + 1), 0o700);
@@ -192,33 +178,30 @@ async fn a_socket_with_a_live_listener_stays_and_fails_the_bind() {
 
 #[tokio::test]
 async fn a_socket_without_a_listener_is_replaced() {
-    if !in_own_process("a_socket_without_a_listener_is_replaced") {
+    if !in_own_process(module_path!(), "a_socket_without_a_listener_is_replaced") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("stale.sock");
     drop(StdUnixListener::bind(&path).unwrap());
-    let (listener, file) = bind(path.clone()).await.unwrap();
-    let (client, accepted) =
-        tokio::join!(tokio::net::UnixStream::connect(&path), listener.accept());
+    let mut listener = bind(path.clone()).await.unwrap();
+    let (client, _accepted) = tokio::join!(UnixStream::connect(&path), listener.accept());
     client.unwrap();
-    accepted.unwrap();
     assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
-    file.remove();
+    drop(listener);
     assert!(!path.exists());
 
-    // A file that took the place of the socket is not ours to remove. The
-    // first one is kept, or the new one could get the same inode number.
-    let (_listener, file) = bind(path.clone()).await.unwrap();
+    // A file that took the place of the socket is not ours to remove.
+    let listener = bind(path.clone()).await.unwrap();
     std::fs::rename(&path, tmp.path().join("moved")).unwrap();
     std::fs::write(&path, "").unwrap();
-    file.remove();
+    drop(listener);
     assert!(path.exists());
 }
 
 #[test]
 fn the_socket_has_mode_0600_before_any_chmod() {
-    if !in_own_process("the_socket_has_mode_0600_before_any_chmod") {
+    if !in_own_process(module_path!(), "the_socket_has_mode_0600_before_any_chmod") {
         return;
     }
     // SAFETY: umask(2) cannot fail, and this process runs only this test.

@@ -83,17 +83,19 @@ install -m 0600 /dev/null /etc/all-smi/api-token
 openssl rand -hex 32 > /etc/all-smi/api-token
 ALL_SMI_API_AUTH_TOKEN_FILE=/etc/all-smi/api-token all-smi api
 
-curl -H "Authorization: Bearer $(cat /etc/all-smi/api-token)" http://localhost:9090/metrics
+# `printf` is built into the shell, so the token does not appear in the process list.
+printf 'Authorization: Bearer %s\n' "$(cat /etc/all-smi/api-token)" |
+  curl -H @- http://localhost:9090/metrics
 ```
 
 With a token configured, `/metrics`, `/snapshot`, and `/events` on the TCP listener answer `401 Unauthorized` with `WWW-Authenticate: Bearer` unless the request carries it. `/-/ready` needs no token.
 
 | Source | Notes |
 |--------|-------|
-| `ALL_SMI_API_AUTH_TOKEN_FILE`, or `[api] auth_token_file` | Used first. Whitespace around the token is ignored. On Unix the file must have no access for group and others (`chmod 600`) and belong to the account that all-smi runs as. It must be a regular file: symlinks, which Kubernetes uses for mounted secrets, are refused. On Windows the permissions are not checked. |
+| `ALL_SMI_API_AUTH_TOKEN_FILE`, or `[api] auth_token_file` | Used first. Whitespace around the token is ignored. On Unix the file must have no access for group and others (`chmod 600`) and belong to root or to the account that all-smi runs as. A symlink is followed, and the file it leads to is checked. A Kubernetes secret that is mounted readable for a group, for example through `fsGroup`, is refused: use the environment variable instead. On Windows the permissions are not checked. |
 | `ALL_SMI_API_AUTH_TOKEN` | The token itself. The programs that all-smi starts inherit it, so prefer the file. |
 
-There is no command-line option for the token, because other users can read command lines. The token is read once at startup, so restart all-smi to change it. A source that is set but unusable, for example an empty variable or a file that others can read, stops all-smi with an error instead of leaving the API open.
+There is no command-line option for the token, because other users can read command lines. The token is read once at startup, so restart all-smi to change it. A source that is set but unusable, for example an empty variable or a file that others can read, stops all-smi with an error instead of leaving the API open. The same goes for `auth_token` and `allowed_hosts` in the `[api]` section, which are not settings.
 
 The exporter does not support TLS, so the token and the metrics travel in cleartext. When clients are on other hosts, bind to `127.0.0.1` and put a reverse proxy that terminates TLS in front. all-smi logs a warning when a token is used on an address that is not loopback.
 
@@ -105,11 +107,17 @@ In Prometheus, set `authorization: { credentials_file: ... }` in the scrape conf
 
 `/-/ready` is exempt, because orchestrator probes send the address of the pod or host. Without the variable every host is accepted. An entry that is not a host stops all-smi with an error.
 
+### Unreadable config file
+
+If all-smi finds a config file but cannot read it, for example because it is a symlink or has no read permission, its settings are missing. `all-smi api` then exits with status 1 instead of answering the network without the restrictions that the file may contain. It still starts when it listens only on a loopback address or a Unix socket, or when a token is set through the environment.
+
 ### Connection limits
 
-- **Open connections.** At most 512 connections, over TCP and the Unix socket together, are open at the same time. Set `ALL_SMI_API_MAX_CONNECTIONS` to change that, or to `0` for no limit. Clients over the limit wait until a connection closes, and all-smi logs a warning the first time that happens. Each listener keeps one of these connections in reserve while it waits for a client, so with both listeners the smallest effective limit is 2.
+- **Open connections.** At most 512 connections, over TCP and the Unix socket together, are open at the same time. Set `ALL_SMI_API_MAX_CONNECTIONS` to change that, or to `0` for no limit. Clients over the limit wait until a connection closes, and all-smi logs a warning the first time that happens. When both listeners are used, 16 of the connections (half of them below a limit of 32) are reserved for the Unix socket, so that clients on the network cannot lock out local ones. Each listener needs at least one, so the smallest effective limit is then 2.
+- **Open files.** all-smi raises its soft limit on open files as far as the hard limit allows, and logs a warning when the connections still do not fit.
 - **Idle connections.** A client has 30 seconds to send the headers of a request. This also closes a keep-alive connection that is idle for 30 seconds, so a scraper with a longer interval reconnects for each scrape. `/events` streams are not affected.
-- **Not covered.** A client that stops reading a response keeps its connection open. Only the limit on open connections bounds that.
+- **Clients that stop reading.** A connection is closed when data for the client has been waiting for 30 seconds and the client took none of it.
+- **Not covered.** There is no limit per client. One client can hold many connections by sending a request on each of them every 30 seconds. Use a firewall or a reverse proxy where that matters.
 
 ## Readiness and the Startup Window
 
@@ -250,7 +258,7 @@ data: { … }
 |-----------|---------|---------|
 | `include` | `gpu,cpu,memory,chassis` | Same grammar as `/snapshot`. |
 | `throttle` | = collection interval | Minimum seconds between emitted events. Clamped to `>=` the collection interval. |
-| `heartbeat` | `30` | Keep-alive comment interval in seconds. |
+| `heartbeat` | `30` | Keep-alive comment interval in seconds, at most 60. |
 
 **Keep-alive and lag**
 

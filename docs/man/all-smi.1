@@ -1064,7 +1064,7 @@ Proxy for HTTP remote monitoring. It also applies to loopback addresses, and it 
 Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
 .TP
 .B ALL_SMI_API_AUTH_TOKEN_FILE
-File with the bearer token that TCP clients of \fBall\-smi api\fR must send (also \fBauth_token_file\fR in \fB[api]\fR). It must be a regular file, not a symlink, without access for group and others. An unusable file stops the server. The token travels unencrypted, so put a reverse proxy that terminates TLS in front for clients on other hosts.
+File with the bearer token that TCP clients of \fBall\-smi api\fR must send (also \fBauth_token_file\fR in \fB[api]\fR). It must belong to root or to the account that all\-smi runs as, without access for group and others. An unusable file stops the server. The token travels unencrypted, so put a reverse proxy that terminates TLS in front for clients on other hosts.
 .TP
 .B ALL_SMI_API_AUTH_TOKEN
 The bearer token itself, used when no token file is set. Programs that all\-smi starts inherit it, so prefer the file.
@@ -1073,7 +1073,7 @@ The bearer token itself, used when no token file is set. Programs that all\-smi 
 Comma-separated \fIhost\fR or \fIhost:port\fR values accepted in the Host header of TCP requests. Every host is accepted when unset.
 .TP
 .B ALL_SMI_API_MAX_CONNECTIONS
-Limit on open API connections (default: 512, 0 for no limit). Connections that send no request headers for 30 seconds are closed.
+Limit on open API connections (default: 512, 0 for no limit). When both listeners are used, 16 of them are reserved for the Unix socket. Connections that send no request headers, or take no data that is waiting for them, for 30 seconds are closed.
 .TP
 .B ALL_SMI_LOG_DIR
 Directory in which \fBall\-smi api\fR writes daily log files

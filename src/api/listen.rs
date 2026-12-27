@@ -15,10 +15,9 @@
 //! The listeners of `all-smi api`: binding them, and serving connections on
 //! them with bounded resources (issue #563).
 //!
-//! `axum::serve` arms no timer for reading a request head and accepts without
-//! a limit, so clients that connect and stay silent could use up the file
-//! descriptors that the collectors in this process need as well. [`serve`]
-//! replaces it.
+//! `axum::serve` sets no timeouts and accepts without a limit, so clients that
+//! connect and stay silent, or never read, could use up the file descriptors
+//! that the collectors in this process need as well. [`serve`] replaces it.
 
 use std::fmt::Debug;
 use std::future::Future;
@@ -33,14 +32,14 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
-#[cfg(unix)]
-use tokio::net::UnixListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::api::latch::Latch;
 use crate::api::shutdown::{mark_serving, serve_until};
+use crate::api::stall_timeout::StallTimeout;
 #[cfg(unix)]
-use crate::api::unix_socket::{self, SocketFile};
+use crate::api::unix_socket::{self, SocketListener};
+use crate::utils::fd_limit::{fits_nofile_limit, raise_nofile_soft_limit};
 
 /// Default cap on open connections. Above the 256 `/events` subscribers, and
 /// below the usual limit of 1024 file descriptors with room for the
@@ -53,12 +52,24 @@ const MAX_CONNECTIONS_ENV: &str = "ALL_SMI_API_MAX_CONNECTIONS";
 /// whenever it waits for one, so it also closes idle keep-alive connections.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a client may take none of the data that is waiting for it.
+const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Bytes buffered per connection and direction, which also bounds the size of
+/// a request head. hyper's default is about 400 KiB.
+const MAX_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Most connections set aside for the Unix socket when TCP is served as well.
+#[cfg(unix)]
+const UNIX_RESERVED_CONNECTIONS: usize = 16;
+
 /// Bounds on the connections of all listeners together.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConnLimits {
     /// 0 means no limit.
     pub max_connections: usize,
     pub header_read_timeout: Duration,
+    pub write_stall_timeout: Duration,
 }
 
 impl ConnLimits {
@@ -66,17 +77,43 @@ impl ConnLimits {
         Self {
             max_connections: limit_from_env(MAX_CONNECTIONS_ENV, DEFAULT_MAX_CONNECTIONS),
             header_read_timeout: HEADER_READ_TIMEOUT,
+            write_stall_timeout: WRITE_STALL_TIMEOUT,
         }
     }
 
-    /// The permits to share between `listeners` listeners. Each one holds a
-    /// permit while it waits for a client, so there have to be at least that
-    /// many, or one quiet listener would block the others.
-    fn permits(&self, listeners: usize) -> Option<Arc<Semaphore>> {
-        semaphore(match self.max_connections {
-            0 => 0,
-            max => max.max(listeners),
-        })
+    /// Raise the soft limit on open files, and warn when the connections and
+    /// the collectors do not fit in it even so.
+    pub(crate) fn fit_open_files(&self) {
+        let soft_limit = raise_nofile_soft_limit();
+        if let Some(warning) = self.open_files_warning(soft_limit) {
+            tracing::warn!("{warning}");
+        }
+    }
+
+    fn open_files_warning(&self, soft_limit: Option<u64>) -> Option<String> {
+        let max = self.max_connections;
+        let soft = soft_limit.filter(|_| !fits_nofile_limit(soft_limit, max))?;
+        Some(format!(
+            "{max} connections do not fit in the limit of {soft} open files, so that clients \
+             could keep the collectors from working. Raise the limit, or lower \
+             {MAX_CONNECTIONS_ENV}."
+        ))
+    }
+
+    /// Split the connections into one pool for TCP and one for the Unix
+    /// socket, so that clients on the network cannot lock out local ones. A
+    /// listener needs a permit to wait for a client at all, so each gets at
+    /// least one, also when the total is 1.
+    #[cfg(unix)]
+    fn pools(&self) -> [Option<Arc<Semaphore>>; 2] {
+        match self.max_connections {
+            0 => [None, None],
+            max => {
+                let unix = (max / 2).clamp(1, UNIX_RESERVED_CONNECTIONS);
+                let tcp = (max - unix).max(1);
+                [semaphore(tcp), semaphore(unix)]
+            }
+        }
     }
 }
 
@@ -134,7 +171,7 @@ impl Endpoints {
 pub(crate) struct Bound {
     tcp: Option<TcpListener>,
     #[cfg(unix)]
-    unix: Option<(UnixListener, SocketFile)>,
+    unix: Option<SocketListener>,
 }
 
 /// Bind each endpoint on its own, so that a problem with one leaves the other
@@ -184,7 +221,7 @@ async fn bind_tcp(address: SocketAddr) -> Option<TcpListener> {
 }
 
 #[cfg(unix)]
-async fn bind_unix(configured: &str) -> Option<(UnixListener, SocketFile)> {
+async fn bind_unix(configured: &str) -> Option<SocketListener> {
     let path = match unix_socket::resolve_path(configured) {
         Ok(path) => path,
         Err(e) => {
@@ -193,9 +230,9 @@ async fn bind_unix(configured: &str) -> Option<(UnixListener, SocketFile)> {
         }
     };
     match unix_socket::bind(path.clone()).await {
-        Ok((listener, file)) => {
+        Ok(listener) => {
             tracing::info!("API server listening on Unix socket: {}", path.display());
-            Some((listener, file))
+            Some(listener)
         }
         Err(e) => {
             report(&format!(
@@ -242,7 +279,7 @@ impl Bound {
     }
 
     /// Serve `tcp_app` and `unix_app` on their listeners until `shutdown`,
-    /// with a bounded drain, and remove the socket file.
+    /// with a bounded drain.
     pub(crate) async fn serve(
         self,
         tcp_app: Router,
@@ -251,13 +288,12 @@ impl Bound {
         shutdown: impl Future<Output = ()>,
     ) {
         #[cfg(unix)]
-        if let Some((unix, file)) = self.unix {
+        if let Some(unix) = self.unix {
             if let Some(tcp) = self.tcp {
                 serve_both((tcp, tcp_app), (unix, unix_app), limits, shutdown).await;
             } else {
                 serve_one("Unix socket", unix, unix_app, limits, shutdown).await;
             }
-            file.remove();
             return;
         }
         if let Some(tcp) = self.tcp {
@@ -277,7 +313,7 @@ pub(crate) async fn serve_one<L>(
     L: Listener,
     L::Addr: Debug,
 {
-    let permits = limits.permits(1);
+    let permits = semaphore(limits.max_connections);
     serve_until(shutdown, |stop| {
         serve(name, listener, app, stop, limits, permits)
     })
@@ -286,17 +322,20 @@ pub(crate) async fn serve_one<L>(
 
 /// Serve two listeners until `shutdown`. Both drain, within one limit.
 #[cfg(unix)]
-pub(crate) async fn serve_both(
+pub(crate) async fn serve_both<U>(
     (tcp, tcp_app): (TcpListener, Router),
-    (unix, unix_app): (UnixListener, Router),
+    (unix, unix_app): (U, Router),
     limits: ConnLimits,
     shutdown: impl Future<Output = ()>,
-) {
-    let permits = limits.permits(2);
+) where
+    U: Listener,
+    U::Addr: Debug,
+{
+    let [tcp_permits, unix_permits] = limits.pools();
     serve_until(shutdown, |stop| async move {
         tokio::join!(
-            serve("TCP", tcp, tcp_app, stop.clone(), limits, permits.clone()),
-            serve("Unix socket", unix, unix_app, stop, limits, permits),
+            serve("TCP", tcp, tcp_app, stop.clone(), limits, tcp_permits),
+            serve("Unix socket", unix, unix_app, stop, limits, unix_permits),
         );
     })
     .await;
@@ -321,6 +360,7 @@ async fn serve<L>(
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
+        .max_buf_size(MAX_BUFFER_BYTES)
         .header_read_timeout(limits.header_read_timeout);
     let graceful = GracefulShutdown::new();
     let mut limit_reported = false;
@@ -340,7 +380,8 @@ async fn serve<L>(
             next = next => next,
         };
         let service = TowerToHyperService::new(app.clone());
-        let connection = graceful.watch(builder.serve_connection(TokioIo::new(io), service));
+        let io = TokioIo::new(StallTimeout::new(io, limits.write_stall_timeout));
+        let connection = graceful.watch(builder.serve_connection(io, service));
         tokio::spawn(async move {
             // Also the normal end of a connection that timed out.
             if let Err(e) = connection.await {
@@ -349,7 +390,8 @@ async fn serve<L>(
             drop(permit);
         });
     }
-    // New clients get an error at once instead of waiting for the drain.
+    // New clients get an error at once instead of waiting for the drain, and
+    // the next server can take over the address.
     drop(listener);
     graceful.shutdown().await;
 }

@@ -652,6 +652,42 @@ fn an_invalid_bind_address_stops_all_smi() {
     }
 }
 
+/// These keys look like settings. Ignoring them would leave the API open to
+/// everyone although the file seems to restrict it.
+#[test]
+fn a_token_or_host_list_in_the_config_file_is_an_error() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let token = ["auth_token_file", "ALL_SMI_API_AUTH_TOKEN"].as_slice();
+    let hosts = ["ALL_SMI_API_ALLOWED_HOSTS"].as_slice();
+    for (config, named) in [
+        ("[api]\nauth_token = \"example-value\"\n", token),
+        ("[api]\nauth_token = 12345\n", token),
+        ("[api]\nallowed_hosts = [\"example-value\"]\n", hosts),
+        // Not even TOML, and the parser quotes the line it stops at.
+        ("[api]\nauth_token = example-value\n", &["line 2"]),
+    ] {
+        std::fs::write(&path, config).unwrap();
+        let validated = new_command(env!("CARGO_BIN_EXE_all-smi"))
+            .args(["config", "validate", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(validated.status.code(), Some(2), "{config}");
+        for error in [
+            config_file::load(Some(&path)).unwrap_err().to_string(),
+            String::from_utf8_lossy(&validated.stderr).into_owned(),
+        ] {
+            for name in named {
+                assert!(error.contains(name), "{error}");
+            }
+            assert!(!error.contains("example-value"), "{error}");
+            assert!(!error.contains("12345"), "{error}");
+        }
+    }
+}
+
 /// An empty path from the environment has to reach the API server, which
 /// refuses it. Dropping it here would start the server without a token.
 #[test]

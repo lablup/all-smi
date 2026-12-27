@@ -72,7 +72,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 | `process_scope` | string | `gpu` | `ALL_SMI_API_PROCESS_SCOPE` | Which processes to export when `processes` is on: `gpu` (processes that use an accelerator) or `all` (every process on the host, on readers that list them). See the [compatibility note](#process-export-compatibility). |
 | `process_command` | string | `full` | `ALL_SMI_API_PROCESS_COMMAND` | How much of each command line to export: `full`, `argv0` (the text up to the first whitespace), or `omit` (an empty string). |
 | `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds, 1 to 3600. |
-| `auth_token_file` | string | not set | `ALL_SMI_API_AUTH_TOKEN_FILE` | File with the [bearer token](../API.md#bearer-token) that TCP clients must send. On Unix it needs mode `0600` or stricter. A leading `~` is expanded. |
+| `auth_token_file` | string | not set | `ALL_SMI_API_AUTH_TOKEN_FILE` | File with the [bearer token](../API.md#bearer-token) that TCP clients must send. On Unix it needs mode `0600` or stricter and must belong to root or the account that all-smi runs as. A leading `~` is expanded. |
 
 These settings have an environment variable only:
 
@@ -86,6 +86,8 @@ These settings have an environment variable only:
 In all three sections, an `interval_secs` outside 1 to 3600 is moved to the nearest limit with a warning. On the command line it is an error.
 
 `ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600, environment only) sets how long one section of a collection cycle, such as the GPUs, may take before the API server continues without it. The default is 10 times the interval, at least 30 and at most 300 seconds. See [stalled collection](../API.md#stalled-collection).
+
+`auth_token` and `allowed_hosts` are not settings, and all-smi stops with an error when one of them is in the `[api]` section. If the config file exists but cannot be read, `all-smi api` [does not start](../API.md#unreadable-config-file) unless access is restricted in another way.
 
 An unknown `process_scope` or `process_command` value stops all-smi with an error, in the file and in the environment, instead of falling back to a default that may export more.
 

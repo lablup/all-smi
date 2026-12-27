@@ -35,7 +35,10 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use subtle::ConstantTimeEq;
 
+use crate::common::config_file::escape_printable;
 use crate::common::paths::expand_tilde;
+#[cfg(unix)]
+use crate::utils::path_trust::effective_uid;
 
 /// The token itself, for when no token file is configured.
 const TOKEN_ENV: &str = "ALL_SMI_API_AUTH_TOKEN";
@@ -93,8 +96,11 @@ impl Admission {
     ) -> Result<Self, String> {
         let token = if let Some(path) = token_file {
             let token = read_token_file(&expand_tilde(path))
-                .map_err(|e| format!("auth token file `{}`: {e}", path.escape_debug()))?;
-            tracing::info!("bearer token required on TCP, read from {path:?}");
+                .map_err(|e| format!("auth token file `{}`: {e}", escape_printable(path)))?;
+            tracing::info!(
+                "bearer token required on TCP, read from `{}`",
+                escape_printable(path)
+            );
             Some(token)
         } else if let Some(value) = token_env {
             let token = checked_token(value.as_encoded_bytes())
@@ -113,6 +119,9 @@ impl Admission {
             .map(|hosts| parse_allowed_hosts(&hosts))
             .transpose()
             .map_err(|e| format!("environment variable {ALLOWED_HOSTS_ENV}: {e}"))?;
+        if let Some(hosts) = &allowed_hosts {
+            tracing::info!("Host allowlist active on TCP, {} entries", hosts.len());
+        }
         Ok(Self {
             token,
             allowed_hosts,
@@ -211,27 +220,18 @@ fn checked_token(token: &[u8]) -> Result<Arc<[u8]>, String> {
 }
 
 /// Read a token file that only its owner can access. Everything is checked on
-/// the opened file, so replacing the path in between has no effect.
+/// the opened file, so replacing the path in between has no effect, and a
+/// symlink is as good as the file it leads to.
 fn read_token_file(path: &Path) -> Result<Arc<[u8]>, String> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // O_NONBLOCK: opening a FIFO would otherwise wait for a writer.
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        // Opening a FIFO would otherwise wait for a writer.
+        options.custom_flags(libc::O_NONBLOCK);
     }
-    #[cfg(not(unix))]
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("must be a regular file, not a symlink".to_string());
-    }
-    let file = options.open(path).map_err(|e| {
-        #[cfg(unix)]
-        if e.raw_os_error() == Some(libc::ELOOP) {
-            return "must be a regular file, not a symlink".to_string();
-        }
-        e.to_string()
-    })?;
+    let file = options.open(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("must be a regular file".to_string());
@@ -245,6 +245,7 @@ fn read_token_file(path: &Path) -> Result<Arc<[u8]>, String> {
                 "its mode {mode:04o} gives access to other users; use chmod 600"
             ));
         }
+        check_owner(metadata.uid(), effective_uid())?;
     }
     let mut contents = Vec::new();
     file.take(MAX_TOKEN_FILE_BYTES + 1)
@@ -254,6 +255,17 @@ fn read_token_file(path: &Path) -> Result<Arc<[u8]>, String> {
         return Err(format!("larger than {MAX_TOKEN_FILE_BYTES} bytes"));
     }
     checked_token(&contents)
+}
+
+/// Another owner could change the token, whatever the mode says.
+#[cfg(unix)]
+fn check_owner(owner: u32, euid: u32) -> Result<(), String> {
+    if owner == 0 || owner == euid {
+        return Ok(());
+    }
+    Err(format!(
+        "it belongs to uid {owner}, not to root or uid {euid}, which all-smi runs as"
+    ))
 }
 
 /// A host and an optional port, in a form that compares equal for every

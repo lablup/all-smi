@@ -125,13 +125,19 @@ mod token_file {
     }
 
     #[test]
-    fn a_symlink_or_a_special_file_is_refused() {
+    fn a_symlink_counts_as_its_target_and_a_special_file_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let target = write(&dir, "file-token", 0o600);
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(target, &link).unwrap();
-        let error = load_error(link.to_str(), None, None);
-        assert!(error.contains("not a symlink"), "{error}");
+        let link_to = |name: &str, mode| {
+            let link = dir.path().join(name);
+            std::os::unix::fs::symlink(write(&dir, "file-token", mode), &link).unwrap();
+            link
+        };
+        assert_eq!(
+            load_token(link_to("private", 0o600).to_str(), None).as_deref(),
+            Some("file-token")
+        );
+        let error = load_error(link_to("shared", 0o644).to_str(), None, None);
+        assert!(error.contains("mode 0644"), "{error}");
 
         // Must fail rather than wait for a writer.
         let fifo = dir.path().join("fifo");
@@ -140,6 +146,18 @@ mod token_file {
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let error = load_error(fifo.to_str(), None, None);
         assert!(error.contains("must be a regular file"), "{error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_file_belongs_to_root_or_to_this_user() {
+    assert_eq!(check_owner(1000, 1000), Ok(()));
+    assert_eq!(check_owner(0, 1000), Ok(()));
+    assert_eq!(check_owner(0, 0), Ok(()));
+    for euid in [1000, 0] {
+        let error = check_owner(1001, euid).unwrap_err();
+        assert!(error.contains("uid 1001"), "{error}");
     }
 }
 

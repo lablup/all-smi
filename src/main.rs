@@ -201,8 +201,9 @@ async fn run_command(cli: Cli, settings: Settings) {
     //   `Record` so the cooperative path wins.
     //
     // * `Api` owns its shutdown for the same reason. `run_api_mode`
-    //   waits for axum's graceful shutdown, then performs the final
-    //   energy-WAL flush and fsync and removes the Unix socket file.
+    //   waits until the listeners have stopped, which also removes the
+    //   Unix socket file, then performs the final energy-WAL flush and
+    //   fsync.
     //   The unconditional exit below won that race, so every SIGTERM
     //   dropped the last batch of accumulated Joules and left a stale
     //   socket behind. That is not an edge case for a service: SIGTERM
