@@ -19,6 +19,7 @@ pub mod constants;
 pub mod error_handling;
 pub mod json_parser;
 pub mod parsers;
+pub(crate) mod tool_path;
 pub mod validation;
 
 /* Re-exports for convenience (keep minimal to avoid unused-imports clippy errors) */

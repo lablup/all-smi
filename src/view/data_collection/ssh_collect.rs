@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 use super::ssh_host::{BusyGuard, HostSample, ProbeReport, SshShared, connecting_status};
 use crate::app_state::ConnectionStatus;
 use crate::device::GpuInfo;
-use crate::network::metrics_parser::MAX_DEVICES_PER_TYPE;
 use crate::network::nvidia_smi_shim::{NVIDIA_SMI_COMMAND, parse_nvidia_smi_csv};
 use crate::network::rocm_smi_shim::{ROCM_SMI_COMMAND, parse_rocm_smi_json};
 use crate::network::ssh_client::{
@@ -33,6 +32,7 @@ use crate::network::ssh_decision::{
 };
 use crate::network::ssh_target::SshTarget;
 use crate::network::ssh_transport::{SshFallbackPolicy, SshTransport};
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, sanitize_gpu, sanitize_rows};
 use crate::snapshot::options::Snapshot;
 
 const NATIVE_SNAPSHOT_CMD: &str = "all-smi snapshot --format json --include gpu,cpu,memory,chassis";
@@ -247,26 +247,27 @@ async fn exec_and_parse(
     }
 
     let hostname = target.hostname();
-    let gpus = match transport {
-        SshTransport::Native => parse_native_snapshot(&output, &host_id, hostname, &timestamp),
-        SshTransport::NvidiaSmi => {
-            parse_nvidia_smi_csv(&output.stdout, &host_id, hostname, &timestamp).map_err(|e| {
-                tracing::warn!(host = %hostname, error = %e, "nvidia-smi parse failure");
-                format!("nvidia-smi parse: {e}")
-            })
+    let log_truncation = |reported| {
+        // Once per session, not on every tick.
+        let logged = shared.with_host(&host_id, |h| std::mem::replace(&mut h.cap_logged, true));
+        if logged == Some(false) {
+            tracing::warn!(
+                host = %hostname,
+                reported,
+                cap = MAX_DEVICES_PER_TYPE,
+                "remote host reported too many devices, truncating"
+            );
         }
-        SshTransport::RocmSmi => {
-            parse_rocm_smi_json(&output.stdout, &host_id, hostname, &timestamp).map_err(|e| {
-                tracing::warn!(host = %hostname, error = %e, "rocm-smi parse failure");
-                format!("rocm-smi parse: {e}")
-            })
-        }
-        SshTransport::Unsupported => Ok(Vec::new()),
     };
-
-    match gpus {
-        Ok(mut gpus) => {
-            cap_devices(shared, &host_id, &mut gpus);
+    match parse_output(
+        transport,
+        &output,
+        &host_id,
+        hostname,
+        &timestamp,
+        log_truncation,
+    ) {
+        Ok(gpus) => {
             status.mark_success();
             (gpus, status)
         }
@@ -277,21 +278,38 @@ async fn exec_and_parse(
     }
 }
 
-/// Apply the device limit of the HTTP path, logged once per session.
-fn cap_devices(shared: &SshShared, host_id: &str, gpus: &mut Vec<GpuInfo>) {
-    if gpus.len() <= MAX_DEVICES_PER_TYPE {
-        return;
+/// Turn the output of one remote command into device rows that are bounded and
+/// safe to display, whichever transport produced it. `on_truncation` gets the
+/// reported number of devices when it is over the limit.
+fn parse_output(
+    transport: SshTransport,
+    output: &ExecOutput,
+    host_id: &str,
+    hostname: &str,
+    timestamp: &str,
+    on_truncation: impl FnOnce(usize),
+) -> Result<Vec<GpuInfo>, String> {
+    let mut gpus = match transport {
+        SshTransport::Native => parse_native_snapshot(output, host_id, hostname, timestamp),
+        SshTransport::NvidiaSmi => {
+            parse_nvidia_smi_csv(&output.stdout, host_id, hostname, timestamp).map_err(|e| {
+                tracing::warn!(host = %hostname, error = %e, "nvidia-smi parse failure");
+                format!("nvidia-smi parse: {e}")
+            })
+        }
+        SshTransport::RocmSmi => parse_rocm_smi_json(&output.stdout, host_id, hostname, timestamp)
+            .map_err(|e| {
+                tracing::warn!(host = %hostname, error = %e, "rocm-smi parse failure");
+                format!("rocm-smi parse: {e}")
+            }),
+        SshTransport::Unsupported => Ok(Vec::new()),
+    }?;
+
+    if gpus.len() > MAX_DEVICES_PER_TYPE {
+        on_truncation(gpus.len());
     }
-    let logged = shared.with_host(host_id, |h| std::mem::replace(&mut h.cap_logged, true));
-    if logged == Some(false) {
-        tracing::warn!(
-            host = %host_id,
-            reported = gpus.len(),
-            kept = MAX_DEVICES_PER_TYPE,
-            "too many devices reported over SSH; the rest is ignored"
-        );
-    }
-    gpus.truncate(MAX_DEVICES_PER_TYPE);
+    sanitize_rows(&mut gpus, MAX_DEVICES_PER_TYPE, sanitize_gpu);
+    Ok(gpus)
 }
 
 /// Parse the native `all-smi snapshot --format json` output. The
@@ -363,5 +381,64 @@ mod tests {
         assert!(out.ends_with('…'));
         // Make sure the truncated portion is valid UTF-8.
         assert!(out.is_char_boundary(out.len()));
+    }
+}
+
+/// Remote output is bounded and stripped of terminal controls (issue #564).
+#[cfg(test)]
+mod untrusted_output {
+    use super::*;
+    use crate::parsing::sanitize::is_terminal_unsafe;
+    use crate::snapshot::options::sanitize_tests::{TAINT, tainted_snapshot_json};
+
+    const ROWS: usize = MAX_DEVICES_PER_TYPE + 1;
+
+    fn check(transport: SshTransport, stdout: String) {
+        let output = ExecOutput {
+            stdout,
+            stderr: String::new(),
+            exit_status: Some(0),
+        };
+        let gpus = parse_output(transport, &output, "u@h:22", "h", "t", |_| {}).unwrap();
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE);
+        for gpu in gpus {
+            assert!(!gpu.detail.is_empty());
+            for s in [&gpu.name, &gpu.uuid, &gpu.instance]
+                .into_iter()
+                .chain(gpu.detail.keys())
+                .chain(gpu.detail.values())
+            {
+                assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_snapshot() {
+        let mut json = tainted_snapshot_json();
+        let gpu = json["gpus"][0].clone();
+        json["gpus"] = vec![gpu; ROWS].into();
+        check(SshTransport::Native, json.to_string());
+    }
+
+    #[test]
+    fn nvidia_smi() {
+        // The CSV is split into lines first, so a field cannot hold a break.
+        let csv: String = (0..ROWS)
+            .map(|i| format!("{i}, GPU\u{1b}-{i}, N\u{7}1, 1\u{1b}.0, 1, 1, 1, 1, 1, 1\n"))
+            .collect();
+        check(SshTransport::NvidiaSmi, csv);
+    }
+
+    #[test]
+    fn rocm_smi() {
+        let mut json = serde_json::json!({"system": {"Driver version": format!("6{TAINT}")}});
+        for i in 0..ROWS {
+            json[format!("card{i}")] = serde_json::json!({
+                "Card series": format!("Card{TAINT}"),
+                "Unique ID": format!("0x{i}{TAINT}"),
+            });
+        }
+        check(SshTransport::RocmSmi, json.to_string());
     }
 }

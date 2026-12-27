@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::device::common::tool_path::HL_SMI;
 use crate::utils::command::new_command;
 use std::io::BufRead;
 use std::io::BufReader;
@@ -78,7 +79,7 @@ impl ProcessManager {
         &self,
         command_rx: Receiver<ReaderCommand>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut cmd = new_command("hl-smi");
+        let mut cmd = new_command(HL_SMI.require()?);
 
         let args = self.config.get_hlsmi_args();
         cmd.args(&args)
@@ -261,7 +262,7 @@ impl ProcessManager {
             }
         }
 
-        let mut cmd = new_command("hl-smi");
+        let mut cmd = new_command(HL_SMI.require()?);
         let args = config.get_hlsmi_args();
         cmd.args(&args)
             .stdin(Stdio::null())

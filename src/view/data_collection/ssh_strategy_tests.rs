@@ -23,7 +23,6 @@ use super::*;
 use crate::app_state::ConnectionStatus;
 use crate::device::GpuInfo;
 use crate::network::host_backoff::BACKOFF_AFTER_FAILURES;
-use crate::network::metrics_parser::MAX_DEVICES_PER_TYPE;
 use crate::network::nvidia_smi_shim::parse_nvidia_smi_csv;
 use crate::network::ssh_client::{ConnectParams, DEFAULT_INACTIVITY, SshSession};
 use crate::network::ssh_host_key::PermissiveVerifier;
@@ -31,6 +30,7 @@ use crate::network::ssh_test_server::{
     AuthMode, ExecReply, TestIdentity, TestSshServer, loopback_target, wait_until,
 };
 use crate::network::ssh_transport::SshTransport;
+use crate::parsing::sanitize::MAX_DEVICES_PER_TYPE;
 use crate::snapshot::options::Snapshot;
 use crate::view::data_collection::ssh_collect::probe_transport;
 use crate::view::data_collection::ssh_host::SSH_PERMANENT_FAILURE_RETRY;

@@ -17,7 +17,7 @@ use url::Url;
 
 /// A syntactically invalid HTTP remote endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("invalid remote host `{value}`: {reason}")]
+#[error("invalid remote host {value:?}: {reason}")]
 pub struct HttpHostError {
     value: String,
     reason: String,

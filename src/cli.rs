@@ -528,7 +528,8 @@ pub struct RecordArgs {
     pub max_size: String,
 
     /// Maximum number of rotated segments to keep (including the active
-    /// one). Oldest segment is evicted when the limit is reached.
+    /// one). Oldest segment is evicted when the limit is reached. With 1,
+    /// the active file starts over at each rollover.
     #[arg(long, default_value_t = 10)]
     pub max_files: u32,
 

@@ -651,3 +651,53 @@ async fn full_tick_does_not_inflate_untracked_processes() {
         "full-tick reading {five_tick} is inflated against a one-second reading of {one_tick}"
     );
 }
+
+/// Process and storage strings come from other users on the host, so
+/// `update_state` cleans them before they reach the renderers (issue #564).
+#[tokio::test]
+async fn update_state_sanitizes_process_and_storage_strings() {
+    use crate::cli::ViewArgs;
+    use crate::parsing::sanitize::is_terminal_unsafe;
+    use crate::snapshot::options::sanitize_tests::tainted_snapshot_json;
+    use crate::ui::text::assert_only_renderer_escapes;
+    use crate::view::frame_renderer::FrameRenderer;
+    use crate::view::render_snapshot::{HeavyCache, RenderSnapshot};
+
+    let _serialize = TEST_LOCK.lock().await;
+    let tainted: crate::snapshot::Snapshot =
+        serde_json::from_value(tainted_snapshot_json()).unwrap();
+    let data = CollectionData {
+        process_info: tainted.processes.unwrap(),
+        storage_info: tainted.storage.unwrap(),
+        ..CollectionData::default()
+    };
+    assert!(data.process_info[0].command.contains('\n'));
+
+    let collector = LocalCollector::new();
+    *collector.initialized.lock().await = true;
+    let state = Arc::new(Mutex::new(AppState::new()));
+    collector
+        .update_state(state.clone(), data, &CollectionConfig::default())
+        .await;
+
+    let mut state = state.lock().await;
+    let process = &state.process_info[0];
+    let storage = &state.storage_info[0];
+    for s in [
+        &process.command,
+        &process.process_name,
+        &process.user,
+        &storage.mount_point,
+    ] {
+        assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+    }
+
+    state.is_local_mode = true;
+    let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+    let (frame, _) = FrameRenderer::render_main(&snapshot, &ViewArgs::empty(), 200, 60, None);
+    assert!(
+        frame.contains("worker"),
+        "the process row must be on screen"
+    );
+    assert_only_renderer_escapes(&frame);
+}

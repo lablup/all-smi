@@ -4,17 +4,30 @@
 
 ## Unreleased
 
+- Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
+- Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
+- Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
+- `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
+- A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
+- EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
 - `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
 - Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
 - `known_hosts` host names now match without regard to case, `--ssh-known-hosts` expands a leading `~`, and a dangling symlink at that path is refused on every platform (#561).
+- Fixed `all-smi record --max-files 1` exiting with "File exists" at the first rollover. The active file is now removed and started again (#569).
+- `record` now flushes its output about every 5 seconds, so a killed recorder loses seconds of frames instead of everything still in its buffers (#569).
+- `view --replay` now plays a `.zst` or `.gz` recording that was cut off by a crash up to its last complete frame and then says that it is cut off, instead of ending with a read error. A file without any frame or header is refused with an error, also when it is not compressed (#569).
+- Terminal control characters, bidirectional overrides, and invisible format characters are now removed from process command lines, mount points, SSH device rows, replayed recordings, and scraped labels before the TUI shows them. Command lines are cut at 4096 bytes and other strings at 1024 (#564).
+- `view --ssh` keeps at most 256 devices per host and reads non-finite and negative numbers from `nvidia-smi` and `rocm-smi` as missing (#564).
+- `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
 - `view --ssh` no longer waits for the slowest host before it updates. Each update takes at most 4 seconds and shows the latest result of every host, and a slow host keeps connecting in the background (#565).
 - `--ssh-timeout-secs` now also covers SSH authentication. A server that stalled there held the attempt for 60 seconds or longer (#565).
 - `view --ssh` now backs off from failing hosts, from 2 seconds up to 60 seconds. After a rejected login, a rejected host key, or a missing private key it waits at least 5 minutes, instead of sending a login attempt on every update (#565).
 - `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone (#565).
 - The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
-- `view --ssh` keeps at most 256 devices per host, as the HTTP view does, and `--ssh-hostfile` is never read past its 10 MiB limit (#565).
+- `--ssh-hostfile` is never read past its 10 MiB limit (#565).
 
 ## v0.31.3 (2026/12/27)
 

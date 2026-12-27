@@ -35,6 +35,7 @@
 use std::collections::HashMap;
 
 use crate::device::GpuInfo;
+use crate::parsing::sanitize::MAX_DEVICES_PER_TYPE;
 
 /// The exact `nvidia-smi` command string the SSH transport should
 /// execute on a remote host. Kept as a single `&'static str` so the
@@ -89,6 +90,10 @@ pub fn parse_nvidia_smi_csv(
     let mut last_error: Option<NvidiaSmiParseError> = None;
 
     for raw_line in csv.lines() {
+        // One row over the cap is enough for the caller to notice and cut.
+        if out.len() > MAX_DEVICES_PER_TYPE {
+            break;
+        }
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
@@ -214,11 +219,13 @@ fn is_missing(s: &str) -> bool {
     )
 }
 
+/// Non-finite and negative values are treated as missing: no queried field
+/// can legitimately hold one, and they would spread into totals and gauges.
 fn parse_f64(s: &str) -> Option<f64> {
     if is_missing(s) {
         return None;
     }
-    s.parse::<f64>().ok()
+    s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 #[cfg(test)]
@@ -387,5 +394,28 @@ mod tests {
         assert!(NVIDIA_SMI_COMMAND.contains("utilization.gpu,memory.used,memory.total"));
         assert!(NVIDIA_SMI_COMMAND.contains("temperature.gpu,clocks.current.graphics,power.draw"));
         assert!(NVIDIA_SMI_COMMAND.contains("--format=csv,noheader,nounits"));
+    }
+
+    #[test]
+    fn stops_reading_rows_past_the_device_cap() {
+        let csv = "0, GPU-a, N1, 1.0, 1, 1, 1, 1, 1, 1\n".repeat(MAX_DEVICES_PER_TYPE * 4);
+        let gpus = parse_nvidia_smi_csv(&csv, "u@h", "h", "t").unwrap();
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE + 1);
+    }
+
+    #[test]
+    fn non_finite_and_negative_numbers_become_zero() {
+        for bad in ["nan", "inf", "-inf", "infinity", "1e999", "-5"] {
+            let csv = format!("0, GPU-a, N1, 1.0, {bad}, {bad}, {bad}, {bad}, {bad}, {bad}\n");
+            let gpu = parse_nvidia_smi_csv(&csv, "u@h", "h", "t")
+                .unwrap()
+                .remove(0);
+            assert_eq!(gpu.utilization, 0.0, "{bad}");
+            assert_eq!(gpu.used_memory, 0, "{bad}");
+            assert_eq!(gpu.total_memory, 0, "{bad}");
+            assert_eq!(gpu.temperature, 0, "{bad}");
+            assert_eq!(gpu.frequency, 0, "{bad}");
+            assert_eq!(gpu.power_consumption, 0.0, "{bad}");
+        }
     }
 }

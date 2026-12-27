@@ -21,6 +21,8 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use crate::parsing::sanitize::is_terminal_unsafe;
+
 /// Default SSH port applied when the operator omits an explicit `:port`
 /// suffix in `--ssh user@host` or the hostfile.
 pub const DEFAULT_SSH_PORT: u16 = 22;
@@ -35,18 +37,25 @@ pub const MAX_HOSTFILE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_HOSTFILE_ENTRIES: usize = 1000;
 
 /// Errors emitted by [`parse_ssh_target`] and [`parse_hostfile`].
+///
+/// Parts of the input are printed with `{:?}` so that a message never repeats
+/// a control character it is complaining about.
 #[derive(Debug, thiserror::Error)]
 pub enum SshTargetError {
-    #[error("invalid SSH target `{0}`: missing `user@`")]
+    #[error("invalid SSH target {0:?}: missing `user@`")]
     MissingUser(String),
-    #[error("invalid SSH target `{0}`: missing host after `user@`")]
+    #[error("invalid SSH target {0:?}: missing host after `user@`")]
     MissingHost(String),
     #[error(
-        "invalid SSH target `{input}`: host `{host}` contains unsupported characters \
+        "invalid SSH target {input:?}: host {host:?} contains unsupported characters \
          (allowed: letters, digits, `-`, `.`, `:`, `_`)"
     )]
     InvalidHostChars { input: String, host: String },
-    #[error("invalid SSH target `{input}`: port `{port}` is not a valid u16")]
+    #[error(
+        "invalid SSH target {input:?}: user {user:?} contains whitespace or control characters"
+    )]
+    InvalidUserChars { input: String, user: String },
+    #[error("invalid SSH target {input:?}: port {port:?} is not a valid u16")]
     InvalidPort { input: String, port: String },
     #[error("hostfile I/O error at {path}: {source}")]
     Io {
@@ -121,6 +130,16 @@ pub fn parse_ssh_target(raw: &str) -> Result<SshTarget, SshTargetError> {
     let user = input[..at].to_string();
     if user.is_empty() {
         return Err(SshTargetError::MissingUser(input.to_string()));
+    }
+    // The user becomes part of the tab label through `host_id()`.
+    if user
+        .chars()
+        .any(|c| c.is_whitespace() || is_terminal_unsafe(c))
+    {
+        return Err(SshTargetError::InvalidUserChars {
+            input: input.to_string(),
+            user,
+        });
     }
     let rest = &input[at + 1..];
     if rest.is_empty() {
@@ -483,5 +502,38 @@ mod tests {
             .map(SshTarget::host_id)
             .collect();
         assert_eq!(ids, ["admin@dgx-01:22", "admin@dgx-02:2222"]);
+    }
+
+    #[test]
+    fn rejects_user_with_control_characters_or_whitespace() {
+        for user in ["a\u{1b}b", "a\u{7}", "a\u{202e}b", "a b", "a\tb"] {
+            let e = parse_ssh_target(&format!("{user}@host")).unwrap_err();
+            assert!(
+                matches!(&e, SshTargetError::InvalidUserChars { user: u, .. } if u == user),
+                "{user:?}: {e:?}"
+            );
+        }
+        assert_eq!(
+            parse_ssh_target("svc.gpu_1-x@host").unwrap().user,
+            "svc.gpu_1-x"
+        );
+        assert_eq!(parse_ssh_target("관리자@host").unwrap().user, "관리자");
+    }
+
+    #[test]
+    fn error_messages_do_not_repeat_control_characters() {
+        for input in [
+            "no-user\u{1b}",
+            "@host\u{1b}",
+            "a\u{1b}b@host",
+            "user@ho\u{1b}st",
+            "user@[::1\u{1b}",
+            "user@[::1\u{1b}]",
+            "user@host:2\u{1b}2",
+            "user@[::1]:2\u{1b}2",
+        ] {
+            let message = parse_ssh_target(input).unwrap_err().to_string();
+            assert!(!message.chars().any(is_terminal_unsafe), "{message:?}");
+        }
     }
 }

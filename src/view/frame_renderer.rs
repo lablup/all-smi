@@ -30,7 +30,6 @@ use crossterm::{
 use crate::app_state::ConnectionStatus;
 use crate::cli::ViewArgs;
 use crate::device::ProcessInfo;
-use crate::parsing::common::strip_control_chars;
 use crate::ui::activity_panel;
 use crate::ui::buffer::BufferWriter;
 use crate::ui::dashboard::{draw_dashboard_items, draw_system_view};
@@ -723,10 +722,10 @@ impl FrameRenderer {
             "CONNECTION LOST"
         };
         let node = format!("Node: {hostname}");
-        // An error can quote the remote command's stderr.
+        // `mark_failure` has made the text safe to print.
         let cause: Vec<char> = ssh_status
             .and_then(|s| s.last_error.as_deref())
-            .map(|e| strip_control_chars(e).chars().collect())
+            .map(|e| e.chars().collect())
             .unwrap_or_default();
         let cause: Vec<String> = cause
             .chunks(inner_width.max(1))
