@@ -155,3 +155,9 @@ disabled:
 - **Replay — hosts list cap.** A replay header advertising more than 1024 host
   entries is truncated to 1024 at parse time so the TUI tab row cannot be
   overwhelmed by a hostile recording.
+- **Replay: row caps.** Each frame keeps at most 50,000 processes and 65,536
+  rows of each other type.
+- **Replay: text cleanup.** Terminal control characters, bidirectional
+  overrides, and zero-width characters are removed from recorded strings (tabs
+  and line breaks become spaces). Command lines are cut at 4096 bytes and other
+  strings at 1024. The recording itself is not changed.

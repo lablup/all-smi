@@ -139,6 +139,28 @@ impl CoreLayout {
         layout
     }
 
+    /// Build the layout from in-process sysctl readers.
+    ///
+    /// The name keys are absent on M1-M3 with an older macOS; a key the
+    /// kernel does not publish is left out, as `sysctl` itself would do.
+    pub fn from_sysctl(
+        read_string: impl Fn(&str) -> Option<String>,
+        read_u64: impl Fn(&str) -> Option<u64>,
+    ) -> Self {
+        let mut lines = String::new();
+        for level in 0..2 {
+            let name_key = format!("hw.perflevel{level}.name");
+            if let Some(name) = read_string(&name_key) {
+                lines.push_str(&format!("{name_key}: {name}\n"));
+            }
+            let count_key = format!("hw.perflevel{level}.physicalcpu");
+            if let Some(count) = read_u64(&count_key) {
+                lines.push_str(&format!("{count_key}: {count}\n"));
+            }
+        }
+        Self::from_sysctl_output(&lines)
+    }
+
     fn set(&mut self, index: usize, level: u32, count: u32) {
         self.levels[index] = Some(level);
         self.counts[index] = count;
@@ -278,6 +300,31 @@ mod tests {
         assert!(!layout.has(CoreType::Standard));
         assert_eq!(layout.count(CoreType::Performance), 8);
         assert_eq!(layout.count(CoreType::Standard), 0);
+    }
+
+    #[test]
+    fn in_process_values_give_the_same_layout_as_sysctl_output() {
+        let counts = |key: &str| match key {
+            "hw.perflevel0.physicalcpu" => Some(4),
+            "hw.perflevel1.physicalcpu" => Some(6),
+            _ => None,
+        };
+        let names = |key: &str| match key {
+            "hw.perflevel0.name" => Some("Super".to_string()),
+            "hw.perflevel1.name" => Some("Efficiency".to_string()),
+            _ => None,
+        };
+        let named = CoreLayout::from_sysctl(names, counts);
+        assert_eq!(named.super_cores(), 4);
+        assert_eq!(named.efficiency_cores(), 6);
+
+        // Older macOS publishes no names: P-cluster, then E-cluster.
+        let unnamed = CoreLayout::from_sysctl(|_| None, counts);
+        assert_eq!(unnamed.performance_cores(), 4);
+        assert_eq!(unnamed.efficiency_cores(), 6);
+
+        let absent = CoreLayout::from_sysctl(|_| None, |_| None);
+        assert_eq!(absent.total_cores(), 0);
     }
 
     #[test]

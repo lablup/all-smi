@@ -139,9 +139,16 @@ pub mod scm;
 #[cfg(windows)]
 pub mod scm_backend;
 #[cfg(windows)]
+pub mod scm_dirs;
+#[cfg(windows)]
 pub mod scm_host;
 #[cfg(windows)]
 pub mod scm_log;
+// Same split again: the pure half of `win_acl` is tested everywhere, its
+// `sys` submodule exists only on Windows (issue #567).
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod win_acl;
 
 /// The service identifier every backend is named after: the systemd
 /// unit name minus its suffix, the trailing component of the launchd

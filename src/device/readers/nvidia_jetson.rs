@@ -14,7 +14,8 @@
 
 use crate::device::GpuReader;
 use crate::device::common::command_executor::CommandOutput;
-use crate::device::common::{execute_command_default, parse_csv_line};
+use crate::device::common::parse_csv_line;
+use crate::device::common::tool_path::NVIDIA_SMI;
 use crate::device::process_list::{get_all_processes, merge_gpu_processes};
 use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo, RetryGate};
 use crate::device::readers::nvidia::read_meminfo_memory;
@@ -99,7 +100,7 @@ impl NvidiaJetsonGpuReader {
             let mut builder = DetailBuilder::new();
 
             // Try to get CUDA version from nvidia-smi if available
-            if let Ok(output) = execute_command_default("nvidia-smi", &[])
+            if let Ok(output) = NVIDIA_SMI.execute(&[])
                 && output.status == 0
             {
                 // Parse CUDA version from header
@@ -271,14 +272,12 @@ impl GpuReader for NvidiaJetsonGpuReader {
 
 /// `nvidia-smi --query-compute-apps`, available on newer Jetson models only.
 fn run_compute_apps_query() -> Option<CommandOutput> {
-    execute_command_default(
-        "nvidia-smi",
-        &[
+    NVIDIA_SMI
+        .execute(&[
             "--query-compute-apps=pid,used_memory",
             "--format=csv,noheader,nounits",
-        ],
-    )
-    .ok()
+        ])
+        .ok()
 }
 
 /// Get GPU processes for Jetson.

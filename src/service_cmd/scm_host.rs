@@ -44,9 +44,11 @@
 #![warn(dead_code)]
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState,
     ServiceStatus as ScmStatus, ServiceType,
@@ -55,6 +57,7 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 
 use super::scm_backend::{describe, raw_code};
+use super::win_acl::{self, Policy, confine_wal_path, verify_trusted};
 use super::{EXIT_ERROR, EXIT_OK, SERVICE_NAME, scm, scm_log};
 use crate::api::shutdown as api_shutdown;
 use crate::cli::ApiArgs;
@@ -156,7 +159,8 @@ fn run_service(log_dir: &Result<std::path::PathBuf, String>) -> Result<(), Strin
         Err(e) => eprintln!("warning: {e}"),
     }
 
-    let settings = load_settings()?;
+    let mut settings = load_settings()?;
+    confine_wal(&mut settings);
     let args = api_args(&settings);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -244,22 +248,96 @@ fn report(
 /// `%PROGRAMDATA%\all-smi\config.toml` is the one that matters here:
 /// LocalSystem's `%APPDATA%` resolves into the systemprofile directory,
 /// which no operator will ever edit.
+///
+/// A file that another account owns or can change, or that sits in such a
+/// directory, is skipped rather than fatal: whoever put it there must not
+/// be able to configure the service, nor to stop it.
 fn load_settings() -> Result<Settings, String> {
-    let outcome = config_file::load(None).map_err(|e| format!("configuration error: {e}"))?;
+    let outcome = config_file::load_with(None, &|path| {
+        path.parent().map_or(Ok(()), verify_trusted)?;
+        win_acl::verify(path, &Policy::file(None)).map_err(|refusal| refusal.to_string())?;
+        // An editor or a scanner may hold the file for a moment. Whatever
+        // is still wrong afterwards is reported by the load itself.
+        let _ = retry_while_in_use(|| std::fs::File::open(path));
+        Ok(())
+    })
+    .map_err(|e| format!("configuration error: {e}"))?;
+    // These already start with `config:`. A file that exists but is not
+    // used is an error, because the operator expects its settings.
     for w in &outcome.warnings {
-        tracing::warn!("config: {w}");
+        if w.starts_with(config_file::IGNORED_CANDIDATE_PREFIX)
+            || w.starts_with(config_file::UNREADABLE_PREFIX)
+        {
+            tracing::error!("{w}");
+        } else {
+            tracing::warn!("{w}");
+        }
     }
     for k in &outcome.settings.unknown_keys {
         tracing::warn!("config: unknown key `{k}` (forward-compatible, preserved)");
     }
-    match crate::common::paths::discover_existing_config() {
+    match &outcome.settings.source_path {
         Some(path) => tracing::info!("config: loaded {}", path.display()),
         None => tracing::info!(
-            "config: no file found in the search path; using compiled defaults plus environment \
+            "config: no usable file in the search path; using compiled defaults plus environment \
              overrides"
         ),
     }
     Ok(outcome.settings)
+}
+
+/// Repeat `attempt` for about two seconds while another process has the
+/// file open exclusively.
+fn retry_while_in_use<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const PAUSE: Duration = Duration::from_millis(100);
+    const RETRIES: u32 = 20;
+    for _ in 0..RETRIES {
+        match attempt() {
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {
+                std::thread::sleep(PAUSE);
+            }
+            other => return other,
+        }
+    }
+    attempt()
+}
+
+/// Keep the energy WAL out of places another account can write to. The
+/// service's own account may have access, since it writes the file.
+fn confine_wal(settings: &mut Settings) {
+    let Some(configured) = settings.energy.wal_path.take() else {
+        return;
+    };
+    let own_sid = win_acl::process_account_sid()
+        .inspect_err(|e| tracing::error!("could not determine the service account: {e}"))
+        .ok();
+    let own_sid = own_sid.as_deref();
+    let check = |path: &Path, policy: Policy| {
+        win_acl::verify(path, &policy)
+            .inspect_err(|r| tracing::error!("config: energy.wal_path: {}", r.problem))
+            .is_ok()
+    };
+    settings.energy.wal_path = confine_wal_path(
+        Some(configured.clone()),
+        |dir| check(dir, Policy::strict(own_sid)),
+        |file| !exists(file) || check(file, Policy::file(own_sid)),
+    );
+    if settings.energy.wal_path.is_none() {
+        tracing::error!(
+            "config: ignoring energy.wal_path {configured}: its directory must exist, be owned by \
+             the system or Administrators, and not be writable by other accounts, and an existing \
+             file must not be writable by them either; using the service account's cache directory"
+        );
+    }
+}
+
+/// Whether the name is taken, even by a link that leads nowhere. An answer
+/// that cannot be had counts as yes, so the check runs and reports why.
+fn exists(path: &Path) -> bool {
+    !matches!(
+        std::fs::symlink_metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 /// Build the API arguments from configuration alone.

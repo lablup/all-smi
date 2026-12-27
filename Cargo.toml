@@ -97,9 +97,15 @@ libloading = "0.9"
 windows = { version = "0.101", features = [
     # D3DKMT adapter queries for the RTX Spark N1X DLA engine clock (#461).
     "Wdk_Graphics_Direct3D",
+    # Virtual service account SIDs (`NT SERVICE\\name`), issue #567.
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    # Owner and DACL of the service data directory (issue #567).
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Performance",
     "Win32_System_Memory",
     "Win32_System_Registry",

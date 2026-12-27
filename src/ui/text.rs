@@ -269,9 +269,90 @@ pub fn marquee_offset(frame_counter: u64, text_len: usize) -> usize {
     (step % (text_len as u64 + 3)) as usize
 }
 
+/// Assert that a rendered frame holds no control character or escape sequence
+/// other than the kinds the renderers emit themselves.
+///
+/// Allowed are CR, LF, and an ESC that starts a CSI sequence ending in a final
+/// byte crossterm uses for colour, cursor movement, or clearing. Everything
+/// else that [`is_terminal_unsafe`] covers fails. An injected sequence of an
+/// allowed kind looks the same as a renderer's own, so a test should inject
+/// something else (a bare ESC, BEL) to detect a leak.
+///
+/// [`is_terminal_unsafe`]: crate::parsing::sanitize::is_terminal_unsafe
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn assert_only_renderer_escapes(frame: &str) {
+    let mut rest = frame.char_indices();
+    while let Some((at, c)) = rest.next() {
+        if c == '\x1b' {
+            let body = &frame[at + 1..];
+            let is_final = |c: char| ('@'..='~').contains(&c);
+            let end = body
+                .strip_prefix('[')
+                .and_then(|params| params.find(|c: char| !matches!(c, '0'..='9' | ';' | '?')))
+                .map(|len| len + 1);
+            let final_byte = end.and_then(|end| body[end..].chars().next());
+            assert!(
+                final_byte.is_some_and(|c| is_final(c) && "mABCDEFGHJKdhl".contains(c)),
+                "escape at byte {at} was not emitted by a renderer: {:?}",
+                body.chars().take(16).collect::<String>()
+            );
+            // Skip the sequence, which is ASCII: `[`, parameters, final byte.
+            for _ in 0..=end.unwrap_or(0) {
+                rest.next();
+            }
+        } else if c != '\r' && c != '\n' {
+            assert!(
+                !crate::parsing::sanitize::is_terminal_unsafe(c),
+                "unsafe character {c:?} at byte {at}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // -----------------------------------------------------------------------
+    // assert_only_renderer_escapes: the helper itself
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn renderer_escape_check_accepts_renderer_output() {
+        let mut frame = Vec::new();
+        print_colored_text(&mut frame, "가 text", Color::Red, Some(Color::Blue), None);
+        queue!(
+            frame,
+            Print("\r\n"),
+            crossterm::cursor::MoveTo(3, 4),
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::UntilNewLine)
+        )
+        .unwrap();
+        assert_only_renderer_escapes(std::str::from_utf8(&frame).unwrap());
+    }
+
+    #[test]
+    fn renderer_escape_check_rejects_everything_else() {
+        for frame in [
+            "\x1b",
+            "\x1b[",
+            "\x1b[3",
+            "\x1b]x",
+            "\x1bc",
+            "\x1b[1q",
+            "\x1b[1\x1b[0m",
+            "a\x07",
+            "a\tb",
+            "a\u{9b}",
+            "a\u{202e}",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| assert_only_renderer_escapes(frame)).is_err(),
+                "{frame:?} was accepted"
+            );
+        }
+    }
 
     // -----------------------------------------------------------------------
     // truncate_to_width: correctness and allocation behavior

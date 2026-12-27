@@ -124,6 +124,10 @@ Security notes:
   `~/.bashrc`). If persistence fails, accepted keys are kept in an
   in-process cache so a subsequent connection in the same run can still
   detect a key change.
+- Device rows from a remote host are limited to 256, and terminal control
+  characters are removed from their text before it is displayed.
+- A target whose user part contains whitespace or control characters is
+  rejected.
 
 ### Host key verification
 

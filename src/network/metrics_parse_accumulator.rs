@@ -22,6 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::device::{CpuInfo, GpuInfo, MemoryInfo};
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, MAX_PROCESS_ROWS};
 use crate::storage::info::StorageInfo;
 
 use super::super::chassis_metrics_parser::ChassisParseState;
@@ -30,14 +31,6 @@ use super::{
     CpuTierParseState, MetricsParser, MigParseState, ParsedMetrics, ParsedProcessRow,
     ParsedRemoteMetrics, VgpuParseState,
 };
-
-/// Limit the maximum size of HashMaps to prevent memory exhaustion
-const MAX_DEVICES_PER_TYPE: usize = 256;
-
-/// Cap process rows to keep a pathological scrape from turning into an OOM:
-/// 50 k rows is two orders of magnitude beyond any realistic node (the
-/// issue #189 target is 100 nodes x 50 procs = 5 k).
-const MAX_PROCESS_ROWS: usize = 50_000;
 
 /// Longest metric name (without the `all_smi_` prefix) accepted, in bytes.
 pub(crate) const MAX_METRIC_NAME_BYTES: usize = 256;

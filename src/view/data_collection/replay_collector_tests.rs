@@ -28,7 +28,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{ReplayDriver, initial_replay_state};
+use super::{MAX_HEADER_HOSTS, ReplayDriver, initial_replay_state};
 use crate::app_state::AppState;
 
 const TICK: Duration = Duration::from_millis(50);
@@ -127,6 +127,52 @@ async fn playback_loops_at_the_end_when_asked_to() {
     assert!(!state.replay.as_ref().unwrap().paused);
 }
 
+/// A recording whose strings hold control characters is clean in the state,
+/// and no tab renders an escape the renderers did not emit (issue #564).
+#[tokio::test(start_paused = true)]
+async fn recorded_strings_reach_the_terminal_without_control_characters() {
+    use crate::cli::ViewArgs;
+    use crate::parsing::sanitize::is_terminal_unsafe;
+    use crate::snapshot::options::sanitize_tests::{TAINT, tainted_snapshot_json};
+    use crate::ui::text::assert_only_renderer_escapes;
+    use crate::view::frame_renderer::FrameRenderer;
+    use crate::view::render_snapshot::{HeavyCache, RenderSnapshot};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tainted.ndjson");
+    let header =
+        serde_json::json!({"schema": 1, "header": true, "hosts": [format!("node{TAINT}")]});
+    std::fs::write(&path, format!("{header}\n{}\n", tainted_snapshot_json())).unwrap();
+
+    let mut app = AppState::new();
+    app.is_local_mode = false;
+    app.replay = Some(initial_replay_state(1.0, false));
+    let state = Arc::new(Mutex::new(app));
+    let mut driver = ReplayDriver::open(path).unwrap();
+    assert_eq!(driver.total_hosts(), ["node "]);
+    driver.tick(state.clone()).await.unwrap();
+
+    let mut state = state.lock().await;
+    assert_eq!(state.tabs, ["All", "Users", "Topology", "node "]);
+    let gpu = &state.gpu_info[0];
+    let process = &state.process_info[0];
+    for s in [&gpu.host_id, &gpu.name, &process.command, &process.user] {
+        assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+    }
+
+    let args = ViewArgs {
+        replay: Some("tainted.ndjson".into()),
+        ..ViewArgs::empty()
+    };
+    for tab in 0..state.tabs.len() {
+        state.current_tab = tab;
+        state.mark_data_changed();
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let (frame, _) = FrameRenderer::render_main(&snapshot, &args, 200, 60, None);
+        assert_only_renderer_escapes(&frame);
+    }
+}
+
 /// A recording whose recorder was killed ends like any other, and the
 /// operator is told that it is incomplete.
 #[tokio::test(start_paused = true)]
@@ -159,4 +205,27 @@ async fn the_end_of_a_cut_off_recording_is_reported() {
         let message = state.notifications.get_current_message();
         assert_eq!(message.is_some_and(|m| m.contains("cut off")), reported);
     }
+}
+
+/// Device rows can name more hosts than a header may list.
+#[tokio::test(start_paused = true)]
+async fn tabs_from_frame_hosts_are_capped() {
+    let mut frame = crate::snapshot::options::sanitize_tests::populated_snapshot();
+    let gpu = frame.gpus.as_ref().unwrap()[0].clone();
+    let rows = (0..MAX_HEADER_HOSTS + 5).map(|i| {
+        let mut gpu = gpu.clone();
+        gpu.host_id = format!("node{i}");
+        gpu
+    });
+    frame.gpus = Some(rows.collect());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hosts.ndjson");
+    std::fs::write(&path, serde_json::to_string(&frame).unwrap()).unwrap();
+
+    let mut app = AppState::new();
+    app.replay = Some(initial_replay_state(1.0, false));
+    let state = Arc::new(Mutex::new(app));
+    let mut driver = ReplayDriver::open(path).unwrap();
+    driver.tick(state.clone()).await.unwrap();
+    assert_eq!(state.lock().await.tabs.len(), 3 + MAX_HEADER_HOSTS);
 }

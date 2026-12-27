@@ -157,7 +157,42 @@ interval_secs = 3
 
 Restart the service after editing it. Environment variables such as `RUST_LOG` are set for the service through its registry key, in the `Environment` value (type `REG_MULTI_SZ`) under `HKLM\SYSTEM\CurrentControlSet\Services\all-smi`.
 
-**Logs.** stdout is void under the SCM, so the service writes to `%PROGRAMDATA%\all-smi\logs\all-smi.<date>.log`, rotated daily and pruned to the last 14 files. The default level is `info`; raise it with `RUST_LOG` through the registry value above.
+**Data directory permissions.** `service install` gives `%PROGRAMDATA%\all-smi` and its `logs` subdirectory their own permissions instead of inheriting those of `%PROGRAMDATA%`. Both are owned by Administrators.
+
+| Directory | SYSTEM, Administrators | Users | `--service-user` account |
+|---|---|---|---|
+| `all-smi` | full control | read | read |
+| `all-smi\logs` | full control | no access | modify |
+
+- `install` takes over an existing directory only when it is owned by the system or Administrators, is not a junction or symbolic link, and no other account can change its permissions. Otherwise it names the directory, exits `1`, and registers nothing.
+- The service uses `config.toml` only when the file and its directory are owned by the system or Administrators and no other account can write to them. The file must also have no additional hard links. Otherwise the service logs an error and starts with the defaults and environment overrides. A file moved in from your own profile keeps you as its owner.
+- Existing log files get the same permissions as new ones on every `install`, so changing the service account does not lock the new account out. A log file name that belongs to a link, a directory, or a file of an ordinary account is removed, with a warning. Other files in `logs` are left alone.
+- If the registration fails, the permissions go back to those of the account that is still registered.
+
+**When a file or directory is refused**, inspect it and remove it. If it is your own, run this from an elevated prompt, and for the data directory install again right away:
+
+```powershell
+icacls "C:\ProgramData\all-smi\config.toml" /setowner *S-1-5-32-544
+icacls "C:\ProgramData\all-smi\config.toml" /reset
+```
+
+If even the owner cannot be read, take the file or directory over with `takeown /F "<path>" /A`, inspect it, then remove it.
+
+**If the service uses the defaults and writes no log file**, it probably refused its data directory. It has no log to say so in, so run `all-smi service install` from an elevated prompt: it repairs the directory or names what is wrong with it.
+
+**Upgrading from an earlier release.** Run `all-smi service install` once more from an elevated prompt to repair the permissions. A service running as LocalSystem also does this at start for directories that still inherit theirs. A `--service-user` service cannot, and runs without its config file and log file until you re-run the install. Permissions you set yourself on a directory with inheritance disabled stay until the next `install`, but must pass the same check.
+
+**Energy WAL location.** The service uses `[energy] wal_path` only when the parent directory exists, is owned by the system or Administrators, and is not writable by accounts other than the service's own. The same goes for an existing WAL file, which the service's account may own. Otherwise it logs an error and uses its own cache directory. A `--service-user` account can only read `%PROGRAMDATA%\all-smi`, so give it a separate directory:
+
+```powershell
+mkdir D:\all-smi-wal
+icacls D:\all-smi-wal /setowner *S-1-5-32-544
+icacls D:\all-smi-wal /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "NT AUTHORITY\LocalService:(OI)(CI)M"
+```
+
+Leave out the last grant for a service that runs as LocalSystem.
+
+**Logs.** stdout is void under the SCM, so the service writes to `%PROGRAMDATA%\all-smi\logs\all-smi.<date>.log`, rotated daily and pruned to the last 14 files. The default level is `info`; raise it with `RUST_LOG` through the registry value above. Reading the logs needs Administrator rights.
 
 **Firewall.** `all-smi` never touches the firewall. To let other hosts scrape the exporter, open the port yourself from an elevated prompt:
 

@@ -20,6 +20,7 @@ use crate::device::{
 use crate::metrics::energy::EnergyAccountant;
 use crate::metrics::energy_wal::WalReplayIndex;
 use crate::network::metrics_parser::ParsedProcessRow;
+use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
 use crate::storage::info::StorageInfo;
 use crate::ui::aggregation::user::{UserAggregationResult, UserSortKey};
 use crate::ui::alerts::{AlertTransition, Alerter};
@@ -165,7 +166,10 @@ impl ConnectionStatus {
         self.connection_state = Some("connected".to_string());
     }
 
-    pub fn mark_failure(&mut self, error: String) {
+    /// Record a failed collection. `error` can quote remote output (command
+    /// stderr, a rejected line), so it is sanitized here for every transport.
+    pub fn mark_failure(&mut self, mut error: String) {
+        sanitize_text_in_place(&mut error, MAX_TEXT_BYTES);
         self.is_connected = false;
         self.consecutive_failures += 1;
         self.last_error = Some(error);
@@ -942,6 +946,14 @@ impl SortCriteria {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mark_failure_sanitizes_the_remote_message() {
+        let mut cs = ConnectionStatus::new("u@h:22".to_string(), "ssh://u@h".to_string());
+        cs.mark_failure("timeout: line one\nline\u{1b} two".into());
+        assert_eq!(cs.last_error.as_deref(), Some("timeout: line one line two"));
+        assert_eq!(cs.connection_state.as_deref(), Some("timeout"));
+    }
 
     #[test]
     fn connection_status_tracks_ssh_chips() {

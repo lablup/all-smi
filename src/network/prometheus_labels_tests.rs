@@ -138,6 +138,22 @@ fn labels_match_legacy_parser_on_fixtures() {
     }
 }
 
+/// Labels whose only unsafe characters are not control characters.
+#[test]
+fn invisible_characters_are_removed_from_borrowed_labels() {
+    for c in ['\u{202e}', '\u{200b}', '\u{2028}'] {
+        for case in [
+            format!(r#"k="a{c}b""#),
+            format!("k=a{c}b"),
+            format!(r#"k{c}="ab""#),
+        ] {
+            let labels = parsed(&case);
+            assert_eq!(labels.get("k").map(String::as_str), Some("ab"), "{case:?}");
+            assert_eq!(labels, legacy_parse_labels(&case), "{case:?}");
+        }
+    }
+}
+
 #[test]
 fn plain_labels_borrow_from_the_input() {
     let mut labels = Labels::new();

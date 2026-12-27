@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::app_state::{AppState, ReplayState};
-use crate::record::replay::{ReplayError, Replayer};
+use crate::record::replay::{MAX_HEADER_HOSTS, ReplayError, Replayer};
 
 /// Drives the replay pipeline: reads frames from disk, honors
 /// play/pause/speed/seek commands stashed on `AppState.replay`, and
@@ -304,7 +304,8 @@ async fn apply_frame_to_state(
         crate::ui::tabs::USERS_TAB_NAME.to_string(),
         crate::ui::tabs::TOPOLOGY_TAB_NAME.to_string(),
     ];
-    tabs.extend(host_ids);
+    // Same cap as the header hosts, which fill the tab bar before this frame.
+    tabs.extend(host_ids.into_iter().take(MAX_HEADER_HOSTS));
 
     // Preserve the operator's current selection where possible.
     let previous_name = state.tabs.get(state.current_tab).cloned();

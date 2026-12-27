@@ -14,6 +14,8 @@
 
 use crate::device::GpuReader;
 #[cfg(target_os = "linux")]
+use crate::device::common::tool_path::HL_SMI;
+#[cfg(target_os = "linux")]
 use crate::device::hlsmi::parser::{GaudiDeviceMetrics, map_device_name};
 #[cfg(target_os = "linux")]
 use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
@@ -21,26 +23,16 @@ use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use crate::device::readers::detail_keys::FREE_MEMORY_DETAIL_KEY;
 use crate::device::types::{GpuInfo, ProcessInfo};
 #[cfg(target_os = "linux")]
-use crate::utils::command::new_command;
-#[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
-#[cfg(target_os = "linux")]
-#[cfg(target_os = "linux")]
-use once_cell::sync::Lazy;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
-use std::path::Path;
+use std::sync::OnceLock;
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 #[cfg(target_os = "linux")]
 use crate::device::hlsmi;
-
-/// Cache for hl-smi command path
-#[cfg(target_os = "linux")]
-static HLSMI_COMMAND_AVAILABLE: Lazy<Arc<Mutex<Option<bool>>>> =
-    Lazy::new(|| Arc::new(Mutex::new(None)));
 
 pub struct GaudiNpuReader {
     /// Cached static device information per UUID
@@ -104,46 +96,7 @@ impl GaudiNpuReader {
     /// Check if hl-smi command is available
     #[cfg(target_os = "linux")]
     fn is_hlsmi_available() -> bool {
-        // Check cache first
-        if let Ok(cache) = HLSMI_COMMAND_AVAILABLE.lock()
-            && let Some(available) = *cache
-        {
-            return available;
-        }
-
-        // Check specific paths first
-        const PATHS: &[&str] = &[
-            "/usr/bin/hl-smi",
-            "/usr/local/bin/hl-smi",
-            "/opt/habanalabs/bin/hl-smi",
-        ];
-
-        for path in PATHS {
-            if Path::new(path).exists() {
-                // Cache the result
-                if let Ok(mut cache) = HLSMI_COMMAND_AVAILABLE.lock() {
-                    *cache = Some(true);
-                }
-                return true;
-            }
-        }
-
-        // Check if command is available in PATH
-        if let Ok(output) = new_command("which").arg("hl-smi").output()
-            && output.status.success()
-        {
-            // Cache the result
-            if let Ok(mut cache) = HLSMI_COMMAND_AVAILABLE.lock() {
-                *cache = Some(true);
-            }
-            return true;
-        }
-
-        // Cache negative result
-        if let Ok(mut cache) = HLSMI_COMMAND_AVAILABLE.lock() {
-            *cache = Some(false);
-        }
-        false
+        HL_SMI.resolve(Instant::now()).is_some()
     }
 
     /// Get NPU info using the hl-smi manager
