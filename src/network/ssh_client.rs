@@ -395,7 +395,8 @@ fn map_russh_error(err: russh::Error, host: &str, port: u16) -> SshClientError {
         E::UnknownKey => SshClientError::HostKeyRejected {
             host: host.to_string(),
             port,
-            reason: "host key not trusted".to_string(),
+            reason: "key is unknown, changed, or revoked, or known_hosts has entries that cannot be read"
+                .to_string(),
         },
         other => SshClientError::Protocol(format!("{other:?}")),
     }

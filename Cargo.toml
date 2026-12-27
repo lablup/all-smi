@@ -65,6 +65,11 @@ tar = { version = "0.4.47", optional = true }
 # Chosen over ssh2/libssh2 so musl static builds do not need a C
 # dependency. russh targets edition 2024 with tokio 1.x.
 russh = { version = "0.67.1", optional = true }
+# Hashed known_hosts entries (issue #561). russh already depends on all
+# three; stay on its major versions so the build keeps one copy of each.
+hmac = { version = "0.13", optional = true }
+sha1 = { version = "0.11", optional = true }
+data-encoding = { version = "2", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Tenstorrent NPU support via the upstream luwen crates (published on crates.io,
 # tracking luwen main). Replaces the former all-smi-luwen-* republished forks.
@@ -125,7 +130,7 @@ tonic-prost-build = "0.14"
 
 [features]
 default = ["cli", "amd"]
-cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:windows-service", "dep:tracing-appender"]
+cli = ["dep:clap", "dep:crossterm", "dep:axum", "dep:tower-http", "dep:anyhow", "dep:toml", "dep:dirs", "dep:reqwest", "dep:tracing-subscriber", "dep:futures-util", "dep:whoami", "dep:async-trait", "dep:url", "dep:zstd", "dep:flate2", "dep:tar", "dep:russh", "dep:hmac", "dep:sha1", "dep:data-encoding", "dep:windows-service", "dep:tracing-appender"]
 # Accepted no-op kept for downstream manifest compatibility. Linux AMD support
 # is now compiled into every glibc build as a runtime loader; the separately
 # built `all-smi-amd-plugin` owns `libamdgpu_top` and its libdrm linkage.
