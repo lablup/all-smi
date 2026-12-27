@@ -29,6 +29,8 @@ fn clear_env() {
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
+        "ALL_SMI_API_PROCESS_SCOPE",
+        "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",

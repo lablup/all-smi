@@ -54,9 +54,10 @@ static HL: Check = Check {
 };
 
 fn collect_prefix(prefix: &str) -> Vec<String> {
-    std::env::vars()
-        .filter(|(k, _)| k.starts_with(prefix))
-        .map(|(k, _)| k)
+    // `vars()` panics on a value that is not UTF-8.
+    std::env::vars_os()
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .filter(|k| k.starts_with(prefix))
         .collect()
 }
 

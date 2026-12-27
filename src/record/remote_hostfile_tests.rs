@@ -77,7 +77,8 @@ async fn hostfile_only_recording_scrapes_the_hostfile_hosts() {
     let mut lines = text.lines();
     let header: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     assert_eq!(header["header"], true);
-    assert_eq!(header["hosts"], serde_json::json!([host]));
+    // The identifier the tabs and device rows use, not the scrape target.
+    assert_eq!(header["hosts"], serde_json::json!([addr.to_string()]));
     let frames: Vec<&str> = lines.filter(|l| l.contains("Recorded GPU")).collect();
     assert!(
         !frames.is_empty(),

@@ -93,6 +93,7 @@ all-smi record --output incident.ndjson.zst --duration 30s --interval 1
 all-smi record --output trace.ndjson.zst --max-size 100M --max-files 10
 
 # Record remote cluster scrapes (same HTTP path as `view`).
+# Credentials in a target URL are used for scraping and are not recorded.
 all-smi record --source remote \
   --hosts http://gpu-node1:9090,http://gpu-node2:9090 \
   --output cluster.ndjson.gz --compress gzip --duration 1h

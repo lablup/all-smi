@@ -32,21 +32,35 @@
 //!
 //! Invalid values are silently dropped so a typo cannot brick the TUI;
 //! surface warnings via the returned `warnings` vector which `config
-//! print` shows to the user.
+//! print` shows to the user. The exceptions are
+//! `ALL_SMI_API_PROCESS_SCOPE` and `ALL_SMI_API_PROCESS_COMMAND`, which fail
+//! the load: ignoring a misspelled value there could export more than the
+//! operator asked for (issue #566).
 
-use crate::common::config_file::{Settings, SocketSetting};
+use crate::common::config_file::{ConfigError, Settings, SocketSetting};
+
+/// Environment variables behind the settings `all-smi config print` redacts.
+///
+/// The one definition of a sensitive setting: the renderer refuses to redact
+/// a setting that is not listed, and the doctor bundle replaces the value of
+/// every variable that is (issue #566).
+pub const SENSITIVE_ENV_VARS: &[&str] = &["ALL_SMI_ALERTS_WEBHOOK_URL"];
 
 /// Apply environment-variable overrides on top of `settings`.
-pub(super) fn apply_env(settings: &mut Settings, warnings: &mut Vec<String>) {
+pub(super) fn apply_env(
+    settings: &mut Settings,
+    warnings: &mut Vec<String>,
+) -> Result<(), ConfigError> {
     apply_env_general(settings, warnings);
     apply_env_local(settings);
     apply_env_view(settings);
-    apply_env_api(settings);
+    apply_env_api(settings)?;
     apply_env_alerts(settings);
     apply_env_energy(settings);
     apply_env_display(settings);
     apply_env_record(settings, warnings);
     apply_env_snapshot(settings, warnings);
+    Ok(())
 }
 
 fn apply_env_general(settings: &mut Settings, warnings: &mut Vec<String>) {
@@ -100,7 +114,7 @@ fn apply_env_view(settings: &mut Settings) {
     }
 }
 
-fn apply_env_api(settings: &mut Settings) {
+fn apply_env_api(settings: &mut Settings) -> Result<(), ConfigError> {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_API_PORT")
         && let Ok(n) = v.parse::<u16>()
@@ -119,11 +133,30 @@ fn apply_env_api(settings: &mut Settings) {
     if let Ok(v) = env::var("ALL_SMI_API_PROCESSES") {
         settings.api.processes = matches!(v.as_str(), "1" | "true" | "TRUE" | "True");
     }
+    // An empty value means "not set", as in a commented-out line of an
+    // environment file.
+    if let Some(v) = env::var_os("ALL_SMI_API_PROCESS_SCOPE")
+        && !v.is_empty()
+    {
+        settings.api.process_scope = v
+            .to_string_lossy()
+            .parse()
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_SCOPE {e}")))?;
+    }
+    if let Some(v) = env::var_os("ALL_SMI_API_PROCESS_COMMAND")
+        && !v.is_empty()
+    {
+        settings.api.process_command = v
+            .to_string_lossy()
+            .parse()
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_COMMAND {e}")))?;
+    }
     if let Ok(v) = env::var("ALL_SMI_API_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
         settings.api.interval_secs = n;
     }
+    Ok(())
 }
 
 /// Apply both the canonical `ALL_SMI_ALERTS_*` names and the legacy
@@ -265,5 +298,18 @@ fn apply_env_snapshot(settings: &mut Settings, warnings: &mut Vec<String>) {
     }
     if let Ok(v) = env::var("ALL_SMI_SNAPSHOT_DEFAULT_PRETTY") {
         settings.snapshot.default_pretty = matches!(v.as_str(), "1" | "true" | "TRUE" | "True");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every setting `config print` redacts, by variable. The renderer
+    /// asserts the other direction: it panics in tests when it redacts a
+    /// setting whose variable is missing here (issue #566).
+    #[test]
+    fn every_redacted_setting_is_a_sensitive_variable() {
+        assert_eq!(SENSITIVE_ENV_VARS, ["ALL_SMI_ALERTS_WEBHOOK_URL"]);
     }
 }

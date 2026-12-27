@@ -437,3 +437,92 @@ fn a_family_with_no_reading_on_any_row_emits_no_metadata() {
         1
     );
 }
+
+/// Split `key="value",...` into pairs, undoing the escapes of the text
+/// format. Panics on anything the format does not allow.
+fn parse_label_block(block: &str) -> Vec<(String, String)> {
+    let mut labels = Vec::new();
+    let mut chars = block.chars().peekable();
+    while chars.peek().is_some() {
+        let mut key = String::new();
+        for c in chars.by_ref() {
+            if c == '=' {
+                break;
+            }
+            key.push(c);
+        }
+        assert_eq!(chars.next(), Some('"'), "quoted value for {key} in {block}");
+        let mut value = String::new();
+        loop {
+            match chars.next().expect("closing quote") {
+                '"' => break,
+                '\\' => value.push(match chars.next() {
+                    Some('n') => '\n',
+                    Some(c @ ('\\' | '"')) => c,
+                    other => panic!("invalid escape {other:?} in {block}"),
+                }),
+                c => value.push(c),
+            }
+        }
+        labels.push((key, value));
+        match chars.next() {
+            None => break,
+            Some(',') => {}
+            Some(other) => panic!("unexpected {other:?} after a value in {block}"),
+        }
+    }
+    labels
+}
+
+/// Container, pod and hypervisor names come from outside. A quote, backslash
+/// or newline in one of them must neither break the scrape nor add a label
+/// (issue #566).
+#[test]
+fn runtime_label_values_are_escaped() {
+    use crate::utils::runtime_environment::{ContainerRuntime, VirtualizationType};
+
+    let odd = |name: &str| format!("{name}\"quote\\back\nline");
+    let mut fixture = Fixture::single_device();
+    fixture.env.container.runtime = ContainerRuntime::Kubernetes;
+    fixture.env.container.container_id = Some(odd("id"));
+    fixture.env.container.pod_name = Some(odd("pod"));
+    fixture.env.container.namespace = Some(odd("ns"));
+    fixture.env.virtualization.is_virtual = true;
+    fixture.env.virtualization.vm_type = VirtualizationType::Kvm;
+    fixture.env.virtualization.hypervisor = Some(odd("hv"));
+
+    let body = fixture.render();
+    assert_eq!(validate_exposition(&body), Ok(()), "{body}");
+
+    for (family, expected) in [
+        (
+            "all_smi_container_runtime_info",
+            vec![("container_id", odd("id"))],
+        ),
+        (
+            "all_smi_kubernetes_pod_info",
+            vec![("pod_name", odd("pod")), ("namespace", odd("ns"))],
+        ),
+        (
+            "all_smi_virtualization_info",
+            vec![("hypervisor", odd("hv"))],
+        ),
+    ] {
+        let samples: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.strip_prefix(family)?.strip_prefix('{'))
+            .collect();
+        assert_eq!(samples.len(), 1, "{family} is one line");
+        let block = samples[0].strip_suffix("} 1").expect("a complete sample");
+        let labels = parse_label_block(block);
+        assert_eq!(labels[0].0, "hostname");
+        for (key, value) in expected {
+            let got: Vec<&String> = labels
+                .iter()
+                .filter(|(k, _)| k == key)
+                .map(|(_, v)| v)
+                .collect();
+            assert_eq!(got, [&value], "{family} {key}");
+        }
+    }
+}
