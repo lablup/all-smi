@@ -17,6 +17,7 @@ use axum::serve::Listener;
 use axum::{Router, routing::get};
 use std::fmt::Debug;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
@@ -25,7 +26,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::api::latch::Latch;
-use crate::api::shutdown::{mark_serving, serve_until, shutdown_signal};
+use crate::api::shutdown::{mark_serving, request_fatal_shutdown, serve_until, shutdown_signal};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -33,7 +34,10 @@ use std::path::PathBuf;
 use tokio::net::UnixListener;
 
 use crate::api::FrameBus;
-use crate::api::collection_loop::run_collection_loop;
+use crate::api::collection_health::CollectionHealth;
+use crate::api::collection_loop::{
+    run_collection_loop, section_timeout, supervise_collection_loop,
+};
 use crate::api::handlers::events::events_handler;
 use crate::api::handlers::snapshot::snapshot_handler;
 use crate::api::handlers::{SharedState, metrics_handler, ready_handler};
@@ -175,7 +179,6 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // first tick reports them as it always has.
     crate::api::handlers::refresh_metrics_body(&mut initial_state);
     let state = SharedState::new(RwLock::new(initial_state));
-    let state_clone = state.clone();
     // `args.processes` is now `Option<bool>` so the CLI can force
     // `--processes=false` against a config file that sets it to true.
     // `main.rs` always resolves the option before reaching here; the
@@ -186,7 +189,7 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // args.interval was resolved against settings in main.rs; fall back
     // defensively to 3 (compiled default) when the caller somehow
     // passed `None`.
-    let interval = args.interval.unwrap_or(3);
+    let interval = Duration::from_secs(args.interval.unwrap_or(3));
 
     // Spawn the WAL flush task if this instance persists. The returned
     // handle owns a oneshot sender used by the Ctrl+C / SIGTERM path so the task can
@@ -204,36 +207,33 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
     // handlers subscribe to this bus so they never need to run their
     // own reader loop — see `api::frame_bus` and `api::collection_loop`.
-    let bus = FrameBus::new(Duration::from_secs(interval), process_policy);
+    let bus = FrameBus::new(interval, process_policy);
 
     // Spawn the background collection task. It owns the reader factories
-    // and is the only place that calls them on the live server.
-    tokio::spawn(run_collection_loop(
-        state_clone.clone(),
-        bus.clone(),
+    // and is the only place that calls them on the live server. The
+    // supervisor shuts the server down should the task ever end, so that it
+    // does not keep answering without collecting (issue #572).
+    let section_timeout = section_timeout(interval);
+    let health = Arc::new(CollectionHealth::new(
         interval,
+        section_timeout,
+        process_policy.enabled,
+    ));
+    let collection = tokio::spawn(run_collection_loop(
+        state.clone(),
+        bus.clone(),
+        health.clone(),
+        interval,
+        section_timeout,
         process_policy,
     ));
+    tokio::spawn(supervise_collection_loop(
+        collection,
+        health.clone(),
+        request_fatal_shutdown,
+    ));
 
-    // Compose the router state so each handler extracts only the
-    // sub-state it needs (see `server_state::ApiState`).
-    let api_state = ApiState::new(state, bus);
-
-    // Create the router with shared state.
-    //
-    // `/-/ready` (issue #324) is the readiness gate: 503 until the
-    // collection loop spawned above has written its first cycle into
-    // `AppState`, 200 after. `/metrics` never joins that gate, it answers
-    // 200 throughout and reports the same transition in-band through
-    // `all_smi_up`, so existing scrapers are unaffected.
-    let app = Router::new()
-        .route("/metrics", get(metrics_handler))
-        .route("/-/ready", get(ready_handler))
-        .route("/events", get(events_handler))
-        .route("/snapshot", get(snapshot_handler))
-        .with_state(api_state)
-        .layer(build_cors_layer())
-        .layer(TraceLayer::new_for_http());
+    let app = build_router(ApiState::new(state, bus, health));
 
     // Determine which listeners to start
     #[cfg(unix)]
@@ -288,6 +288,25 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     }
     // Only now may another instance write the file.
     drop(wal_lock);
+}
+
+/// The router [`run_api_mode`] serves. Each handler extracts only the
+/// sub-state it needs from `state`.
+///
+/// `/-/ready` (issue #324) is the readiness gate: 200 while the collection
+/// loop completes cycles, 503 before the first one and once they stop.
+/// `/metrics` never joins that gate, it answers 200 throughout and reports the
+/// same verdict in-band through `all_smi_up`, so existing scrapers are
+/// unaffected.
+pub fn build_router(state: ApiState) -> Router {
+    Router::new()
+        .route("/metrics", get(metrics_handler))
+        .route("/-/ready", get(ready_handler))
+        .route("/events", get(events_handler))
+        .route("/snapshot", get(snapshot_handler))
+        .with_state(state)
+        .layer(build_cors_layer())
+        .layer(TraceLayer::new_for_http())
 }
 
 /// Run only the TCP listener

@@ -23,7 +23,9 @@
 //!
 //! This holds what makes the fallback cheap to repeat:
 //!
-//! * the collector, built once per process on the blocking pool,
+//! * the collector, built once per process on the blocking pool. A build
+//!   that hangs is waited for by every request, each for a limited time,
+//!   instead of being started again (issue #572),
 //! * a [`SectionGate`], so a hung reader holds one blocking thread however
 //!   many requests arrive,
 //! * the last result, reused while it is younger than the collection
@@ -39,7 +41,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::OnceCell;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
 use tokio::time::Instant;
 
 use crate::api::handlers::snapshot::SectionFilter;
@@ -52,6 +55,9 @@ use crate::snapshot::{
 /// Builds the fallback collector. Runs on the blocking pool.
 pub(crate) type CollectorFactory = Arc<dyn Fn() -> Arc<dyn SnapshotCollector> + Send + Sync>;
 
+/// The one build of the collector, which any number of requests can await.
+type CollectorBuild = Shared<BoxFuture<'static, Result<Arc<dyn SnapshotCollector>, String>>>;
+
 /// The last fallback collection.
 struct FallbackResult {
     collected_at: Instant,
@@ -62,7 +68,8 @@ struct FallbackResult {
 pub(crate) struct SnapshotFallback {
     factory: CollectorFactory,
     process_policy: ProcessPolicy,
-    collector: OnceCell<Arc<dyn SnapshotCollector>>,
+    /// The finished or running build. A failed one is removed.
+    build: Mutex<Option<CollectorBuild>>,
     gate: SectionGate,
     last: Mutex<Option<FallbackResult>>,
     /// Single-flight lock: at most one fallback collection is in flight.
@@ -85,7 +92,7 @@ impl SnapshotFallback {
         Self {
             factory,
             process_policy,
-            collector: OnceCell::new(),
+            build: Mutex::new(None),
             gate: SectionGate::new(),
             last: Mutex::new(None),
             lock: tokio::sync::Mutex::new(()),
@@ -117,26 +124,55 @@ impl SnapshotFallback {
 
     /// The collector, built on first use on the blocking pool and kept for
     /// the life of the process.
-    async fn collector(&self) -> Result<Arc<dyn SnapshotCollector>, String> {
-        self.collector
-            .get_or_try_init(|| async {
+    ///
+    /// Waits at most `max_wait`. The build goes on after that, or when the
+    /// request is dropped, and later requests wait for the same one. Call this
+    /// without holding [`Self::lock`], or queued requests wait in turn.
+    pub(crate) async fn collector(
+        &self,
+        max_wait: Duration,
+    ) -> Result<Arc<dyn SnapshotCollector>, String> {
+        let build = self
+            .lock_build()
+            .get_or_insert_with(|| {
                 let factory = self.factory.clone();
-                tokio::task::spawn_blocking(move || factory())
-                    .await
-                    .map_err(|e| format!("building the snapshot collector failed: {e}"))
+                let task = tokio::task::spawn_blocking(move || factory());
+                let build = async {
+                    task.await
+                        .map_err(|e| format!("building the snapshot collector failed: {e}"))
+                };
+                build.boxed().shared()
             })
-            .await
-            .cloned()
+            .clone();
+        let Ok(built) = tokio::time::timeout(max_wait, build.clone()).await else {
+            return Err(format!(
+                "building the snapshot collector is taking longer than {} ms",
+                max_wait.as_millis()
+            ));
+        };
+        if built.is_err() {
+            // The next request tries again, unless one already did.
+            let mut current = self.lock_build();
+            if current.as_ref().is_some_and(|c| c.ptr_eq(&build)) {
+                *current = None;
+            }
+        }
+        built
     }
 
-    /// Collect the sections `filter` asks for and remember the result.
-    /// The caller holds [`Self::lock`].
+    fn lock_build(&self) -> std::sync::MutexGuard<'_, Option<CollectorBuild>> {
+        self.build.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Collect the sections `filter` asks for with the collector from
+    /// [`Self::collector`] and remember the result. The caller holds
+    /// [`Self::lock`].
     pub(crate) async fn collect(
         &self,
+        collector: Arc<dyn SnapshotCollector>,
         filter: &SectionFilter,
         per_reader_timeout: Duration,
-    ) -> Result<Arc<Snapshot>, String> {
-        let collector = self.collector().await?;
+    ) -> Arc<Snapshot> {
         // Map the caller-visible `SectionFilter` onto the collector-level
         // `SnapshotIncludes` so the response carries exactly the sections
         // the client asked for, as the cached path does by filtering the
@@ -165,6 +201,6 @@ impl SnapshotFallback {
             filter: *filter,
             snapshot: snapshot.clone(),
         });
-        Ok(snapshot)
+        snapshot
     }
 }

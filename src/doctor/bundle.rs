@@ -30,7 +30,10 @@ use crate::common::config_env::SENSITIVE_ENV_VARS;
 use crate::common::http_hosts::redact_host_list;
 #[cfg(unix)]
 use crate::doctor::exec::try_exec;
-use crate::doctor::redact::{RedactOptions, scrub, scrub_credentials, scrub_text};
+// Used on command output, which only Unix collects.
+#[cfg(unix)]
+use crate::doctor::redact::scrub_text;
+use crate::doctor::redact::{RedactOptions, scrub, scrub_credentials};
 use crate::doctor::report::{render_human_string, render_json_string};
 use crate::doctor::{DoctorOptions, Report};
 
@@ -765,15 +768,6 @@ mod tests {
 
     #[test]
     fn env_dump_redacts_secret_values_and_summarises_path() {
-        // SAFETY: env var mutation is unsafe in Rust 2024. This test
-        // mutates process-global state; parallel tests that also read
-        // these names might see transient values, but the matrix here
-        // uses unique test-scoped names.
-        unsafe {
-            std::env::set_var("ALL_SMI_DOCTOR_TEST_TOKEN", "hunter2");
-            std::env::set_var("ALL_SMI_DOCTOR_TEST_PLAIN", "public-value");
-            std::env::set_var("PATH", "/a:/b:/c");
-        }
         let opts = RedactOptions {
             hostname: None,
             username: None,
@@ -781,11 +775,14 @@ mod tests {
             scrub_kernel_pointers: false,
             enabled: true,
         };
-        let dump = env_dump(&opts);
-        unsafe {
-            std::env::remove_var("ALL_SMI_DOCTOR_TEST_TOKEN");
-            std::env::remove_var("ALL_SMI_DOCTOR_TEST_PLAIN");
-        }
+        let dump = env_of(
+            &[
+                ("ALL_SMI_DOCTOR_TEST_TOKEN", "hunter2"),
+                ("ALL_SMI_DOCTOR_TEST_PLAIN", "public-value"),
+                ("PATH", "/a:/b:/c"),
+            ],
+            &opts,
+        );
 
         // Secret value replaced with redaction marker.
         assert!(

@@ -387,7 +387,7 @@ fn load_from(
         ..Settings::default()
     };
 
-    config_apply::apply_file(&raw, &mut settings)?;
+    config_apply::apply_file(&raw, &mut settings, &mut warnings)?;
     config_env::apply_env(&mut settings, &mut warnings)?;
 
     Ok(LoadOutcome { settings, warnings })
@@ -436,6 +436,11 @@ fn check_schema_version(raw: &RawConfig) -> Result<(), ConfigError> {
 /// are present. Without `strict`, unknown keys are allowed — the caller
 /// should still call [`load`] to get the semantic errors.
 pub fn validate_file(path: &Path, strict: bool) -> Result<Settings, ConfigError> {
+    validate_file_with_warnings(path, strict).map(|outcome| outcome.settings)
+}
+
+/// [`validate_file`] together with the warnings a load of the file gives.
+pub fn validate_file_with_warnings(path: &Path, strict: bool) -> Result<LoadOutcome, ConfigError> {
     let contents = read_config_capped(path).map_err(|e| ConfigError::Io {
         path: path.to_path_buf(),
         source: e,
@@ -452,9 +457,10 @@ pub fn validate_file(path: &Path, strict: bool) -> Result<Settings, ConfigError>
         unknown_keys,
         ..Settings::default()
     };
-    config_apply::apply_file(&raw, &mut settings)?;
+    let mut warnings = Vec::new();
+    config_apply::apply_file(&raw, &mut settings, &mut warnings)?;
 
-    Ok(settings)
+    Ok(LoadOutcome { settings, warnings })
 }
 
 // ---------------------------------------------------------------------

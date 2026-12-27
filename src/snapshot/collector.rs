@@ -137,14 +137,17 @@ impl SnapshotCollector for DefaultSnapshotCollector {
 }
 
 /// Section identifiers, in the fixed order results and errors are applied.
-const SECTIONS: [&str; 6] = ["gpu", "cpu", "memory", "chassis", "process", "storage"];
+pub(crate) const SECTIONS: [&str; 6] = ["gpu", "cpu", "memory", "chassis", "process", "storage"];
+
+/// Every [`SnapshotError::kind`] a collection pass reports.
+pub(crate) const ERROR_KINDS: [&str; 4] = ["timeout", "busy", "panic", "error"];
 
 /// In-flight flags, one per section, owned by a long-lived caller of
 /// [`collect_once_gated`].
 ///
 /// `spawn_blocking` cannot cancel a reader that hangs: after the timeout
 /// the thread keeps running. Without a gate, a caller that collects every
-/// interval (`record`, the `/snapshot` fallback) spawns another task into
+/// interval (`record`, the API loop, the `/snapshot` fallback) spawns another task into
 /// the same hung reader on every tick, each one parking a blocking-pool
 /// thread, until the pool's cap is reached and every `spawn_blocking` user
 /// in the process queues behind them (issue #503). The gate lets a section
@@ -155,12 +158,23 @@ const SECTIONS: [&str; 6] = ["gpu", "cpu", "memory", "chassis", "process", "stor
 #[derive(Clone, Debug, Default)]
 pub struct SectionGate {
     in_flight: [Arc<AtomicBool>; 6],
+    /// The caller logs failed sections from the returned errors.
+    caller_logs: bool,
 }
 
 impl SectionGate {
     /// A gate with no section in flight.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A gate for a caller that logs when a section starts and stops
+    /// failing. [`collect_once_gated`] then does not log each timeout.
+    pub(crate) fn with_caller_logging() -> Self {
+        Self {
+            caller_logs: true,
+            ..Self::default()
+        }
     }
 }
 
@@ -272,12 +286,14 @@ pub async fn collect_once_gated<C: SnapshotCollector + ?Sized + 'static>(
                     // one-shot CLI entrypoint in `src/main.rs` bounds the
                     // blast radius with a dedicated runtime with
                     // `max_blocking_threads(32)`.
-                    tracing::warn!(
-                        section = *name,
-                        timeout_ms = per_reader_timeout.as_millis() as u64,
-                        "snapshot reader timed out; the blocking worker cannot be cancelled \
-                         and will continue until the reader returns"
-                    );
+                    if !gate.caller_logs {
+                        tracing::warn!(
+                            section = *name,
+                            timeout_ms = per_reader_timeout.as_millis() as u64,
+                            "snapshot reader timed out; the blocking worker cannot be cancelled \
+                             and will continue until the reader returns"
+                        );
+                    }
                     SectionOutcome::Timeout
                 }
             }

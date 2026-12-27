@@ -189,7 +189,7 @@ pub(crate) async fn resolve_snapshot(
         return Ok(Resolved::Fallback(snapshot));
     }
 
-    {
+    let collector = {
         let mut rx = bus.subscribe();
         if let Some(frame) = fresh_frame(bus).await {
             return Ok(Resolved::Frame(frame));
@@ -197,7 +197,16 @@ pub(crate) async fn resolve_snapshot(
         if let Some(frame) = next_publish(&mut rx, interval).await {
             return Ok(Resolved::Frame(frame));
         }
-    }
+        // Building the readers can hang like reading them, so this is
+        // bounded, outside the lock below, and a frame that arrives wins.
+        tokio::select! {
+            biased;
+            Some(frame) = next_publish(&mut rx, FRESH_COLLECT_TIMEOUT) => {
+                return Ok(Resolved::Frame(frame));
+            }
+            built = bus.fallback().collector(FRESH_COLLECT_TIMEOUT) => built?,
+        }
+    };
 
     // Serialise fresh collects with a single-flight lock. A burst of
     // `/snapshot` requests against a server whose collection loop has
@@ -213,10 +222,11 @@ pub(crate) async fn resolve_snapshot(
     if let Some(snapshot) = bus.fallback().cached(filter, interval) {
         return Ok(Resolved::Fallback(snapshot));
     }
-    bus.fallback()
-        .collect(filter, FRESH_COLLECT_TIMEOUT)
-        .await
-        .map(Resolved::Fallback)
+    let snapshot = bus
+        .fallback()
+        .collect(collector, filter, FRESH_COLLECT_TIMEOUT)
+        .await;
+    Ok(Resolved::Fallback(snapshot))
 }
 
 #[cfg(test)]

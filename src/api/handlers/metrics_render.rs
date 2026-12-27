@@ -35,6 +35,10 @@
 //! yes/no gate use `/-/ready` (see [`crate::api::handlers::ready`]).
 //! [`AppState`] is constructed with the not-ready render already stored,
 //! so that window needs no special case here.
+//!
+//! When collection has stalled or ended (issue #572), the stored body is out
+//! of date and says nothing about it. The handler then renders a small body
+//! with `all_smi_up 0` and no device series instead.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -43,8 +47,11 @@ use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+use crate::api::collection_health::{CollectionHealth, Readiness};
 use crate::api::handlers::ready::is_ready;
-use crate::api::metrics::render::{MetricsRenderInputs, render_prometheus_exposition};
+use crate::api::metrics::render::{
+    MetricsRenderInputs, render_prometheus_exposition, render_stale_body,
+};
 use crate::app_state::AppState;
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -53,10 +60,21 @@ pub type SharedState = Arc<RwLock<AppState>>;
 /// returned a `String`.
 const METRICS_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
 
-pub async fn metrics_handler(State(state): State<SharedState>) -> Response {
-    // `Bytes` is reference counted: this is a pointer clone under a read
-    // lock that is released before the response is written.
-    let body = state.read().await.metrics_body.clone();
+pub async fn metrics_handler(
+    State(state): State<SharedState>,
+    State(health): State<Arc<CollectionHealth>>,
+) -> Response {
+    // The verdict first. The loop records a tick while it holds the write
+    // lock it stores the body under, so a verdict that is current again is
+    // always followed by the new body.
+    let body = match health.readiness() {
+        // `Bytes` is reference counted: this is a pointer clone under a read
+        // lock that is released before the response is written.
+        Readiness::Starting | Readiness::Ready => state.read().await.metrics_body.clone(),
+        Readiness::Stale { .. } | Readiness::LoopEnded => {
+            Bytes::from(render_stale_body(&health.stats()))
+        }
+    };
     (
         [(
             header::CONTENT_TYPE,
@@ -90,8 +108,8 @@ pub fn render_metrics_body(state: &AppState) -> Bytes {
         // counter's HELP/TYPE header lines are only emitted when there
         // is at least one device with recorded samples.
         energy_integrator: Some(state.energy.integrator()),
-        // Same predicate `/-/ready` answers with (issue #324).
         ready: is_ready(state),
+        collection: None,
     };
     Bytes::from(render_prometheus_exposition(&inputs))
 }

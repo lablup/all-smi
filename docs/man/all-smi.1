@@ -109,7 +109,7 @@ Use this TOML config file instead of the default locations. A missing or malform
 .SS Local Mode Options
 .TP
 .B \-i, \-\-interval \fISECONDS\fR
-The interval in seconds at which to update the hardware information.
+The interval in seconds at which to update the hardware information, 1 to 3600.
 Default: 1 second (Apple Silicon) or 2 seconds (others)
 .TP
 .B \-\-hide\-storage
@@ -132,7 +132,7 @@ The file should contain one URL per line. Hosts from both options are merged, an
 In view mode the file is checked every refresh and re-read when it changes, so added hosts get a tab on the next refresh and removed hosts leave; if the file cannot be read, the previous host list is kept.
 .TP
 .B \-i, \-\-interval \fISECONDS\fR
-The interval in seconds at which to update the hardware information. 
+The interval in seconds at which to update the hardware information, 1 to 3600.
 If not specified, uses adaptive interval based on node count:
 .RS
 .IP \(bu 3
@@ -198,7 +198,7 @@ Maximum concurrent SSH connections (default: 32).
 The port to listen on for the API server (default: 9090). Use 0 to disable TCP listener when using Unix socket.
 .TP
 .B \-i, \-\-interval \fISECONDS\fR
-The interval in seconds at which to update the hardware information (default: 3)
+The interval in seconds at which to update the hardware information, 1 to 3600 (default: 3)
 .TP
 .B \-\-processes
 Include the process list in the API output
@@ -723,19 +723,30 @@ Prometheus-compatible metrics endpoint with hardware statistics. Always answers
 including before the first collection cycle has completed. The body is never
 empty: every response carries
 .B all_smi_up
-(0 until the first collection cycle lands, 1 afterwards) and
+(1 while collection cycles complete, 0 before the first one and when
+collection has stalled) and
 .BR all_smi_build_info ,
 so a scrape taken during startup is distinguishable from a scrape of a host
-with no devices.
+with no devices. From the first cycle on it also carries
+.BR all_smi_last_collection_timestamp_seconds ,
+.BR all_smi_collection_duration_seconds ,
+and
+.BR all_smi_collection_section_errors_total .
+When a driver call hangs, its section is left out and counted there, and the
+others stay current. When no cycle completes any more, the body carries only
+these families, without device series.
+.B ALL_SMI_API_SECTION_TIMEOUT_SECS
+(1 to 3600) sets how long a section may take; the default is 10 times the
+interval, at least 30 and at most 300 seconds.
 .TP
 .B /-/ready
 Readiness probe. Returns
 .B 503 Service Unavailable
 with
 .B Retry-After: 1
-until the first collection cycle has populated the exporter, and
+before the first collection cycle and when collection has stalled, and
 .B 200 OK
-afterwards. Use this, not
+otherwise. Use this, not
 .BR /metrics ,
 for a Kubernetes
 .BR readinessProbe ,

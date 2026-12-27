@@ -27,13 +27,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use all_smi::api::FrameBus;
-use all_smi::api::handlers::events::events_handler;
-use all_smi::api::handlers::snapshot::snapshot_handler;
+use all_smi::api::collection_health::CollectionHealth;
 use all_smi::api::server_state::ApiState;
 use all_smi::app_state::AppState;
 use all_smi::device::process_list::ProcessPolicy;
 use all_smi::snapshot::Snapshot;
-use axum::{Router, routing::get};
+use axum::Router;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::RwLock;
@@ -67,17 +66,13 @@ fn spawn_publisher(bus: FrameBus, interval_ms: u64) -> JoinHandle<()> {
     })
 }
 
-/// Build the axum router used by the tests. Matches `server.rs` wiring
-/// but without the CORS / Trace layers that are orthogonal to the
-/// routes under test.
+/// The router `run_api_mode` serves, on a bus the tests publish to.
 fn build_router(bus: FrameBus) -> (Router, ApiState) {
     let shared = Arc::new(RwLock::new(AppState::default()));
-    let state = ApiState::new(shared, bus);
-    let router = Router::new()
-        .route("/events", get(events_handler))
-        .route("/snapshot", get(snapshot_handler))
-        .with_state(state.clone());
-    (router, state)
+    let interval = bus.collection_interval();
+    let health = Arc::new(CollectionHealth::new(interval, interval, false));
+    let state = ApiState::new(shared, bus, health);
+    (all_smi::api::build_router(state.clone()), state)
 }
 
 /// Bind a TCP listener on `127.0.0.1:0`, serve the router, and return

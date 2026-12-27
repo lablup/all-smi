@@ -179,6 +179,11 @@ fn main() {
     runtime.block_on(async move {
         run_command(cli, settings).await;
     });
+    // Dropping the runtime would wait for every blocking task, and one that
+    // hangs in a driver never ends (issue #572). A read that is merely in
+    // progress gets time to finish. Everything that has to be written was
+    // written before `run_command` returned.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }
 
 async fn run_command(cli: Cli, settings: Settings) {
@@ -326,6 +331,13 @@ async fn run_command(cli: Cli, settings: Settings) {
             #[cfg(target_os = "linux")]
             {
                 shutdown_hlsmi_manager();
+            }
+
+            // A failure status makes the service manager restart the
+            // process. In here rather than in `main`, so that it also holds
+            // for `default_mode = "api"`, which comes through this arm.
+            if api::shutdown::fatal_shutdown_requested() {
+                std::process::exit(1);
             }
         }
         Some(Commands::Local(mut args)) => {

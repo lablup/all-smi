@@ -159,6 +159,7 @@ mod tests {
             mig_info: &[],
             energy_integrator: None,
             ready: true,
+            collection: None,
         })
     }
 
