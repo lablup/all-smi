@@ -27,7 +27,7 @@
 //! redaction is enforced inline by the renderers used by `config print`.
 
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -71,11 +71,7 @@ fn write_text<W: Write>(out: &mut W, explicit: Option<&Path>) -> io::Result<()> 
     }
 
     let active = paths::active_config_path();
-    writeln!(
-        out,
-        "{}",
-        paths::format_path_with_existence(active.as_deref())
-    )?;
+    writeln!(out, "{}", paths::format_discovered_path(active.as_deref()))?;
 
     let candidates = paths::candidate_config_paths();
     if candidates.is_empty() {
@@ -83,11 +79,38 @@ fn write_text<W: Write>(out: &mut W, explicit: Option<&Path>) -> io::Result<()> 
         // first line; nothing further to print.
         return Ok(());
     }
+    write_search_order(out, &candidates, &paths::ignored_config_reason)
+}
+
+/// The numbered candidate list. A file that exists but is not used says why.
+fn write_search_order<W: Write>(
+    out: &mut W,
+    candidates: &[PathBuf],
+    ignored: &dyn Fn(&Path) -> Option<String>,
+) -> io::Result<()> {
     writeln!(out, "search order:")?;
     for (i, candidate) in candidates.iter().enumerate() {
-        writeln!(out, "  {}. {}", i + 1, candidate.display())?;
+        write!(out, "  {}. {}", i + 1, candidate.display())?;
+        match ignored(candidate) {
+            Some(reason) => writeln!(out, "   (ignored: {reason})")?,
+            None => writeln!(out)?,
+        }
     }
     Ok(())
+}
+
+/// The `ignored` array of the JSON form.
+fn ignored_json(
+    candidates: &[PathBuf],
+    ignored: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<serde_json::Value> {
+    candidates
+        .iter()
+        .filter_map(|path| {
+            let reason = ignored(path)?;
+            Some(json!({ "path": path.display().to_string(), "reason": reason }))
+        })
+        .collect()
 }
 
 /// Render the machine-readable JSON form to `out`.
@@ -101,39 +124,42 @@ fn write_text<W: Write>(out: &mut W, explicit: Option<&Path>) -> io::Result<()> 
 ///   "search_order": [
 ///     "/Users/you/Library/Application Support/all-smi/config.toml",
 ///     "/Users/you/.config/all-smi/config.toml"
-///   ]
+///   ],
+///   "ignored": []
 /// }
 /// ```
 ///
 /// * `active` is the path the loader would actually open (either the
-///   `--config` override, the first existing implicit candidate, or the
-///   canonical default path where a new config would be created).
+///   `--config` override, the first existing implicit candidate that is not
+///   ignored, or the path where a new config would take effect).
 ///   `null` only when no home directory can be resolved.
 /// * `exists` reflects `Path::exists()` for `active`.
 /// * `overridden` is `true` when `--config` was supplied.
 /// * `search_order` is the ordered list the loader would probe;
 ///   suppressed (empty) when `overridden` is `true` because discovery
 ///   never runs in that case.
+/// * `ignored` lists the existing candidates the loader skips, each with
+///   `path` and `reason`. Only root has any: files that another user could
+///   have written.
 fn write_json<W: Write>(out: &mut W, explicit: Option<&Path>) -> io::Result<()> {
     let overridden = explicit.is_some();
-    let active_path: Option<std::path::PathBuf> = match explicit {
+    let active_path: Option<PathBuf> = match explicit {
         Some(p) => Some(p.to_path_buf()),
         None => paths::active_config_path(),
     };
     let exists = active_path.as_deref().map(Path::exists).unwrap_or(false);
-    let search_order: Vec<String> = if overridden {
+    let candidates = if overridden {
         Vec::new()
     } else {
         paths::candidate_config_paths()
-            .into_iter()
-            .map(|p| p.display().to_string())
-            .collect()
     };
+    let search_order: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
     let value = json!({
         "active": active_path.as_deref().map(|p| p.display().to_string()),
         "exists": exists,
         "overridden": overridden,
         "search_order": search_order,
+        "ignored": ignored_json(&candidates, &paths::ignored_config_reason),
     });
     let rendered = serde_json::to_string_pretty(&value).map_err(io::Error::other)?;
     writeln!(out, "{rendered}")?;
@@ -212,7 +238,28 @@ mod tests {
             value.get("search_order").is_some(),
             "missing `search_order`"
         );
+        assert!(value["ignored"].is_array(), "missing `ignored`");
         assert_eq!(value["overridden"], false);
+    }
+
+    /// An operator has to be able to see that a file was skipped, and why.
+    #[test]
+    fn ignored_candidates_are_shown_with_the_reason() {
+        let candidates = [PathBuf::from("/user.toml"), PathBuf::from("/system.toml")];
+        let ignored =
+            |path: &Path| (path == candidates[0]).then(|| "owned by uid 1000".to_string());
+
+        let mut buf: Vec<u8> = Vec::new();
+        write_search_order(&mut buf, &candidates, &ignored).unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "search order:\n  1. /user.toml   (ignored: owned by uid 1000)\n  2. /system.toml\n"
+        );
+
+        assert_eq!(
+            ignored_json(&candidates, &ignored),
+            [json!({ "path": "/user.toml", "reason": "owned by uid 1000" })]
+        );
     }
 
     /// JSON output with an explicit override reflects the override and

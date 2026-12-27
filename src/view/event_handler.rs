@@ -26,7 +26,7 @@ use crate::ui::layout::LayoutCalculator;
 use crate::ui::process_renderer::{
     PROCESS_COLUMN_WIDTHS, PROCESS_SCROLL_STEP, max_process_scroll_offset,
 };
-use crate::ui::tabs::{topology_tab_index, users_tab_index};
+use crate::ui::tabs::{scroll_offset_for_selected, topology_tab_index, users_tab_index};
 use crate::ui::viewport::Viewport;
 
 /// Upper bound on the filter input buffer size (bytes).
@@ -537,23 +537,11 @@ fn export_users_csv(state: &mut AppState) -> Result<String, String> {
     // lands under `~/Library/Caches/`, Windows under `%LOCALAPPDATA%`.
     let base = crate::common::paths::cache_dir()
         .ok_or_else(|| "no cache directory available in environment".to_string())?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("mkdir {}: {e}", base.display()))?;
-    // Defense in depth: refuse to write when the cache dir itself is a
-    // symlink. `create_dir_all` is a no-op if the path already exists as
-    // a symlink-to-dir, so without this check an attacker who controls
-    // `~/.cache/all-smi` could redirect the CSV into any directory the
-    // user is allowed to write to.
-    #[cfg(unix)]
-    {
-        let meta = std::fs::symlink_metadata(&base)
-            .map_err(|e| format!("stat {}: {e}", base.display()))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!(
-                "refusing to export: cache dir {} is a symlink",
-                base.display()
-            ));
-        }
-    }
+    // Refuse a cache dir that is a symlink, or for root one that another
+    // user controls: either could redirect the CSV into any directory this
+    // process is allowed to write to.
+    let base = crate::common::secure_write::create_trusted_dir(&base)
+        .map_err(|e| format!("refusing to export to {}: {e}", base.display()))?;
     let ts = jiff::ZonedDateTime::now().strftime("%Y%m%dT%H%M%S");
     let path = base.join(format!("users-{ts}.csv"));
 
@@ -950,42 +938,13 @@ fn handle_right_arrow(state: &mut AppState) {
         if state.current_tab < state.tabs.len() - 1 {
             state.current_tab += 1;
 
-            // If we're moving to a node tab (not "All" tab), check if we need to scroll
-            if state.current_tab > 0 {
-                let cols = Viewport::current().cols;
-                let mut available_width = cols.saturating_sub(8); // Space for "Tabs: " prefix
-
-                // Reserve space for "All" tab (always visible)
-                if !state.tabs.is_empty() {
-                    let all_tab_width = state.tabs[0].len() as u16 + 2;
-                    available_width = available_width.saturating_sub(all_tab_width);
-                }
-
-                // Calculate which node tabs are visible starting from scroll offset
-                let mut last_visible_node_tab_index = state.tab_scroll_offset;
-
-                for (node_index, tab) in state
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .skip(state.tab_scroll_offset)
-                {
-                    let tab_width = tab.len() as u16 + 2;
-                    if available_width < tab_width {
-                        break;
-                    }
-                    available_width -= tab_width;
-                    last_visible_node_tab_index = node_index - 1; // Convert to node tab index (subtract 1 for "All")
-                }
-
-                // Check if current tab is a node tab and not visible
-                let current_node_tab_index = state.current_tab - 1; // Convert to node tab index
-                if current_node_tab_index > last_visible_node_tab_index {
-                    state.tab_scroll_offset += 1;
-                }
-            }
-            // If moving to "All" tab, no scroll adjustment needed since it's always visible
+            state.tab_scroll_offset = scroll_offset_for_selected(
+                &state.tabs,
+                &state.connection_status,
+                state.current_tab,
+                state.tab_scroll_offset,
+                Viewport::current().cols,
+            );
         }
         state.gpu_scroll_offset = 0;
         state.storage_scroll_offset = 0;
@@ -2800,5 +2759,35 @@ mod tests {
             crate::ui::topology::TopologyViewMode::Graph,
             "M outside the Topology tab must not toggle topology_view_mode"
         );
+    }
+
+    #[test]
+    fn right_arrow_keeps_the_selected_ssh_tab_in_view() {
+        let mut state = AppState {
+            is_local_mode: false,
+            tabs: vec!["All".into()],
+            ..AppState::default()
+        };
+        for i in 0..40 {
+            let host = format!("admin@dgx-{i:02}:22");
+            let mut status = crate::app_state::ConnectionStatus::new(host.clone(), String::new());
+            status.mark_failure("host-key-rejected: x".into());
+            state.connection_status.insert(host.clone(), status);
+            state.tabs.push(host);
+        }
+        let cols = Viewport::current().cols;
+        for selected in 1..=40 {
+            handle_right_arrow(&mut state);
+            assert_eq!(state.current_tab, selected);
+            let needed = scroll_offset_for_selected(
+                &state.tabs,
+                &state.connection_status,
+                selected,
+                state.tab_scroll_offset,
+                cols,
+            );
+            assert_eq!(state.tab_scroll_offset, needed);
+        }
+        assert!(state.tab_scroll_offset > 40 - usize::from(cols / 40) - 1);
     }
 }

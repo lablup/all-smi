@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 
 use crate::device::GpuInfo;
-use crate::parsing::sanitize::MAX_DEVICES_PER_TYPE;
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, sanitize_text};
 
 /// The exact `nvidia-smi` command string the SSH transport should
 /// execute on a remote host. Kept as a single `&'static str` so the
@@ -118,6 +118,9 @@ pub fn parse_nvidia_smi_csv(
     Ok(out)
 }
 
+/// Longest part of a rejected line that its error keeps.
+const MAX_ERROR_LINE_BYTES: usize = 200;
+
 fn parse_row(
     line: &str,
     host_id: &str,
@@ -132,13 +135,16 @@ fn parse_row(
     // ">= N" check would let a malicious remote emit a shortened row
     // that silently aliases later metrics onto earlier columns (e.g.
     // making temperature-like values appear as power draw).
-    let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-    if cols.len() != EXPECTED_COLUMN_COUNT {
+    // Count first: a line can be as long as the whole output, and collecting
+    // one entry per comma would take many times its size.
+    let got = line.split(',').count();
+    if got != EXPECTED_COLUMN_COUNT {
         return Err(NvidiaSmiParseError::ColumnCount {
-            got: cols.len(),
-            line: line.to_string(),
+            got,
+            line: sanitize_text(line, MAX_ERROR_LINE_BYTES).into_owned(),
         });
     }
+    let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
 
     let get = |i: usize| -> &str { cols.get(i).copied().unwrap_or("") };
 
@@ -416,6 +422,17 @@ mod tests {
             assert_eq!(gpu.temperature, 0, "{bad}");
             assert_eq!(gpu.frequency, 0, "{bad}");
             assert_eq!(gpu.power_consumption, 0.0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejected_long_line_is_counted_and_cut() {
+        let csv = ",".repeat(1_000_000);
+        match parse_nvidia_smi_csv(&csv, "u@h", "h", "t").unwrap_err() {
+            NvidiaSmiParseError::ColumnCount { got, line } => {
+                assert_eq!(got, 1_000_001);
+                assert!(line.len() <= MAX_ERROR_LINE_BYTES);
+            }
         }
     }
 }

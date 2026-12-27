@@ -154,8 +154,9 @@ fn open_nvml_library() -> Option<libloading::Library> {
 }
 
 /// Keep the NVML library loaded for the life of the process. Returns whether
-/// it is pinned; a missing library is not an error, and NVML init then
-/// proceeds exactly as it would have without the pin. A held pin is never
+/// it is pinned; a missing library is not an error here. Without a pin, NVML init
+/// proceeds as usual on Linux and is refused on Windows
+/// (`nvml_handle::init_after_pin`). A held pin is never
 /// reopened; a failed one is retried on the next call.
 pub(crate) fn pin_library() -> bool {
     #[cfg(any(target_os = "linux", target_os = "windows"))]

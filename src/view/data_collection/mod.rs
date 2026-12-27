@@ -17,6 +17,8 @@ pub mod hostfile;
 pub mod local_collector;
 pub mod remote_collector;
 pub mod replay_collector;
+mod ssh_collect;
+mod ssh_host;
 pub mod ssh_strategy;
 pub mod strategy;
 

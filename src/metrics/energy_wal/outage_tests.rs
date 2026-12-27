@@ -199,7 +199,7 @@ impl Log {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_flush_task_that_cannot_open_the_file_resumes_when_it_can() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     faults::inject(&path, Fault::Open, 3);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
@@ -222,7 +222,7 @@ async fn a_flush_task_that_cannot_open_the_file_resumes_when_it_can() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_flush_task_that_loses_its_writer_resumes_when_it_can() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
@@ -249,7 +249,7 @@ async fn a_flush_task_that_loses_its_writer_resumes_when_it_can() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_final_flush_reopens_a_file_that_was_not_available() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     faults::inject(&path, Fault::Open, 1);
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -270,7 +270,7 @@ async fn the_final_flush_reopens_a_file_that_was_not_available() {
 /// opened, checking each cycle.
 #[tokio::test(flavor = "current_thread")]
 async fn deltas_stay_pending_while_there_is_no_writer() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let parent = dir.path().join("cache");
     let path = parent.join("energy-wal.bin");
     std::fs::write(&parent, b"a file where the directory belongs").unwrap();
@@ -299,7 +299,7 @@ async fn deltas_stay_pending_while_there_is_no_writer() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failure_at_the_final_flush_is_logged_as_not_retried() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     faults::inject(&path, Fault::Open, 2);
     let log = Log::capture();
@@ -317,7 +317,7 @@ async fn a_failure_at_the_final_flush_is_logged_as_not_retried() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_rename_keeps_the_old_file_and_every_delta() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     append_earlier(&path, 500.0);
     make_compaction_due(&path);
@@ -348,7 +348,7 @@ async fn a_failed_rename_keeps_the_old_file_and_every_delta() {
 async fn late_deltas_are_written_exactly_once() {
     for (failed_renames, failed_reopens) in [(1, 0), (1, 1), (0, 0), (0, 1)] {
         let case = format!("{failed_renames} failed renames, {failed_reopens} failed reopens");
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let path = wal_in(&dir);
         make_compaction_due(&path);
         let meter = Meter::new(WalReplayIndex::default()).await;
@@ -406,7 +406,7 @@ async fn late_deltas_are_written_exactly_once() {
 /// the old writer is closed.
 #[tokio::test(flavor = "current_thread")]
 async fn a_compaction_that_cannot_write_its_file_keeps_the_writer() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     std::fs::create_dir(dir.path().join("energy-wal.bin.tmp")).unwrap();
@@ -428,7 +428,7 @@ async fn a_compaction_that_cannot_write_its_file_keeps_the_writer() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_reopen_after_the_rename_counts_nothing_twice() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -453,7 +453,7 @@ async fn a_failed_reopen_after_the_rename_counts_nothing_twice() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_after_a_failed_replay_keeps_the_earlier_totals() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     append_earlier(&path, 5_000.0);
     make_compaction_due(&path);
@@ -490,7 +490,7 @@ async fn compaction_after_a_failed_replay_keeps_the_earlier_totals() {
 /// them.
 #[tokio::test(flavor = "current_thread")]
 async fn records_another_process_added_during_an_outage_are_not_compacted_away() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
     let replayed_len = meter.state.read().await.energy_wal_replay.known_len();
@@ -517,7 +517,7 @@ async fn records_another_process_added_during_an_outage_are_not_compacted_away()
 /// the length of the compacted file.
 #[tokio::test(flavor = "current_thread")]
 async fn records_added_after_a_compaction_without_a_reopen_are_kept() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -541,7 +541,7 @@ async fn records_added_after_a_compaction_without_a_reopen_are_kept() {
 /// the totals either.
 #[tokio::test(flavor = "current_thread")]
 async fn the_flush_task_checks_the_file_against_what_was_replayed() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     append_earlier(&path, 100.0);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
@@ -556,7 +556,7 @@ async fn the_flush_task_checks_the_file_against_what_was_replayed() {
 /// after a failure, does not have its totals.
 #[tokio::test(flavor = "current_thread")]
 async fn a_file_that_was_never_replayed_is_not_compacted() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     append_earlier(&path, 700.0);
     make_compaction_due(&path);
@@ -579,7 +579,7 @@ async fn run_flush_task_past_a_cycle(meter: &Meter, path: &Path) {
 /// the totals and deleted by the first compaction.
 #[tokio::test(flavor = "current_thread")]
 async fn records_past_the_size_warning_are_counted_and_survive_a_flush() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let file = std::fs::File::create(&path).unwrap();
     file.set_len((MAX_REPLAY_RECORDS * RECORD_LEN) as u64)
@@ -603,7 +603,7 @@ async fn records_past_the_size_warning_are_counted_and_survive_a_flush() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn deltas_the_writer_refuses_are_written_later() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let log = Log::capture();
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -637,7 +637,7 @@ async fn deltas_the_writer_refuses_are_written_later() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn repeated_compaction_failures_are_logged_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     faults::inject(&path, Fault::Rename, 2);
@@ -660,7 +660,7 @@ async fn repeated_compaction_failures_are_logged_once() {
 /// is taken, or the file looks changed by someone else.
 #[tokio::test(flavor = "current_thread")]
 async fn a_compaction_writes_out_the_old_buffer_first() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -677,7 +677,7 @@ async fn a_compaction_writes_out_the_old_buffer_first() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_panic_in_the_blocking_task_does_not_end_persistence() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let meter = Meter::new(WalReplayIndex::default()).await;
     let mut session = open_session(&path);
@@ -697,7 +697,7 @@ async fn a_panic_in_the_blocking_task_does_not_end_persistence() {
 /// The next start compacts instead, so that shutdown stays short.
 #[tokio::test(flavor = "current_thread")]
 async fn the_final_flush_does_not_compact() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(WalReplayIndex::default()).await;
@@ -713,7 +713,7 @@ async fn the_final_flush_does_not_compact() {
 /// to it then.
 #[test]
 fn a_file_that_changed_during_compaction_is_not_replaced() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let compacted = dir.path().join("compacted");
     std::fs::write(&compacted, b"").unwrap();
@@ -730,7 +730,7 @@ fn a_file_that_changed_during_compaction_is_not_replaced() {
 #[test]
 fn records_appended_after_a_torn_one_are_replayed() {
     for torn in 1..RECORD_LEN as u64 {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let path = wal_in(&dir);
         append_earlier(&path, 100.0);
         append_earlier(&path, 200.0);
@@ -753,7 +753,7 @@ fn a_fifo_is_refused_without_waiting() {
 
     use super::{open_secure_append, open_secure_read};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     // SAFETY: `c_path` is a valid NUL-terminated string for the whole call.
@@ -773,7 +773,7 @@ fn a_fifo_is_refused_without_waiting() {
 /// Neither a leftover nor a planted temporary file ends up in the WAL.
 #[tokio::test(flavor = "current_thread")]
 async fn a_compaction_starts_from_an_empty_temporary_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     append_earlier(&dir.path().join("energy-wal.bin.tmp"), 9_000.0);
@@ -830,7 +830,7 @@ mod held_file {
 
     #[test]
     fn open_and_replay_wait_for_a_briefly_held_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let path = wal_in(&dir);
         append_earlier(&path, 100.0);
 
@@ -846,7 +846,7 @@ mod held_file {
 
     #[test]
     fn a_file_that_stays_held_returns_the_error_in_bounded_time() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let path = wal_in(&dir);
         append_earlier(&path, 100.0);
         let _held = hold(&path, 0);
@@ -867,7 +867,7 @@ mod held_file {
     fn a_rename_reports_a_held_file_with_a_code_that_is_retried() {
         for share_mode in [0, SHARE_READ_WRITE] {
             for hold_target in [true, false] {
-                let dir = tempfile::tempdir().unwrap();
+                let dir = crate::common::test_env::trusted_tempdir().unwrap();
                 let (from, to) = (dir.path().join("from"), dir.path().join("to"));
                 std::fs::write(&from, b"new").unwrap();
                 std::fs::write(&to, b"old").unwrap();
@@ -883,7 +883,7 @@ mod held_file {
     #[test]
     fn the_compaction_rename_waits_for_a_briefly_held_file() {
         for hold_target in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::common::test_env::trusted_tempdir().unwrap();
             let path = wal_in(&dir);
             let compacted = dir.path().join("compacted");
             append_earlier(&path, 100.0);
@@ -900,7 +900,7 @@ mod held_file {
     /// retry, then released.
     #[tokio::test(flavor = "current_thread")]
     async fn the_flush_task_resumes_after_a_long_hold() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let path = wal_in(&dir);
         append_earlier(&path, 5_000.0);
         let held = hold(&path, 0);
@@ -950,7 +950,7 @@ async fn is_tracked(meter: &Meter) -> bool {
 
 #[tokio::test(flavor = "current_thread")]
 async fn an_evicted_device_keeps_its_total_across_compaction_and_return() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     make_compaction_due(&path);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
@@ -1000,7 +1000,7 @@ async fn an_evicted_device_keeps_its_total_across_compaction_and_return() {
 /// A crash right after the eviction, before any compaction.
 #[tokio::test(flavor = "current_thread")]
 async fn an_evicted_total_is_in_the_file_before_the_next_compaction() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let meter = Meter::new(replay_at_startup(path.clone()).await).await;
     meter.add_1000_joules(1).await;
@@ -1015,7 +1015,7 @@ async fn an_evicted_total_is_in_the_file_before_the_next_compaction() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_write_evicts_nothing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let meter = Meter::new(WalReplayIndex::default()).await;
     let mut session = open_session(&path);
@@ -1066,7 +1066,7 @@ fn the_device_cap_is_logged_once_an_hour_at_most() {
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_second_server_replays_the_wal_but_does_not_persist() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     append_earlier(&path, 500.0);
     let log = Log::capture();
@@ -1097,11 +1097,42 @@ async fn a_second_server_replays_the_wal_but_does_not_persist() {
     assert_eq!(recorded(&successor), Some(570.0));
 }
 
+/// A directory that may not be used costs one warning with the way out, and
+/// leaves the recorded totals alone.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_directory_is_reported_once_and_not_used() {
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    let link = dir.path().join("link");
+    std::fs::create_dir(&target).unwrap();
+    append_earlier(&target.join("energy-wal.bin"), 500.0);
+    let before = std::fs::read(target.join("energy-wal.bin")).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let log = Log::capture();
+
+    let startup = super::start(&link.join("energy-wal.bin"), PATIENCE).await;
+
+    assert!(!startup.persist && startup.lock.is_none());
+    assert!(startup.replay.is_empty());
+    assert_eq!(log.count(&["WARN"]), 1);
+    assert_eq!(
+        log.count(&["not using", "the directory that the link points to"]),
+        1
+    );
+    let names: Vec<_> = std::fs::read_dir(&target).unwrap().collect();
+    assert_eq!(names.len(), 1, "nothing is created there: {names:?}");
+    assert_eq!(
+        std::fs::read(target.join("energy-wal.bin")).unwrap(),
+        before
+    );
+}
+
 /// More totals than the replay index holds: the ones it had to skip are not
 /// deleted from the file by a compaction.
 #[tokio::test(flavor = "current_thread")]
 async fn a_file_with_too_many_devices_is_not_compacted() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let path = wal_in(&dir);
     let mut writer = WalWriter::open(&path).unwrap();
     for i in 1..=MAX_DEVICES as u64 {

@@ -302,13 +302,15 @@ pub struct LoadOutcome {
 /// * `explicit` — path supplied via `--config`. When `Some`, the loader
 ///   fails if the file does not exist or cannot be read. When `None`,
 ///   the loader probes [`crate::common::paths::candidate_config_paths`]
-///   and silently falls back to defaults when no file is found.
+///   and silently falls back to defaults when no file is found. A file
+///   that [`crate::common::paths::default_config_trust`] rejects, which
+///   happens only to root, is skipped with a warning.
 ///
 /// Env-var overrides are applied on top of the file values before the
 /// final [`Settings`] is returned. CLI-flag precedence is applied later
 /// in the caller (see `src/main.rs`).
 pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
-    load_with(explicit, &|_| Ok(()))
+    load_with(explicit, &paths::default_config_trust)
 }
 
 /// Start of the warning [`load_with`] records for a candidate its trust
@@ -324,6 +326,10 @@ pub const UNREADABLE_PREFIX: &str = "config: could not read ";
 /// rejected one is skipped with a warning and the search goes on, so an
 /// untrusted file can neither configure the caller nor stop it. An
 /// `explicit` path is the operator's own choice and is never filtered.
+///
+/// On Unix, `trust` gets the path with the links in its directory resolved,
+/// and that same path is read afterwards. Warnings and
+/// [`Settings::source_path`] name the candidate itself.
 pub fn load_with(
     explicit: Option<&Path>,
     trust: &dyn Fn(&Path) -> Result<(), String>,
@@ -347,8 +353,8 @@ fn load_from(
             let (raw, unknown) = parse_toml(&contents)?;
             check_schema_version(&raw)?;
             (raw, Some(path.to_path_buf()), unknown)
-        } else if let Some(path) = first_trusted(candidates, trust, &mut warnings) {
-            match read_config_capped(&path) {
+        } else if let Some((path, resolved)) = first_trusted(candidates, trust, &mut warnings) {
+            match read_config_capped(&resolved) {
                 Ok(contents) => {
                     let (raw, unknown) = parse_toml(&contents)?;
                     check_schema_version(&raw)?;
@@ -387,24 +393,27 @@ fn load_from(
     Ok(LoadOutcome { settings, warnings })
 }
 
-/// The first existing candidate that passes `trust`. Each rejected one adds
-/// a warning.
+/// The first existing candidate that passes `trust`, and the path to read it
+/// from. Each rejected one adds a warning.
 fn first_trusted(
     candidates: Vec<PathBuf>,
     trust: &dyn Fn(&Path) -> Result<(), String>,
     warnings: &mut Vec<String>,
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, PathBuf)> {
     candidates
         .into_iter()
         .filter(|path| path.exists())
-        .find(|path| match trust(path) {
-            Ok(()) => true,
-            Err(reason) => {
-                warnings.push(format!(
-                    "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
-                    path.display()
-                ));
-                false
+        .find_map(|path| {
+            let resolved = paths::resolve_parent(&path);
+            match trust(&resolved) {
+                Ok(()) => Some((path, resolved)),
+                Err(reason) => {
+                    warnings.push(format!(
+                        "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
+                        path.display()
+                    ));
+                    None
+                }
             }
         })
 }
