@@ -42,6 +42,8 @@
 use std::path::Path;
 
 use crate::common::paths::{APP_DIR_NAME, cache_dir};
+use crate::common::secure_write::{create_trusted_dir, ensure_trusted_dir};
+use crate::utils::path_trust::running_as_root;
 
 /// Run the migration. Safe to call multiple times — once the legacy
 /// directory has been drained, subsequent invocations are no-ops.
@@ -59,6 +61,17 @@ pub fn migrate_legacy_cache_paths() {
     // Common case on Linux without `$XDG_CACHE_HOME`: old == new and
     // there is nothing to move. Exit before touching the filesystem.
     if old_root == new_root {
+        return;
+    }
+    // Root must not move files for whoever controls these directories, which
+    // is the case when `sudo` kept the caller's `HOME`. The user's own next
+    // run does the migration.
+    if running_as_root() {
+        if let Ok(old_root) = ensure_trusted_dir(&old_root)
+            && let Ok(new_root) = create_trusted_dir(&new_root)
+        {
+            migrate_legacy_cache_root(&old_root, &new_root);
+        }
         return;
     }
     migrate_legacy_cache_root(&old_root, &new_root);
@@ -198,7 +211,7 @@ mod tests {
     use super::*;
 
     fn tempdir() -> tempfile::TempDir {
-        tempfile::tempdir().expect("create tempdir")
+        crate::common::test_env::trusted_tempdir().expect("create tempdir")
     }
 
     #[test]

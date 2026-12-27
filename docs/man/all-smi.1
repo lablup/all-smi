@@ -680,7 +680,7 @@ flag it used to require is now an accepted no-op. When
 .I libze_loader.so.1
 (Linux) or
 .I ze_loader.dll
-(Windows, installed with the Intel graphics driver) is present at runtime, additional per-engine activity metrics (including the XMX
+(Windows, loaded only from System32, where the Intel graphics driver installs it) is present at runtime, additional per-engine activity metrics (including the XMX
 .B COMPUTE_SINGLE
 class not reachable via sysfs), energy-counter-derived power, temperature, dedicated/local memory state, frequency, and fan readings are surfaced when the corresponding Sysman domains are available and fresh. Seeded power and engine samples do not overwrite sysfs/WMI fallbacks. Missing loaders, missing optional symbols, unsupported domains, and permission failures degrade silently to the sysfs/WMI baseline, and per-field detail entries identify mixed metric sources.
 .TP
@@ -850,6 +850,13 @@ A missing or malformed
 target is a hard error (exit 2); implicit discovery silently falls back
 to compiled defaults plus env vars when no candidate file exists.
 .RE
+.RS
+On Linux and macOS, root skips a candidate, with a warning, unless the file
+and every directory above it belong to root and are not writable by other users
+or by a group other than gid 0. This affects \fBsudo\fR with a preserved
+\fBHOME\fR; use \fBsudo -H\fR there. A path given with \fB--config\fR is never
+skipped.
+.RE
 .TP
 .I energy-wal.bin
 Disk-backed write-ahead log persisting the cumulative joules counter
@@ -868,6 +875,10 @@ at startup, the counters start from zero until the next restart, and the
 recorded totals stay in the file.
 On Unix a \fI.lock\fR file next to it marks it as in use. A second instance on
 the same file starts from the recorded totals and does not persist its own.
+The directory must not be a symbolic link. For root on Linux and macOS, it and
+every directory above it must also belong to root and not be writable by other
+users or by a group other than gid 0. Otherwise the file is not used and the
+counters stay in memory.
 See
 .B ENERGY ACCOUNTING
 below for the \fBALL_SMI_ENERGY_WAL_PATH\fR / \fBALL_SMI_ENERGY_NO_WAL\fR
@@ -989,7 +1000,7 @@ Set to 1 or true to send the token over cleartext HTTP to non\-loopback hosts to
 Proxy for HTTP remote monitoring. It also applies to loopback addresses, and it can read the token in requests to http:// hosts.
 .TP
 .B ALL_SMI_AMD_PLUGIN
-Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides and world-writable plugin paths are refused; the current working directory is never searched.
+Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
 .TP
 .B RUST_LOG
 Set logging level (e.g., debug, info, warn, error)
