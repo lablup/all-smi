@@ -2,6 +2,13 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
+- `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
+- `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
+- Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
+
 ## v0.31.3 (2026/12/27)
 
 - Added the Home and End keys to the GPU list, the process list, and the Users tab. The TUI help listed them, but nothing handled them (#559).

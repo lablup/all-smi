@@ -104,7 +104,7 @@ Key flags:
 | `--ssh user@host[:port][,...]` | — | Comma-separated SSH targets. |
 | `--ssh-hostfile <path>` | — | One `user@host[:port]` per line; `#` comments allowed. |
 | `--ssh-key <path>` | auto-probe | Overrides `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` discovery. |
-| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | Matches OpenSSH semantics. |
+| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | `yes` refuses unknown host keys, `accept-new` trusts a host on first use, `no` accepts any key. See [Host key verification](#host-key-verification) for what is read from `known_hosts`. |
 | `--ssh-timeout-secs <n>` | `10` | Per-target TCP/handshake timeout. |
 | `--ssh-fallback nvidia-smi,rocm-smi,none` | both enabled | Which shim(s) to try when `all-smi` is absent. |
 | `--ssh-known-hosts <path>` | `~/.ssh/known_hosts` | Custom known-hosts file. |
@@ -124,6 +124,15 @@ Security notes:
   `~/.bashrc`). If persistence fails, accepted keys are kept in an
   in-process cache so a subsequent connection in the same run can still
   detect a key change.
+
+### Host key verification
+
+`yes` and `accept-new` read the `known_hosts` file as follows:
+
+- Plain, `[host]:port`, comma-separated, and hashed (`HashKnownHosts yes`) entries are matched against the target. Plain host names must match the target exactly, including case. New entries are written in plain form.
+- A key on an `@revoked` line is rejected even if another line trusts it. A revocation whose host field contains a wildcard or a negation (`*`, `?`, `!`), or a hash all-smi cannot read, applies to every host.
+- `@cert-authority` lines, and wildcard or negated host patterns on other lines, are not evaluated. A host covered only by such a line counts as unknown.
+- `accept-new` refuses to add a host while the file has entries that might cover it but cannot be evaluated: a malformed or unknown host hash, or a matching line whose key cannot be parsed. Correct or remove the entry, or add the host with `ssh`.
 
 ## Interactive UI
 - **Enhanced Controls:**

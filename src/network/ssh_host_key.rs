@@ -24,18 +24,64 @@
 //! * [`AcceptNewVerifier`] — `accept-new`, TOFU: accept on first
 //!   connect and persist the key, reject if the saved key differs.
 //!
+//! Reading and writing the file is in `crate::network::known_hosts`,
+//! which evaluates hashed entries and `@revoked` lines. Both verifiers
+//! that use it apply the same rules, in the order given by `judge`.
+//!
 //! Kept in its own file so [`crate::network::ssh_client`] stays under
 //! the 500-line soft limit.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use russh::keys::ssh_key;
 
+use crate::network::known_hosts::{KnownHostsMatch, known_hosts_append, known_hosts_lookup};
 use crate::network::ssh_client::{HostKeyVerifier, SshClientError};
 use crate::network::ssh_transport::StrictHostKey;
+
+/// What the `known_hosts` file decides about a presented key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Judgement {
+    Trusted,
+    /// Rejected under every policy that reads the file, with the reason.
+    Rejected(&'static str),
+    /// The file says nothing about this host.
+    UnknownHost,
+}
+
+/// Apply the file's entries to `key`. Revocation comes first, so no other
+/// line can restore trust in a revoked key.
+fn judge(known: &KnownHostsMatch, key: &ssh_key::PublicKey) -> Judgement {
+    // Compare the key data only: `PublicKey` equality includes the
+    // comment, which a saved line may have and a presented key never has.
+    let contains =
+        |keys: &[ssh_key::PublicKey]| keys.iter().any(|k| k.key_data() == key.key_data());
+    if contains(&known.revoked) {
+        Judgement::Rejected("revoked")
+    } else if contains(&known.trusted) {
+        Judgement::Trusted
+    } else if !known.trusted.is_empty() {
+        Judgement::Rejected("changed")
+    } else if known.unevaluated > 0 {
+        Judgement::Rejected("unevaluated-entries")
+    } else {
+        Judgement::UnknownHost
+    }
+}
+
+/// Log a rejection and return the verifier's answer for it.
+fn reject(host: &str, port: u16, reason: &'static str) -> Result<bool, SshClientError> {
+    tracing::warn!(
+        host = host,
+        port = port,
+        reason = reason,
+        "SSH host key rejected"
+    );
+    Ok(false)
+}
 
 /// `--ssh-strict-host-key=no`: accept any key. Logs a warning so the
 /// audit trail still shows the decision.
@@ -85,7 +131,11 @@ impl HostKeyVerifier for StrictVerifier {
                 return Ok(false);
             }
         };
-        Ok(known.iter().any(|k| k == key))
+        match judge(&known, key) {
+            Judgement::Trusted => Ok(true),
+            Judgement::Rejected(reason) => reject(host, port, reason),
+            Judgement::UnknownHost => reject(host, port, "unknown"),
+        }
     }
 }
 
@@ -163,198 +213,47 @@ impl HostKeyVerifier for AcceptNewVerifier {
         port: u16,
         key: &ssh_key::PublicKey,
     ) -> Result<bool, SshClientError> {
-        match known_hosts_lookup(&self.known_hosts_path, host, port) {
-            Ok(keys) => {
-                if keys.iter().any(|k| k == key) {
-                    // Known from persisted file.
-                    return Ok(true);
-                }
-                // File has entries for this host but none match, or file
-                // has no entries for this host. Decide based on whether
-                // the file already knew about the host at all: if yes,
-                // this is a key change → reject. If no, it is a first
-                // connect → TOFU.
-                if !keys.is_empty() {
-                    return Ok(false);
-                }
-                // First-time from persistent store. Check memory cache
-                // in case a previous connect in this process saw this
-                // host but could not persist it.
-                if self.memory_cache_any_for(host, port) {
-                    // We have a prior in-memory decision: only accept
-                    // if this specific fingerprint matches it.
-                    return Ok(self.memory_cache_contains(host, port, key));
-                }
-                // Genuinely first sighting anywhere. Persist; fall back
-                // to the in-memory cache if persistence fails so a
-                // subsequent connection in the same process can still
-                // detect a key change.
-                match known_hosts_append(&self.known_hosts_path, host, port, key) {
-                    Ok(()) => {}
-                    Err(e) => {
-                        tracing::error!(
-                            host = host,
-                            port = port,
-                            path = %self.known_hosts_path.display(),
-                            error = %e,
-                            "accept-new: could not persist host key; caching in memory for this process only"
-                        );
-                        self.memory_cache_insert(host, port, key);
-                    }
-                }
-                Ok(true)
-            }
+        let known = match known_hosts_lookup(&self.known_hosts_path, host, port) {
+            Ok(k) => k,
             Err(e) => {
                 tracing::warn!(
                     host = host,
+                    port = port,
                     error = %e,
                     "accept-new: could not read known_hosts, refusing"
                 );
-                Ok(false)
+                return Ok(false);
             }
-        }
-    }
-}
-
-/// Look up every saved public key for `host:port` in the given
-/// `known_hosts`-style file.
-///
-/// Supports the common OpenSSH formats:
-/// * plain host: `dgx-01 ssh-ed25519 AAAA…`
-/// * host + port: `[dgx-01]:2222 ssh-ed25519 AAAA…`
-/// * comma-separated host list: `dgx-01,10.0.0.1 ssh-ed25519 AAAA…`
-///
-/// Hashed hostnames (`|1|…`) are skipped rather than matched — we do
-/// not implement the HMAC-SHA1 hostname lookup OpenSSH uses. Our own
-/// [`known_hosts_append`] never writes the hashed form, so this is a
-/// no-op for files we created. Third-party files still function; the
-/// hashed lines are ignored.
-pub(crate) fn known_hosts_lookup(
-    path: &Path,
-    host: &str,
-    port: u16,
-) -> Result<Vec<ssh_key::PublicKey>, std::io::Error> {
-    let content = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut out = Vec::new();
-    let needle_bracket = format!("[{host}]:{port}");
-    for raw in content.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (host_field, rest) = match line.split_once(char::is_whitespace) {
-            Some(p) => p,
-            None => continue,
         };
-        // Skip OpenSSH hashed-hostname entries — we do not implement
-        // the HMAC-SHA1 lookup they require.
-        if host_field.starts_with("|1|") {
-            continue;
+        match judge(&known, key) {
+            Judgement::Trusted => return Ok(true),
+            Judgement::Rejected(reason) => return reject(host, port, reason),
+            Judgement::UnknownHost => {}
         }
-        // OpenSSH allows a comma-separated list of host patterns on a
-        // single line. Any one of them may match.
-        let mut matched = false;
-        for token in host_field.split(',') {
-            let token = token.trim();
-            if token.is_empty() {
-                continue;
+        // The file does not know the host. A previous connect in this
+        // process may have accepted a key it could not persist: only that
+        // key is accepted then.
+        if self.memory_cache_any_for(host, port) {
+            if self.memory_cache_contains(host, port, key) {
+                return Ok(true);
             }
-            let hit = if port == 22 {
-                token == host || token == needle_bracket
-            } else {
-                token == needle_bracket
-            };
-            if hit {
-                matched = true;
-                break;
-            }
+            return reject(host, port, "changed");
         }
-        if !matched {
-            continue;
+        // Genuinely first sighting anywhere. Persist; fall back to the
+        // in-memory cache if persistence fails so a subsequent connection
+        // in the same process can still detect a key change.
+        if let Err(e) = known_hosts_append(&self.known_hosts_path, host, port, key) {
+            tracing::error!(
+                host = host,
+                port = port,
+                path = %self.known_hosts_path.display(),
+                error = %e,
+                "accept-new: could not persist host key; caching in memory for this process only"
+            );
+            self.memory_cache_insert(host, port, key);
         }
-        // rest is `<algo> <base64> [comment]`. That format matches
-        // the OpenSSH public-key format `from_openssh` expects.
-        let trimmed = rest.trim();
-        if let Ok(key) = ssh_key::PublicKey::from_openssh(trimmed) {
-            out.push(key);
-        }
+        Ok(true)
     }
-    Ok(out)
-}
-
-/// Append a `host key` entry to `known_hosts` without following
-/// symlinks.
-///
-/// Security: if an attacker controls the directory holding the
-/// `known_hosts` file, they could pre-plant a symlink pointing at
-/// `~/.bashrc` or another shell rc file. When we then append a new
-/// "host key" line, the attacker-chosen bytes (host name + key data)
-/// would land in that file. We defend with a double-check:
-///
-/// 1. `symlink_metadata` — explicit refusal if the target path is a
-///    symlink at the time we check.
-/// 2. `O_NOFOLLOW` on the `open` syscall (Unix) — the kernel itself
-///    refuses to open through a final-component symlink, closing the
-///    TOCTOU window between the metadata check and the open.
-///
-/// On create, we set mode `0o600` to match OpenSSH's semantics for new
-/// `known_hosts` files.
-fn known_hosts_append(
-    path: &Path,
-    host: &str,
-    port: u16,
-    key: &ssh_key::PublicKey,
-) -> Result<(), std::io::Error> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    // Reject a pre-existing symlink up-front. This is deliberately
-    // checked even on non-Unix platforms so the attack surface is
-    // narrowed everywhere.
-    if path.exists() {
-        let md = std::fs::symlink_metadata(path)?;
-        if md.file_type().is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "refusing to append to symlinked known_hosts at {}",
-                    path.display()
-                ),
-            ));
-        }
-    }
-    let host_field = if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
-    };
-    let key_str = key.to_openssh().map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("could not serialise host key: {e}"),
-        )
-    })?;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // 0o600 mirrors OpenSSH's default mode for fresh known_hosts
-        // files. O_NOFOLLOW closes the TOCTOU window between the
-        // symlink_metadata check above and the actual open.
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts.open(path)?;
-    // Entry form: `host <ssh-ed25519 AAAA… comment>` — the openssh
-    // encoding already includes the `<alg> <base64>` prefix, so we
-    // just prepend the host field.
-    writeln!(file, "{host_field} {key_str}")?;
-    Ok(())
 }
 
 /// Build the right [`HostKeyVerifier`] for a given policy + known-hosts
@@ -382,79 +281,9 @@ fn default_known_hosts() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Two pre-generated ed25519 public keys used by fixtures that
-    /// need to simulate a "key change" between connections. Generated
-    /// with `ssh-keygen -t ed25519`; kept as literal strings so tests
-    /// are hermetic (no RNG, no filesystem) and deterministic across
-    /// runs. These keys exist only as test fixtures — their private
-    /// halves are discarded.
-    const TEST_KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILbRhbtx7s0p+e18aTwbGaHN+8UqaBcSRNCE+GU5v6Q7 all-smi-test-a";
-    const TEST_KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO+UHj3N+jyzN/51w3elCnDai2okb8wc+d4JCKQGd23o all-smi-test-b";
-
-    fn test_public_key() -> ssh_key::PublicKey {
-        ssh_key::PublicKey::from_openssh(TEST_KEY_A).expect("fixture key A must parse")
-    }
-
-    fn test_public_key_pair() -> (ssh_key::PublicKey, ssh_key::PublicKey) {
-        (
-            ssh_key::PublicKey::from_openssh(TEST_KEY_A).expect("fixture key A must parse"),
-            ssh_key::PublicKey::from_openssh(TEST_KEY_B).expect("fixture key B must parse"),
-        )
-    }
-
-    #[test]
-    fn known_hosts_lookup_missing_file_is_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nonexistent");
-        let keys = known_hosts_lookup(&path, "host", 22).unwrap();
-        assert!(keys.is_empty());
-    }
-
-    #[test]
-    fn known_hosts_lookup_skips_comments() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        std::fs::write(&path, "# a comment\n\n").unwrap();
-        assert!(known_hosts_lookup(&path, "host", 22).unwrap().is_empty());
-    }
-
-    #[test]
-    fn known_hosts_lookup_matches_multi_host_line() {
-        // OpenSSH-style comma-separated host list: any of the tokens
-        // must be accepted as a match for the requested host.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        let key = test_public_key();
-        let key_str = key.to_openssh().unwrap();
-        std::fs::write(&path, format!("host-a,host-b,host-c {key_str}\n")).unwrap();
-
-        let keys = known_hosts_lookup(&path, "host-b", 22).unwrap();
-        assert_eq!(keys.len(), 1, "multi-host entry must match middle token");
-        assert_eq!(keys[0], key);
-
-        let keys = known_hosts_lookup(&path, "host-c", 22).unwrap();
-        assert_eq!(keys.len(), 1, "multi-host entry must match last token");
-
-        let keys = known_hosts_lookup(&path, "not-in-list", 22).unwrap();
-        assert!(keys.is_empty(), "hostname absent from list must not match");
-    }
-
-    #[test]
-    fn known_hosts_lookup_skips_hashed_hostnames() {
-        // Hashed hostname lines (leading `|1|`) are skipped rather
-        // than rejected — the file remains usable overall.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kh");
-        let key = test_public_key();
-        let key_str = key.to_openssh().unwrap();
-        let hashed_line = "|1|AAAA|BBBB ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGarbage";
-        std::fs::write(&path, format!("{hashed_line}\nplain-host {key_str}\n")).unwrap();
-
-        let keys = known_hosts_lookup(&path, "plain-host", 22).unwrap();
-        assert_eq!(keys.len(), 1);
-        assert_eq!(keys[0], key);
-    }
+    use crate::network::known_hosts::tests::{
+        HASHED_HOST, TEST_KEY_A, UNEVALUABLE_HOSTS, test_public_key, test_public_key_pair,
+    };
 
     #[test]
     fn build_verifier_picks_correct_type() {
@@ -468,45 +297,103 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn known_hosts_append_refuses_symlink_target() {
-        // C1 regression: a pre-planted symlink at the known_hosts path
-        // must NOT be dereferenced when we append. The target file
-        // must remain untouched.
-        use std::os::unix::fs::symlink;
-
+    /// Run both verifiers against a file with `content`, assert that
+    /// neither changes it, and return `(strict, accept_new)`.
+    async fn verify_both(content: &str, key: &ssh_key::PublicKey) -> (bool, bool) {
         let dir = tempfile::tempdir().unwrap();
-        let decoy = dir.path().join("decoy.txt");
-        std::fs::write(&decoy, b"original-contents\n").unwrap();
-        let kh_path = dir.path().join("kh");
-        symlink(&decoy, &kh_path).expect("creating symlink");
-
-        let key = test_public_key();
-        let err = known_hosts_append(&kh_path, "attacker-host", 22, &key)
-            .expect_err("append through symlink must fail");
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-
-        // Decoy file must still contain exactly its original bytes.
-        let after = std::fs::read_to_string(&decoy).unwrap();
-        assert_eq!(
-            after, "original-contents\n",
-            "symlink target must not be appended to"
-        );
+        let path = dir.path().join("kh");
+        std::fs::write(&path, content).unwrap();
+        let strict = build_verifier(StrictHostKey::Yes, Some(path.clone()));
+        let strict = strict.verify("example.com", 22, key).await.unwrap();
+        let accept_new = build_verifier(StrictHostKey::AcceptNew, Some(path.clone()));
+        let accept_new = accept_new.verify("example.com", 22, key).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        (strict, accept_new)
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn known_hosts_append_creates_with_restrictive_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let kh_path = dir.path().join("kh");
-        let key = test_public_key();
-        known_hosts_append(&kh_path, "host", 22, &key).expect("clean append must succeed");
+    /// Files that trust key A for `example.com` and also revoke it.
+    fn revoked_fixtures() -> [String; 3] {
+        ["example.com", "*", "|2|unknown|scheme"]
+            .map(|hosts| format!("example.com {TEST_KEY_A}\n@revoked {hosts} {TEST_KEY_A}\n"))
+    }
 
-        let md = std::fs::metadata(&kh_path).unwrap();
-        let mode = md.permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "fresh known_hosts must be mode 0o600");
+    #[tokio::test]
+    async fn accept_new_rejects_changed_key_for_hashed_host() {
+        let (key_a, key_b) = test_public_key_pair();
+        let content = format!("{HASHED_HOST} {TEST_KEY_A}\n");
+        assert!(!verify_both(&content, &key_b).await.1);
+        assert!(verify_both(&content, &key_a).await.1);
+    }
+
+    #[tokio::test]
+    async fn strict_accepts_key_from_hashed_entry() {
+        let (key_a, key_b) = test_public_key_pair();
+        let content = format!("{HASHED_HOST} {TEST_KEY_A}\n");
+        assert!(verify_both(&content, &key_a).await.0);
+        assert!(!verify_both(&content, &key_b).await.0);
+    }
+
+    #[tokio::test]
+    async fn strict_rejects_revoked_key() {
+        for content in revoked_fixtures() {
+            let accepted = verify_both(&content, &test_public_key()).await.0;
+            assert!(!accepted, "{content}");
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_new_rejects_revoked_key() {
+        for content in revoked_fixtures() {
+            let accepted = verify_both(&content, &test_public_key()).await.1;
+            assert!(!accepted, "{content}");
+        }
+    }
+
+    #[tokio::test]
+    async fn verifiers_ignore_key_comments() {
+        // The key a server presents has no comment; a saved line may.
+        let mut presented = test_public_key();
+        presented.set_comment("");
+        let trusted = format!("example.com {TEST_KEY_A}\n");
+        assert_eq!(verify_both(&trusted, &presented).await, (true, true));
+        let revoked = format!("{trusted}@revoked * {TEST_KEY_A}\n");
+        assert_eq!(verify_both(&revoked, &presented).await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn accept_new_refuses_when_entries_unevaluable() {
+        let garbage_key = ["example.com ssh-ed25519 AAAAgarbage\n".to_string()];
+        let hosts = UNEVALUABLE_HOSTS.map(|host| format!("{host} {TEST_KEY_A}\n"));
+        for content in hosts.into_iter().chain(garbage_key) {
+            let accepted = verify_both(&content, &test_public_key()).await;
+            assert_eq!(accepted, (false, false), "{content}");
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_new_checks_revocation_before_memory_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kh");
+        let key = test_public_key();
+        let verifier = AcceptNewVerifier::new(path.clone());
+        verifier.memory_cache_insert("example.com", 22, &key);
+        assert!(verifier.verify("example.com", 22, &key).await.unwrap());
+
+        std::fs::write(&path, format!("@revoked * {TEST_KEY_A}\n")).unwrap();
+        assert!(!verifier.verify("example.com", 22, &key).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn accept_new_persists_first_sighting() {
+        // Hashed entries of other hosts do not block first use.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kh");
+        std::fs::write(&path, format!("{HASHED_HOST} {TEST_KEY_A}\n")).unwrap();
+        let (key_a, key_b) = test_public_key_pair();
+        let verifier = build_verifier(StrictHostKey::AcceptNew, Some(path));
+        assert!(verifier.verify("new-host", 22, &key_a).await.unwrap());
+        assert!(verifier.verify("new-host", 22, &key_a).await.unwrap());
+        assert!(!verifier.verify("new-host", 22, &key_b).await.unwrap());
     }
 
     #[tokio::test]

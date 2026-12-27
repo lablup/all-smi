@@ -514,7 +514,7 @@ fn is_integrated_name(name: &str) -> bool {
                 return false;
             }
             let first = bytes[0] as char;
-            matches!(first, 'a' | 'b' | 'c' | 'd') && bytes[1..].iter().all(|b| b.is_ascii_digit())
+            matches!(first, 'a'..='d') && bytes[1..].iter().all(|b| b.is_ascii_digit())
         });
     if has_arc_model || lower.contains("b-series") || lower.contains("a-series") {
         return false;
