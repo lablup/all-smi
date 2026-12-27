@@ -694,9 +694,9 @@ pub struct DoctorArgs {
 /// Configuration file:
 ///   Optional TOML file. Precedence: CLI flags > env vars > config file > built-in defaults.
 ///   Active path (this platform):
-///     <resolved-path>   (active | not found)
+///     <resolved-path>   (active | not found | ignored: <reason>)
 ///   Also searched:
-///     <other-candidate>   (active | not found)
+///     <other-candidate>   (active | not found | ignored: <reason>)
 ///   Inspect:  all-smi config path   Init:  all-smi config init   Print merged:  all-smi config print
 ///   Override path with --config <PATH>.
 /// ```
@@ -709,12 +709,12 @@ pub struct DoctorArgs {
 /// candidate.
 pub fn config_help_block() -> String {
     let resolved = paths::active_config_path();
-    let line = paths::format_path_with_existence(resolved.as_deref());
+    let line = paths::format_discovered_path(resolved.as_deref());
 
     let others: String = paths::candidate_config_paths()
         .iter()
         .filter(|p| Some(p.as_path()) != resolved.as_deref())
-        .map(|p| format!("\n    {}", paths::format_path_with_existence(Some(p))))
+        .map(|p| format!("\n    {}", paths::format_discovered_path(Some(p))))
         .collect();
     let also = if others.is_empty() {
         String::new()

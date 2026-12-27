@@ -537,23 +537,11 @@ fn export_users_csv(state: &mut AppState) -> Result<String, String> {
     // lands under `~/Library/Caches/`, Windows under `%LOCALAPPDATA%`.
     let base = crate::common::paths::cache_dir()
         .ok_or_else(|| "no cache directory available in environment".to_string())?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("mkdir {}: {e}", base.display()))?;
-    // Defense in depth: refuse to write when the cache dir itself is a
-    // symlink. `create_dir_all` is a no-op if the path already exists as
-    // a symlink-to-dir, so without this check an attacker who controls
-    // `~/.cache/all-smi` could redirect the CSV into any directory the
-    // user is allowed to write to.
-    #[cfg(unix)]
-    {
-        let meta = std::fs::symlink_metadata(&base)
-            .map_err(|e| format!("stat {}: {e}", base.display()))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!(
-                "refusing to export: cache dir {} is a symlink",
-                base.display()
-            ));
-        }
-    }
+    // Refuse a cache dir that is a symlink, or for root one that another
+    // user controls: either could redirect the CSV into any directory this
+    // process is allowed to write to.
+    let base = crate::common::secure_write::create_trusted_dir(&base)
+        .map_err(|e| format!("refusing to export to {}: {e}", base.display()))?;
     let ts = jiff::ZonedDateTime::now().strftime("%Y%m%dT%H%M%S");
     let path = base.join(format!("users-{ts}.csv"));
 

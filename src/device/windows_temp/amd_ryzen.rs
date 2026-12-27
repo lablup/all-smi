@@ -22,12 +22,16 @@
 //! ## Security Note
 //! This module only loads DLLs from absolute paths in standard AMD installation
 //! directories to prevent DLL hijacking attacks. Relative paths are not used.
+//! Their dependencies come from the DLL's own directory or System32 only.
 //!
 //! ## Thread Safety
 //! The AMD Ryzen Master SDK is assumed to be thread-safe for read operations.
 //! All SDK calls are protected by a RwLock for additional safety.
 
 use super::TemperatureResult;
+use libloading::os::windows::{
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WinLibrary,
+};
 use libloading::{Library, Symbol};
 use once_cell::sync::OnceCell;
 use std::ffi::c_int;
@@ -147,8 +151,16 @@ impl AmdRyzenSource {
     fn do_load_library(&self) -> bool {
         for path in AMD_DLL_PATHS {
             // SAFETY: Loading a shared library is inherently unsafe.
-            // We trust that the AMD DLL at the known paths is valid.
-            match unsafe { Library::new(*path) } {
+            // We trust that the AMD DLL at the known paths is valid. The
+            // flags look for its dependencies in its own directory and in
+            // System32 only.
+            let loaded = unsafe {
+                WinLibrary::load_with_flags(
+                    *path,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+            };
+            match loaded.map(Library::from) {
                 Ok(lib) => {
                     // Try to initialize the platform
                     // SAFETY: We're calling the documented PlatformInit function.
