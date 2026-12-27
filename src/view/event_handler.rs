@@ -417,6 +417,18 @@ fn handle_users_tab_keys(key_event: KeyEvent, state: &mut AppState) -> bool {
             }
             true
         }
+        KeyCode::Home | KeyCode::End => {
+            let target = if code == KeyCode::Home {
+                0
+            } else {
+                row_count.saturating_sub(1)
+            };
+            if state.users_tab_state.selected_row != target {
+                state.users_tab_state.selected_row = target;
+                state.mark_data_changed();
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -963,6 +975,8 @@ fn handle_navigation_keys(key_event: KeyEvent, state: &mut AppState, args: &View
         KeyCode::Down => handle_down_arrow(state, args),
         KeyCode::PageUp => handle_page_up(state, args),
         KeyCode::PageDown => handle_page_down(state, args),
+        KeyCode::Home => handle_home(state, args),
+        KeyCode::End => handle_end(state, args),
         KeyCode::Char('p') => state.sort_criteria = SortCriteria::Pid,
         KeyCode::Char('c') => state.sort_criteria = SortCriteria::CpuPercent,
         KeyCode::Char('m') => state.sort_criteria = SortCriteria::MemoryPercent,
@@ -1168,6 +1182,62 @@ fn handle_page_down(state: &mut AppState, args: &ViewArgs) {
                 state.start_index = state.selected_process_index - visible + 1;
             }
         }
+    }
+}
+
+/// Whether scrolling keys drive the remote GPU list rather than the local
+/// process list. Replay renders the remote layout.
+fn scrolls_gpu_list(state: &AppState, args: &ViewArgs) -> bool {
+    args.hosts.is_some()
+        || args.hostfile.is_some()
+        || args.replay.is_some()
+        || (args.hide_storage && !state.is_local_mode)
+}
+
+/// Number of process rows the renderer shows, after the GPU-process filter
+/// and the interactive filter query.
+fn displayed_process_count(state: &AppState) -> usize {
+    let query = state
+        .filter_query
+        .as_ref()
+        .filter(|_| state.filter_hide_nonmatching);
+    state
+        .process_info
+        .iter()
+        .filter(|p| !state.gpu_filter_enabled || p.used_memory > 0)
+        .filter(|p| query.is_none_or(|expr| crate::ui::filter_dsl::apply(Some(expr), *p)))
+        .count()
+}
+
+fn handle_home(state: &mut AppState, args: &ViewArgs) {
+    if scrolls_gpu_list(state, args) {
+        state.gpu_scroll_offset = 0;
+        state.storage_scroll_offset = 0;
+    } else {
+        state.selected_process_index = 0;
+        state.start_index = 0;
+    }
+}
+
+fn handle_end(state: &mut AppState, args: &ViewArgs) {
+    if scrolls_gpu_list(state, args) {
+        let (max_gpu_items, _) = remote_gpu_page_items(state, args);
+        let total_gpus = if state.current_tab == 0 {
+            state.gpu_info.len()
+        } else {
+            state
+                .gpu_info
+                .iter()
+                .filter(|info| info.host_id == state.tabs[state.current_tab])
+                .count()
+        };
+        // At least one row stays on screen when the viewport fits none.
+        state.gpu_scroll_offset = total_gpus.saturating_sub(max_gpu_items.max(1));
+        state.storage_scroll_offset = 0;
+    } else {
+        let count = displayed_process_count(state);
+        state.selected_process_index = count.saturating_sub(1);
+        state.start_index = count.saturating_sub(get_visible_process_rows(state).max(1));
     }
 }
 
@@ -1441,6 +1511,71 @@ mod tests {
         handle_page_up(&mut state, &replay_args);
         assert_eq!(state.gpu_scroll_offset, 0);
         assert_eq!(state.storage_scroll_offset, 0);
+    }
+
+    #[tokio::test]
+    async fn home_and_end_jump_through_remote_gpu_list() {
+        let mut remote_args = args();
+        remote_args.hosts = Some(vec!["host-a".into()]);
+        let mut state = remote_storage_state(0);
+        state.loading = false;
+        state.gpu_info = (0..200).map(|index| gpu("host-a", index)).collect();
+        state.storage_scroll_offset = 3;
+
+        handle_key_event(key(KeyCode::End), &mut state, &remote_args).await;
+        let (max_items, _) = remote_gpu_page_items(&state, &remote_args);
+        assert_eq!(state.gpu_scroll_offset, 200 - max_items.max(1));
+        assert_eq!(state.storage_scroll_offset, 0);
+
+        handle_key_event(key(KeyCode::Home), &mut state, &remote_args).await;
+        assert_eq!(state.gpu_scroll_offset, 0);
+    }
+
+    #[tokio::test]
+    async fn home_and_end_jump_through_local_process_list() {
+        let process = |pid: u32, used_memory: u64| crate::device::ProcessInfo {
+            device_id: 0,
+            device_uuid: String::new(),
+            pid,
+            process_name: String::new(),
+            used_memory,
+            cpu_percent: 0.0,
+            memory_percent: 0.0,
+            memory_rss: 0,
+            memory_vms: 0,
+            user: String::new(),
+            state: String::new(),
+            start_time: String::new(),
+            cpu_time: 0,
+            command: String::new(),
+            ppid: 0,
+            threads: 0,
+            uses_gpu: true,
+            priority: 0,
+            nice_value: 0,
+            gpu_utilization: 0.0,
+        };
+        let mut state = AppState {
+            is_local_mode: true,
+            loading: false,
+            visible_process_rows: 10,
+            ..AppState::default()
+        };
+        state.process_info = (0..100).map(|i| process(i, u64::from(i < 30))).collect();
+
+        handle_key_event(key(KeyCode::End), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (99, 90));
+        handle_key_event(key(KeyCode::Home), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (0, 0));
+
+        // The GPU filter hides 70 rows; End must stop at the last visible one.
+        state.gpu_filter_enabled = true;
+        handle_key_event(key(KeyCode::End), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (29, 20));
+
+        state.process_info.clear();
+        handle_key_event(key(KeyCode::End), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (0, 0));
     }
 
     #[tokio::test]

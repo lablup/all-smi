@@ -15,10 +15,8 @@ help:
 	@echo "  docker-test-container-view   Test container view mode"
 	@echo ""
 	@echo "Quality & Testing:"
-	@echo "  test                         Run tests"
-	@echo "  validate                     Validate links and content"
-	@echo "  lint                         Run linting on documentation"
 	@echo "  test                         Run all tests"
+	@echo "  lint                         Check formatting and run clippy"
 	@echo ""
 	@echo "Deployment:"
 	@echo "  release                      Build release binaries"
@@ -76,8 +74,8 @@ test:
 	cargo test --all
 
 lint:
-	cargo fmt --features=all -- --check
-	cargo clippy --features=all -- -D warnings
+	cargo fmt --check
+	cargo clippy --all-targets -- -D warnings
 
 clean:
 	cargo clean
