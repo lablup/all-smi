@@ -352,6 +352,9 @@ pub(crate) fn integrate_power_samples(
                 EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone()),
                 Some(watts),
             ));
+        } else {
+            let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
+            state.energy.integrator_mut().note_seen(&key, now);
         }
     }
     for cpu in cpus {
@@ -376,6 +379,7 @@ pub(crate) fn integrate_power_samples(
         }
         integrator.record_sample(key, now, watts);
     }
+    state.finish_energy_cycle(now);
 }
 
 #[cfg(test)]

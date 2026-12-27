@@ -866,6 +866,8 @@ If the file cannot be opened, API mode keeps counting in memory, logs a
 warning, and tries again every minute and at shutdown. If it cannot be read
 at startup, the counters start from zero until the next restart, and the
 recorded totals stay in the file.
+On Unix a \fI.lock\fR file next to it marks it as in use. A second instance on
+the same file starts from the recorded totals and does not persist its own.
 See
 .B ENERGY ACCOUNTING
 below for the \fBALL_SMI_ENERGY_WAL_PATH\fR / \fBALL_SMI_ENERGY_NO_WAL\fR

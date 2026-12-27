@@ -435,3 +435,43 @@ async fn the_command_policy_applies_to_metrics_and_frames_alike() {
         }
     }
 }
+
+/// The flush task evicts while it persists, because only it knows what the
+/// WAL holds. Without one, the collection loop does.
+/// Unix only: on Windows an `Instant` an hour ago may not exist.
+#[cfg(unix)]
+#[test]
+fn a_cycle_evicts_idle_devices_unless_their_totals_are_persisted() {
+    use crate::metrics::energy::EVICT_PRESSURE;
+    for (persisting, left) in [(true, EVICT_PRESSURE), (false, 0)] {
+        let mut state = AppState::new();
+        state.energy_wal_persisting = persisting;
+        state.fill_energy_with_idle_devices();
+        integrate_power_samples(&mut state, &[], &[], &[]);
+        assert_eq!(state.energy.integrator().iter_stats().count(), left);
+    }
+}
+
+/// The TUI has no log output, so the warning is also a notification.
+#[test]
+fn refused_devices_are_reported_once() {
+    use crate::metrics::energy::MAX_DEVICES;
+    let mut state = AppState::new();
+    let now = Instant::now();
+    for i in 0..MAX_DEVICES + 10 {
+        let key = EnergyKey::gpu("host", format!("uuid-{i}"));
+        state.energy.integrator_mut().record_sample(key, now, 100.0);
+    }
+    state.finish_energy_cycle(now);
+    let message = state.notifications.get_current_message().unwrap();
+    assert!(message.contains("10000 devices tracked"), "{message}");
+
+    state.notifications.clear();
+    let refused = EnergyKey::gpu("host", "uuid-refused");
+    state
+        .energy
+        .integrator_mut()
+        .record_sample(refused, now, 1.0);
+    state.finish_energy_cycle(now);
+    assert!(!state.notifications.has_notification());
+}
