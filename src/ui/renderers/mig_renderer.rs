@@ -24,7 +24,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::MigGpuInfo;
 use crate::ui::renderers::utils::{SECTION_HEADER_INDENT, SUB_ITEM_INDENT, truncate_str};
-use crate::ui::text::print_colored_text;
+use crate::ui::text::{pad_to_width, print_colored_text};
 
 /// Render a compact MIG sub-section beneath a physical GPU row.
 ///
@@ -86,7 +86,7 @@ pub fn print_mig_section<W: Write>(stdout: &mut W, host: &MigGpuInfo, _width: us
         let profile_trunc = truncate_str(profile_display, 10);
         print_colored_text(
             stdout,
-            &format!("{profile_trunc:<10}"),
+            &pad_to_width(&profile_trunc, 10),
             Color::White,
             None,
             None,

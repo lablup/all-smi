@@ -185,7 +185,7 @@ yes (default) refuses unknown host keys, accept-new trusts a host on first use, 
 known_hosts file (default: ~/.ssh/known_hosts).
 .TP
 .B \-\-ssh\-timeout\-secs \fISECONDS\fR
-Connect timeout per target (default: 10). Remote commands have a separate 15-second limit.
+Limit per target for the TCP connect, SSH handshake, and authentication together (default: 10). Remote commands have a separate 15-second limit.
 .TP
 .B \-\-ssh\-fallback \fILIST\fR
 Comma-separated fallback order: nvidia-smi, rocm-smi, or none. Both are enabled when omitted.

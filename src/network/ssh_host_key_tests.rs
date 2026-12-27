@@ -201,14 +201,17 @@ fn judge_applies_the_rules_in_order() {
     };
     let rejected = Judgement::Rejected;
     for (known, expected) in [
-        (file(&[&a], &[&a], 0), rejected("revoked")),
-        (file(&[], &[&a], 1), rejected("revoked")),
+        (file(&[&a], &[&a], 0), rejected(HostKeyRejection::Revoked)),
+        (file(&[], &[&a], 1), rejected(HostKeyRejection::Revoked)),
         // A line that cannot be read does not lock out a known host, and a
         // revocation covers only the key it names.
         (file(&[&a], &[], 1), Judgement::Trusted),
         (file(&[&b, &a], &[&b], 0), Judgement::Trusted),
-        (file(&[&b], &[], 1), rejected("changed")),
-        (file(&[], &[], 1), rejected("unevaluated-entries")),
+        (file(&[&b], &[], 1), rejected(HostKeyRejection::Changed)),
+        (
+            file(&[], &[], 1),
+            rejected(HostKeyRejection::UnevaluatedEntries),
+        ),
         (file(&[], &[&b], 0), Judgement::UnknownHost),
         (file(&[], &[], 0), Judgement::UnknownHost),
     ] {

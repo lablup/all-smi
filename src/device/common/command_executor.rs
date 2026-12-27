@@ -20,7 +20,9 @@
 // - Provide an optional status check
 // - Keep a default helper compatible with existing call sites
 
-use crate::device::common::{DeviceError, DeviceResult, validate_args, validate_command};
+use crate::device::common::{
+    DeviceError, DeviceResult, validate_args, validate_command, warn_throttled,
+};
 use crate::utils::{command_timeout::run_command_with_timeout, run_command_fast_fail};
 use std::time::Duration;
 
@@ -88,11 +90,13 @@ pub fn execute_command(
             format!("{command} {}", args.join(" "))
         };
 
-        eprintln!("Command execution failed: '{full_command}' (exit code: {status_code})");
-
-        if !out.stderr.is_empty() {
-            eprintln!("Stderr output: {}", out.stderr);
-        }
+        warn_throttled("command_executor.status", || {
+            let stderr = out.stderr.trim();
+            let detail = if stderr.is_empty() { "" } else { ", stderr: " };
+            format!(
+                "Command execution failed: '{full_command}' (exit code: {status_code}){detail}{stderr}"
+            )
+        });
 
         return Err(DeviceError::CommandFailed {
             command: full_command,

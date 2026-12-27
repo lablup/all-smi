@@ -13,10 +13,12 @@
 // limitations under the License.
 
 use crate::device::GpuReader;
+use crate::device::common::command_executor::CommandOutput;
 use crate::device::common::parsers::{parse_power, parse_temperature, parse_utilization};
 use crate::device::common::tool_path::RBLN_STAT;
+use crate::device::common::warn_throttled;
 use crate::device::readers::common_cache::{
-    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
+    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo, RetryGate,
 };
 use crate::device::readers::detail_keys::CARD_POWER_WATTS_DETAIL_KEY;
 use crate::device::types::{GPU_METRIC_UNAVAILABLE, GpuInfo, ProcessInfo};
@@ -163,7 +165,9 @@ where
         .filter_map(|context| match serde_json::from_value(context) {
             Ok(context) => Some(context),
             Err(error) => {
-                eprintln!("Skipping malformed Rebellions process context: {error}");
+                warn_throttled("rebellions.context", || {
+                    format!("Skipping malformed Rebellions process context: {error}")
+                });
                 None
             }
         })
@@ -185,6 +189,8 @@ pub struct RebellionsNpuReader {
     response: CoalescedSlot<RblnResponse>,
     /// Runs the CLI; replaced by a counting fake in tests.
     stat_runner: StatRunner,
+    /// Holds the CLI back after a failed run.
+    stat_gate: RetryGate,
 }
 
 impl Default for RebellionsNpuReader {
@@ -204,14 +210,16 @@ impl RebellionsNpuReader {
             device_static_info: OnceLock::new(),
             response: CoalescedSlot::new(),
             stat_runner,
+            stat_gate: RetryGate::new(),
         }
     }
 
     /// This tick's parsed `rbln-stat --json` response, shared by both entry
-    /// points. A failed run or an unparseable response is not cached.
+    /// points. A failed run or an unparseable response is not cached, and
+    /// after a failed run the CLI is backed off.
     fn fetch_response(&self) -> Option<Arc<RblnResponse>> {
         self.response.get_or_fetch(COALESCE_WINDOW, || {
-            let stdout = (self.stat_runner)()?;
+            let stdout = self.stat_gate.run_cli(&self.stat_runner)?;
             serde_json::from_str(&stdout).ok()
         })
     }
@@ -342,10 +350,14 @@ impl RebellionsNpuReader {
 
 /// Run `rbln-stat --json` (or `rbln-smi`) and return its stdout.
 fn run_rbln_stat() -> Option<String> {
-    RBLN_STAT
-        .execute(&["--json"])
-        .ok()
-        .map(|output| output.stdout)
+    stat_stdout(RBLN_STAT.execute(&["--json"]).ok()?)
+}
+
+/// The stdout of a finished run, or `None` when it failed. JSON is accepted
+/// whatever the exit status.
+fn stat_stdout(output: CommandOutput) -> Option<String> {
+    let is_json = output.stdout.trim_start().starts_with('{');
+    (output.status == 0 || is_json).then_some(output.stdout)
 }
 
 impl GpuReader for RebellionsNpuReader {
@@ -547,10 +559,12 @@ fn create_process_info_from_context(
     uuid_by_npu: &std::collections::HashMap<u32, String>,
 ) -> ProcessInfo {
     let used_memory = parse_rbln_memory_bytes(&ctx.memalloc).unwrap_or_else(|| {
-        eprintln!(
-            "Failed to parse memory for process {}: {}",
-            ctx.pid, ctx.memalloc
-        );
+        warn_throttled("rebellions.context_memory", || {
+            format!(
+                "Failed to parse memory for process {}: {}",
+                ctx.pid, ctx.memalloc
+            )
+        });
         0
     });
 
@@ -589,7 +603,9 @@ fn create_process_info_from_context(
 // Helper function to parse temperature with fallback
 fn parse_temp_safe(temp_str: &str) -> u32 {
     parse_temperature(temp_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse temperature: {temp_str}");
+        warn_throttled("rebellions.temperature", || {
+            format!("Failed to parse temperature: {temp_str}")
+        });
         0
     })
 }
@@ -597,7 +613,9 @@ fn parse_temp_safe(temp_str: &str) -> u32 {
 // Helper function to parse power with fallback
 fn parse_power_safe(power_str: &str) -> f64 {
     parse_power(power_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse power: {power_str}");
+        warn_throttled("rebellions.power", || {
+            format!("Failed to parse power: {power_str}")
+        });
         0.0
     })
 }
@@ -605,7 +623,9 @@ fn parse_power_safe(power_str: &str) -> f64 {
 // Helper function to parse utilization with fallback
 fn parse_util_safe(util_str: &str) -> f64 {
     parse_utilization(util_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse utilization: {util_str}");
+        warn_throttled("rebellions.utilization", || {
+            format!("Failed to parse utilization: {util_str}")
+        });
         0.0
     })
 }
@@ -659,12 +679,16 @@ fn parse_rbln_memory_bytes(mem_str: &str) -> Option<u64> {
 
 fn parse_memory(mem: &RblnMemoryInfo) -> (u64, u64) {
     let used = parse_rbln_memory_bytes(&mem.used).unwrap_or_else(|| {
-        eprintln!("Failed to parse used memory: {}", mem.used);
+        warn_throttled("rebellions.used_memory", || {
+            format!("Failed to parse used memory: {}", mem.used)
+        });
         0
     });
 
     let total = parse_rbln_memory_bytes(&mem.total).unwrap_or_else(|| {
-        eprintln!("Failed to parse total memory: {}", mem.total);
+        warn_throttled("rebellions.total_memory", || {
+            format!("Failed to parse total memory: {}", mem.total)
+        });
         0
     });
 
@@ -988,6 +1012,7 @@ mod atom_max_tests;
 #[cfg(test)]
 mod spawn_caching_tests {
     use super::*;
+    use crate::device::readers::common_cache::CLI_INITIAL_BACKOFF;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
@@ -1047,12 +1072,45 @@ mod spawn_caching_tests {
     }
 
     #[test]
-    fn a_failed_run_is_not_cached() {
+    fn a_failing_cli_is_not_run_again_inside_the_back_off() {
         let (reader, calls) = counting_reader(None);
 
+        for _ in 0..5 {
+            assert!(reader.get_gpu_info().is_empty());
+            assert!(reader.get_process_info().is_empty());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        reader
+            .stat_gate
+            .set_test_now(Instant::now() + CLI_INITIAL_BACKOFF);
         assert!(reader.get_gpu_info().is_empty());
-        assert!(reader.get_process_info().is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_working_cli_without_devices_is_not_backed_off() {
+        for stdout in [r#"{"KMD_version": "3.0.0", "devices": []}"#, ""] {
+            let (reader, calls) = counting_reader(Some(stdout));
+            let t0 = Instant::now();
+            for tick in 1..=3 {
+                reader.response.set_test_now(t0 + COALESCE_WINDOW * tick);
+                assert!(reader.get_gpu_info().is_empty());
+                assert_eq!(calls.load(Ordering::SeqCst), tick as usize, "{stdout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_non_zero_status_is_a_failure_unless_it_comes_with_json() {
+        let output = |status, stdout: &str| CommandOutput {
+            status,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+        };
+        assert_eq!(stat_stdout(output(1, "driver not loaded")), None);
+        assert_eq!(stat_stdout(output(1, " {}")).as_deref(), Some(" {}"));
+        assert_eq!(stat_stdout(output(0, "")).as_deref(), Some(""));
     }
 }
 

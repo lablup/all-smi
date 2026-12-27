@@ -55,19 +55,11 @@ fn gated_stdout(
     now: Instant,
     run: impl FnOnce() -> Option<CommandOutput>,
 ) -> Option<String> {
-    if gate.is_blocked(now) {
-        return None;
-    }
-    match run() {
-        Some(output) if output.status == 0 => {
-            gate.clear();
-            Some(output.stdout)
-        }
-        _ => {
-            gate.fail_with_backoff(now, FALLBACK_INITIAL_BACKOFF, FALLBACK_MAX_BACKOFF);
-            None
-        }
-    }
+    gate.run(now, FALLBACK_INITIAL_BACKOFF, FALLBACK_MAX_BACKOFF, || {
+        run()
+            .filter(|output| output.status == 0)
+            .map(|output| output.stdout)
+    })
 }
 
 #[cfg(test)]

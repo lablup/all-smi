@@ -16,6 +16,18 @@
 - Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
 - `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
 - A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Fixed Intel Gaudi devices never appearing, with memory growing for as long as all-smi ran, when the first device index `hl-smi` prints is not 0 (#562).
+- Intel Gaudi and Google TPU values are no longer exported forever after `hl-smi` or `tpu-info` stopped answering. Gaudi devices disappear after 15 seconds (or three collection intervals, if longer) without new data, and `tpu-info` values after 90 seconds. Both return without a restart (#562).
+- Google TPU utilization is no longer reported as 0 when neither the gRPC server nor `tpu-info` answers. The TUI shows no value and the utilization series are left out (#562).
+- One Gaudi card with an unreadable field no longer hides all cards. Only its own row is left out, with a warning (#562).
+- `hl-smi` is now started again when an earlier start failed, when it is installed after all-smi started, and when it runs without reporting devices. Repeated failures are retried after 5 seconds, doubling to 5 minutes (#562).
+- A failing `furiosa-smi`, `rbln-stat`, or `neuron-ls` is now retried after 5 seconds, doubling to 5 minutes, instead of costing a timeout on every collection (#562).
+- Fixed Furiosa RNGD devices staying hidden until restart after the first `furiosa-smi` call failed (#562).
+- A hanging `tpu-info` no longer delays every collection for 10 seconds about once a minute (#562).
+- Repeated reader warnings are printed at most once per 5 minutes each, with a count of the ones left out (#562).
+- Exiting no longer hangs on an `hl-smi` that is stuck in the driver (#562).
+- Processes that an exited `hl-smi` leaves behind are now stopped before it is started again (#562).
+- One hanging subcommand of a vendor tool no longer stops the other subcommands of that tool from running (#562).
 - Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
 - EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
@@ -29,6 +41,12 @@
 - Terminal control characters, bidirectional overrides, and invisible format characters are now removed from process command lines, mount points, SSH device rows, replayed recordings, and scraped labels before the TUI shows them. Command lines are cut at 4096 bytes and other strings at 1024 (#564).
 - `view --ssh` keeps at most 256 devices per host and reads non-finite and negative numbers from `nvidia-smi` and `rocm-smi` as missing (#564).
 - `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
+- Fixed the TUI exiting when the process list was scrolled sideways with the CPU% or VRAM sort active or with multibyte text in a user name or command line, and when the help popup was opened at some terminal widths (#570).
+- Horizontal scrolling of the process list now stops at the end of the longest command, and rows with double-width characters such as CJK and emoji stay aligned (#570).
+- The process list shows percentages of 1000 or more without decimals and priorities of -100 or lower as `rt`, and the sort arrow no longer shifts the header, so the columns stay aligned (#570).
+- Host and device names, the Users tab, vGPU and MIG rows, and the connection-lost box also stay aligned with double-width characters, and the help popup keeps its right border at every width (#570).
+- The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
+- TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
 - Fixed devices getting no energy accounting for the rest of the run once 10,000 had been seen. Devices idle for an hour are now dropped when 5,000 or more are tracked, API mode keeps their totals in the WAL, and reaching the limit is reported (#568).
 - Fixed a recorded energy total being lost on restart when the device limit was reached before its device appeared (#568).
 - Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
@@ -42,6 +60,14 @@
 - Energy used while a section gives no answer for longer than `gap_interpolate_seconds` is no longer charged at the last power reading in API mode (#572).
 - The interval of `api`, `local`, and `view` must be 1 to 3600 seconds. `--interval` rejects other values. In the config file and the environment they are moved to the nearest limit with a warning, which includes the `0` that `config init` described as adaptive: omit the key for that (#572).
 - Library: `run_collection_loop`, `ApiState::new`, `ExporterStatusMetricExporter::new`, and `metrics_handler` take the collection health, `MetricsRenderInputs` has a new `collection` field, and `api::build_router` returns the server's router (#572).
+- `view --ssh` no longer waits for the slowest host before it updates. Each update takes at most 4 seconds and shows the latest result of every host, and a slow host keeps connecting in the background (#565).
+- `--ssh-timeout-secs` now also covers SSH authentication. A server that stalled there held the attempt for 60 seconds or longer. An abandoned attempt also closes its socket at once (#565).
+- `view --ssh` now backs off from failing hosts, from 2 seconds up to 60 seconds. After a rejected login, a rejected host key, or a missing private key it waits at least 5 minutes, instead of sending a login attempt on every update (#565).
+- An SSH target given more than once in `--ssh` or `--ssh-hostfile` now gets one tab and one connection (#565).
+- The tab bar now scrolls far enough to keep the selected tab visible when labels are longer than the host names (#565).
+- `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone. A host whose probes all time out is no longer shown as connected (#565).
+- The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
+- `--ssh-hostfile` is never read past its 10 MiB limit (#565).
 
 ## v0.31.3 (2026/12/27)
 

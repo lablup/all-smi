@@ -57,17 +57,15 @@ impl NpuExporter for GoogleTpuExporter {
         ];
 
         // TPU Utilization (duty cycle or tensorcore utilization)
-        builder
-            .help(
-                "all_smi_tpu_utilization_percent",
-                "TPU utilization percentage",
-            )
-            .type_("all_smi_tpu_utilization_percent", "gauge")
-            .metric(
-                "all_smi_tpu_utilization_percent",
-                &base_labels,
-                info.utilization,
-            );
+        if let Some(utilization) = info.utilization_reading() {
+            builder
+                .help(
+                    "all_smi_tpu_utilization_percent",
+                    "TPU utilization percentage",
+                )
+                .type_("all_smi_tpu_utilization_percent", "gauge")
+                .metric("all_smi_tpu_utilization_percent", &base_labels, utilization);
+        }
 
         // TPU HBM Memory Usage
         builder
@@ -371,6 +369,20 @@ mod tests {
                 "{family} reads {value}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn utilization_is_omitted_without_a_reading() {
+        let export = |utilization| {
+            let mut device = tpu_with_hlo(&[]);
+            device.utilization = utilization;
+            let mut builder = MetricBuilder::new();
+            GoogleTpuExporter::new().export_vendor_metrics(&mut builder, &device, 0, "0");
+            builder.build()
+        };
+        let family = "all_smi_tpu_utilization_percent";
+        assert!(export(0.0).contains(family), "an idle TPU reads 0");
+        assert!(!export(crate::device::types::GPU_METRIC_UNAVAILABLE).contains(family));
     }
 
     /// A device with none of the six readings (gRPC unreachable, or a

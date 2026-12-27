@@ -248,17 +248,23 @@ Local and remote collection share the `DataCollectionStrategy` trait in `src/vie
 - Automatic device name mapping (e.g., HL-325L → Intel Gaudi 3 PCIe LP)
 - Background process manager (`src/device/hlsmi/manager.rs`)
 - CSV output parser (`src/device/hlsmi/parser.rs`)
-- Circular buffer for metrics storage (`src/device/hlsmi/store.rs`)
+- Row reader that groups the output into one snapshot per interval, with caps on line length and row count (`src/device/hlsmi/stream.rs`)
+- Latest-snapshot store that reports data older than 15 seconds or three intervals, whichever is longer, as missing (`src/device/hlsmi/store.rs`)
+- Supervisor thread that starts and replaces `hl-smi` (`src/device/hlsmi/process.rs`). A child that exits early, reports nothing, or cannot be started backs off from 5 seconds to 5 minutes, and fresh data resets that. A child that reports nothing for 5 minutes or 40 intervals, whichever is longer, is killed and replaced. The limit is that long because `hl-smi` may buffer what it writes to a pipe
 - Background process manager pattern (an external CLI sampled on an interval, parsed into a store)
 
 #### Google TPU (`src/device/readers/google_tpu.rs`, `src/device/readers/tpu_grpc.rs`)
 - Multi-channel discovery: Sysfs, VFIO, and Environment Variables (for TPU VMs)
 - Dual-mode metrics collection:
   - **Native gRPC**: Direct connection to libtpu metrics server (localhost:8431) when workload is running
-  - **CLI Fallback**: Background polling of `tpu-info` utility when gRPC is unavailable
+  - **CLI Fallback**: Background polling of `tpu-info` utility when gRPC is unavailable. Each run has 10 seconds and replaces the previous values as a whole, and values older than 90 seconds are dropped. Utilization is unavailable, not 0, while neither source answers
 - Supports HLO metrics: Queue size and detailed execution timing (percentiles)
 - Integrated with standard NPU/GPU metrics for unified Prometheus export
 - Memory and duty cycle monitoring across TPU generations (v2-v7/Ironwood)
+
+#### Failing vendor CLIs
+- `furiosa-smi` (per subcommand), `rbln-stat`, and `neuron-ls` run through `RetryGate::run_cli` (`src/device/readers/common_cache.rs`): a failed run blocks the command for 5 seconds after it ended, doubling to 5 minutes, and a success clears that. A tool that works but lists nothing counts as a success
+- Diagnostics that recur on every collection go through `warn_throttled` (`src/device/common/log_throttle.rs`): each call site prints at most once per 5 minutes, followed by the number of messages left out
 
 ### CPU Reader Implementations
 
@@ -669,7 +675,8 @@ The trait defines a unified interface for all data collection strategies, enabli
   - Deduplication of storage information
 
 ###### SSH and replay collectors
-- `ssh_strategy.rs` runs `all-smi snapshot` or a vendor tool on each host over SSH
+- `ssh_strategy.rs` runs `all-smi snapshot` or a vendor tool on each host over SSH. A tick publishes the latest sample of every host after at most 4 seconds. A slower host task is not aborted, and its result appears on a later tick
+- `ssh_host.rs` holds the state shared with the host tasks (session, latest sample, back-off), and `ssh_collect.rs` is the task that connects, probes, and collects
 - `replay_collector.rs` feeds recorded frames into the same state update path
 
 ##### 3. DataAggregator
@@ -791,6 +798,8 @@ strategy.rs         # Trait definition and common types
 local_collector.rs  # Local data collection
 remote_collector.rs # Remote collection over HTTP
 ssh_strategy.rs     # Remote collection over SSH
+ssh_host.rs         # Per-host state of the SSH collection
+ssh_collect.rs      # Connect, probe, and collect from one SSH host
 replay_collector.rs # Playback of recorded frames
 hostfile.rs         # Hostfile parsing and reload
 aggregator.rs       # Data aggregation logic

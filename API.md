@@ -741,7 +741,7 @@ Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_
 | `all_smi_gaudi_power_utilization_percent`     | Power utilization percentage             | percent | `npu`, `instance`, `npu_uuid`, `npu_index`                           |
 | `all_smi_gaudi_temperature_celsius`           | AIP temperature                          | celsius | `npu`, `instance`, `npu_uuid`, `npu_index`                           |
 
-Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line tool running as a background process. Device names are automatically mapped from internal identifiers (e.g., HL-325L) to human-friendly names (e.g., Intel Gaudi 3 PCIe LP). The tool supports various form factors including PCIe, OAM, UBB, and HLS variants.
+Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line tool running as a background process. When it stops reporting, the device series disappear after 15 seconds or three collection intervals, whichever is longer. Device names are automatically mapped from internal identifiers (e.g., HL-325L) to human-friendly names (e.g., Intel Gaudi 3 PCIe LP). The tool supports various form factors including PCIe, OAM, UBB, and HLS variants.
 
 ### Google TPU Metrics
 
@@ -777,7 +777,7 @@ Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line
 | `all_smi_tpu_hlo_exec_p95_microseconds`    | HLO execution timing (P95)           | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 | `all_smi_tpu_hlo_exec_p999_microseconds`   | HLO execution timing (P99.9)         | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 
-Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored via the `tpu-info` command-line tool running in streaming mode. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
+Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored through the libtpu gRPC metrics server while a workload runs, and by running the `tpu-info` command-line tool every 30 seconds otherwise. `tpu-info` values older than 90 seconds are dropped. When neither source answers, the utilization series are left out and used memory reads 0, because it has no way to say that a value is missing. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
 
 ### AWS Neuron NPU Metrics
 
@@ -1359,7 +1359,7 @@ Higher update rates provide more real-time data but increase system load. For pr
     - Temperature monitoring
     - Automatic device name mapping (HL-325L → Intel Gaudi 3 PCIe LP)
     - Support for Gaudi 1/2/3 across PCIe, OAM, UBB, and HLS form factors
-    - Background process monitoring via hl-smi with circular buffer
+    - Background process monitoring via hl-smi, reporting only its latest output
 11. Chassis/Node-level metrics include:
     - Total chassis power consumption aggregating CPU, GPU, and ANE power
     - Thermal pressure monitoring (Apple Silicon)

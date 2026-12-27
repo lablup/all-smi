@@ -68,10 +68,13 @@ pub struct HlsmiManager {
 }
 
 impl HlsmiManager {
-    /// Create a new HlsmiManager and start the hl-smi process
+    /// Create a new HlsmiManager and start supervising hl-smi.
+    ///
+    /// A missing or failing hl-smi is not an error: the supervisor keeps
+    /// trying, so a tool installed later is still picked up.
     fn new(interval_secs: u64) -> Result<Self, Box<dyn std::error::Error>> {
         let config = HlsmiConfig::with_interval_secs(interval_secs);
-        let store = Arc::new(MetricsStore::new());
+        let store = Arc::new(MetricsStore::with_stale_after(config.stale_after()));
         let mut collector = DataCollector::new(config, store);
         install_panic_hook();
 
@@ -85,7 +88,7 @@ impl HlsmiManager {
 
     /// Get the latest hl-smi data from the store
     fn get_latest_data_internal(&self) -> Result<GaudiMetricsData, Box<dyn std::error::Error>> {
-        let collector = self.collector.lock().unwrap();
+        let collector = self.collector.lock().unwrap_or_else(|e| e.into_inner());
         let result = collector.get_latest_data();
 
         // Track first successful data retrieval
@@ -153,6 +156,13 @@ mod tests {
         // Manager should be None when not initialized
         let manager = get_hlsmi_manager();
         assert!(manager.is_none());
+    }
+
+    #[test]
+    fn the_store_gets_the_staleness_of_the_interval() {
+        let manager = HlsmiManager::new(20).unwrap();
+        let collector = manager.collector.lock().unwrap();
+        assert_eq!(collector.stale_after(), std::time::Duration::from_secs(60));
     }
 
     #[test]

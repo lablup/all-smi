@@ -135,7 +135,8 @@ pub struct ConnectionStatus {
     /// "not applicable" (local mode, replay mode).
     pub transport_chip: Option<String>,
     /// Short connection-state tag (`connecting`, `connected`,
-    /// `auth-failed`, `timeout`, `backing-off`, `disconnected`). Used by the TUI to
+    /// `auth-failed`, `host-key-rejected`, `no-key`, `timeout`,
+    /// `backing-off`, `disconnected`). Used by the TUI to
     /// render a per-host status chip. `None` when the status has not
     /// yet been set.
     pub connection_state: Option<String>,
@@ -186,6 +187,8 @@ impl ConnectionStatus {
             "timeout"
         } else if error.starts_with("host-key-rejected") {
             "host-key-rejected"
+        } else if error.starts_with("no-key") {
+            "no-key"
         } else if error.starts_with("backing-off") {
             "backing-off"
         } else {
@@ -1003,6 +1006,8 @@ mod tests {
         assert_eq!(cs.connection_state.as_deref(), Some("host-key-rejected"));
         cs.mark_failure("backing-off: next retry in 4s (3 consecutive failures)".into());
         assert_eq!(cs.connection_state.as_deref(), Some("backing-off"));
+        cs.mark_failure("no-key: no usable SSH private key found".into());
+        assert_eq!(cs.connection_state.as_deref(), Some("no-key"));
         cs.mark_failure("other: stuff".into());
         assert_eq!(cs.connection_state.as_deref(), Some("disconnected"));
         cs.mark_success();
