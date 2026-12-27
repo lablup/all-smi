@@ -103,7 +103,8 @@ mod present {
     /// GPU driver on Linux and is exactly the same thing on Windows.
     fn install_hint() -> &'static str {
         if cfg!(target_os = "windows") {
-            "install the Intel graphics driver, which ships ze_loader.dll"
+            "install the Intel graphics driver, which puts ze_loader.dll in System32, the only \
+             directory it is loaded from"
         } else {
             "install the Level Zero loader package (Debian and Ubuntu: libze1; \
              or Intel's oneAPI runtime)"

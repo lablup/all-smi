@@ -65,12 +65,153 @@ fn elevation_error_matches_documented_wording() {
 fn install_spec_is_comparable() {
     let a = InstallSpec {
         scope: Scope::System,
+        exe: "/usr/local/bin/all-smi".into(),
         service_user: Some("all-smi".to_string()),
         start_now: true,
         force: false,
+        allow_untrusted_path: false,
     };
     let b = a.clone();
     assert_eq!(a, b);
+}
+
+/// Records whether an install got through to it.
+#[derive(Default)]
+struct FakeBackend {
+    installed: std::cell::Cell<bool>,
+    unelevated: bool,
+}
+
+impl ServiceBackend for FakeBackend {
+    fn preflight(&self, _scope: Scope) -> Result<(), ServiceError> {
+        if self.unelevated {
+            return Err(ServiceError::NeedsElevation("requires root".to_string()));
+        }
+        Ok(())
+    }
+    fn install(&self, _spec: &InstallSpec) -> Result<(), ServiceError> {
+        self.installed.set(true);
+        Ok(())
+    }
+    fn uninstall(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn start(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn stop(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn restart(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn status(&self, _scope: Scope) -> Result<ServiceStatus, ServiceError> {
+        unreachable!()
+    }
+}
+
+fn spec(scope: Scope, exe: impl Into<PathBuf>, allow_untrusted_path: bool) -> InstallSpec {
+    InstallSpec {
+        scope,
+        exe: exe.into(),
+        service_user: None,
+        start_now: false,
+        // Must not waive the check.
+        force: true,
+        allow_untrusted_path,
+    }
+}
+
+const CARGO_EXE: &str = "/home/dev/.cargo/bin/all-smi";
+
+#[test]
+fn a_system_install_from_an_untrusted_path_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().canonicalize().unwrap().join("all-smi");
+    std::fs::write(&exe, b"").unwrap();
+    // On Windows, an elevated test run owns its files as Administrators.
+    let check = |exe: &Path| match cfg!(windows) {
+        true => Err("untrusted".to_string()),
+        false => exe_trust::check(exe),
+    };
+
+    // A service that root installs for itself has root's rights as well.
+    for (scope, caller_is_root) in [
+        (Scope::System, false),
+        (Scope::System, true),
+        (Scope::User, true),
+    ] {
+        let backend = FakeBackend::default();
+        let code = install(&backend, &spec(scope, &exe, false), caller_is_root, check);
+        assert_eq!(code, EXIT_ERROR, "{scope}");
+        assert!(!backend.installed.get());
+
+        let code = install(&backend, &spec(scope, &exe, true), caller_is_root, check);
+        assert_eq!(code, EXIT_OK, "{scope}");
+        assert!(backend.installed.get());
+    }
+}
+
+#[test]
+fn an_unprivileged_user_install_does_not_run_the_check() {
+    let backend = FakeBackend::default();
+    let code = install(
+        &backend,
+        &spec(Scope::User, CARGO_EXE, false),
+        false,
+        |_| panic!("the check must not run"),
+    );
+    assert_eq!(code, EXIT_OK);
+    assert!(backend.installed.get());
+}
+
+#[test]
+fn a_missing_elevation_is_reported_before_the_path_is_judged() {
+    let backend = FakeBackend {
+        unelevated: true,
+        ..FakeBackend::default()
+    };
+    let code = install(
+        &backend,
+        &spec(Scope::System, CARGO_EXE, false),
+        false,
+        |_| panic!("the check must not run"),
+    );
+    assert_eq!(code, EXIT_ERROR);
+    assert!(!backend.installed.get());
+}
+
+#[test]
+fn the_refusal_names_the_component_and_the_ways_out() {
+    let refuse = |_: &Path| Err("/srv/\ntools is not owned by root".to_string());
+    let refusal = |scope, exe| {
+        let error = accept_executable(&spec(scope, exe, false), true, refuse).unwrap_err();
+        assert!(matches!(error, ServiceError::Conflict(_)));
+        let message = error.to_string();
+        assert!(!message.contains('\n'), "{message}");
+        assert!(message.contains("/srv/\\ntools is not owned by root"));
+        assert!(message.contains("service install"), "{message}");
+        message
+    };
+    let warning = |exe, check: fn(&Path) -> Result<(), String>| {
+        accept_executable(&spec(Scope::System, exe, true), true, check).unwrap()
+    };
+    const REMEDY: &str = "pass --allow-untrusted-path";
+
+    assert!(refusal(Scope::System, "/srv/tools/all-smi").contains(REMEDY));
+    assert!(refusal(Scope::User, CARGO_EXE).contains(REMEDY));
+    let overridden = warning("/srv/tools/all-smi", refuse).unwrap();
+    assert!(overridden.contains("is not owned by root"), "{overridden}");
+    assert_eq!(warning("/srv/tools/all-smi", |_| Ok(())), None);
+
+    // Only the systemd unit hides home directories.
+    let hidden = refusal(Scope::System, CARGO_EXE);
+    let systemd = cfg!(target_os = "linux");
+    assert_eq!(hidden.contains(REMEDY), !systemd, "{hidden}");
+    assert_eq!(hidden.contains("cannot see that path"), systemd);
+    assert_eq!(warning("/root/all-smi", |_| Ok(())).is_some(), systemd);
+    let both = warning(CARGO_EXE, refuse).unwrap();
+    assert_eq!(both.contains("cannot see"), systemd, "{both}");
 }
 
 #[test]

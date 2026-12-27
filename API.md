@@ -11,8 +11,14 @@ all-smi api --port 9090
 # Custom update interval (default: 3 seconds)
 all-smi api --port 9090 --interval 5
 
-# Include process information
+# Accept connections from this host only
+all-smi api --bind 127.0.0.1
+
+# Include processes that use an accelerator
 all-smi api --port 9090 --processes
+
+# Include every process on the host, without command-line arguments
+all-smi api --port 9090 --processes --process-scope all --process-command argv0
 ```
 
 Metrics are available at `http://localhost:9090/metrics`
@@ -24,10 +30,8 @@ The body follows the Prometheus text exposition format strictly: each metric fam
 For local IPC scenarios, API mode supports Unix Domain Sockets:
 
 ```bash
-# Use default socket path
+# Use default socket path (see below)
 all-smi api --socket
-# Linux: /var/run/all-smi.sock (or /tmp/all-smi.sock)
-# macOS: /tmp/all-smi.sock
 
 # Use custom socket path
 all-smi api --socket /custom/path/all-smi.sock
@@ -41,17 +45,79 @@ all-smi api --port 0 --socket
 
 Access metrics via Unix socket:
 ```bash
-curl --unix-socket /tmp/all-smi.sock http://localhost/metrics
+curl --unix-socket "$XDG_RUNTIME_DIR/all-smi.sock" http://localhost/metrics
 ```
 
 ```python
-# Python example
+# Python example, for a server started as root
 import requests_unixsocket
 session = requests_unixsocket.Session()
-r = session.get('http+unix://%2Ftmp%2Fall-smi.sock/metrics')
+r = session.get('http+unix://%2Fvar%2Frun%2Fall-smi.sock/metrics')
 ```
 
-**Security**: Socket permissions are set to `0600` (owner-only access).
+**Default path**: without a path, `all-smi.sock` goes into the first of these places that applies. The log names the path at startup.
+
+1. `$RUNTIME_DIRECTORY`, which systemd sets for a unit with `RuntimeDirectory=`. With the shipped unit this is `/run/all-smi`.
+2. `/var/run`, when all-smi runs as root.
+3. `$XDG_RUNTIME_DIR`, when it belongs to the user and nobody else can access it.
+4. `all-smi-<uid>` in the temporary directory (`$TMPDIR`, or `/tmp`). all-smi creates this directory with mode `0700` and refuses to use one that has another owner or mode.
+
+Releases up to v0.31.3 used `/tmp/all-smi.sock` on macOS and for users other than root on Linux. Pass `--socket /tmp/all-smi.sock` to keep that path.
+
+**Security**: The socket has mode `0600` (owner-only access) from the moment it exists. The [bearer token and the host allowlist](#restricting-access) do not apply to it.
+
+**Existing files**: a socket that no process listens on any more is replaced. Anything else at the path, such as a regular file or the socket of a running server, stays, and the socket is not opened. A TCP listener that was requested as well keeps serving. If no listener can be opened, all-smi exits with status 1.
+
+## Restricting Access
+
+By default the API listens on every IPv4 interface and answers everyone, as is usual for Prometheus exporters. all-smi logs a warning about that at startup. The settings below restrict it. They are also listed in the [`[api]` configuration reference](docs/configuration.md#schema).
+
+### Listen address
+
+`--bind`, `ALL_SMI_API_BIND`, or `[api] bind` takes one IPv4 or IPv6 address. `127.0.0.1` or `::1` accepts connections from the same host only, for example from a reverse proxy. `::` listens on every IPv6 interface, and whether it accepts IPv4 as well follows the operating system setting (on Linux `net.ipv6.bindv6only`). Anything that is not an address stops all-smi with an error.
+
+### Bearer token
+
+```bash
+install -m 0600 /dev/null /etc/all-smi/api-token
+openssl rand -hex 32 > /etc/all-smi/api-token
+ALL_SMI_API_AUTH_TOKEN_FILE=/etc/all-smi/api-token all-smi api
+
+# `printf` is built into the shell, so the token does not appear in the process list.
+printf 'Authorization: Bearer %s\n' "$(cat /etc/all-smi/api-token)" |
+  curl -H @- http://localhost:9090/metrics
+```
+
+With a token configured, `/metrics`, `/snapshot`, and `/events` on the TCP listener answer `401 Unauthorized` with `WWW-Authenticate: Bearer` unless the request carries it. `/-/ready` needs no token.
+
+| Source | Notes |
+|--------|-------|
+| `ALL_SMI_API_AUTH_TOKEN_FILE`, or `[api] auth_token_file` | Used first. Whitespace around the token is ignored. On Unix the file must have no access for group and others (`chmod 600`) and belong to root or to the account that all-smi runs as. A symlink is followed, and the file it leads to is checked. A Kubernetes secret that is mounted readable for a group, for example through `fsGroup`, is refused: use the environment variable instead. On Windows the permissions are not checked. |
+| `ALL_SMI_API_AUTH_TOKEN` | The token itself. The programs that all-smi starts inherit it, so prefer the file. |
+
+There is no command-line option for the token, because other users can read command lines. The token is read once at startup, so restart all-smi to change it. A source that is set but unusable, for example an empty variable or a file that others can read, stops all-smi with an error instead of leaving the API open. The same goes for `auth_token` and `allowed_hosts` in the `[api]` section, which are not settings.
+
+The exporter does not support TLS, so the token and the metrics travel in cleartext. When clients are on other hosts, bind to `127.0.0.1` and put a reverse proxy that terminates TLS in front. all-smi logs a warning when a token is used on an address that is not loopback.
+
+In Prometheus, set `authorization: { credentials_file: ... }` in the scrape config. `all-smi view` and `record` send the token in `ALL_SMI_AUTH_TOKEN`, but refuse to send it to another host over `http://` unless `ALL_SMI_ALLOW_INSECURE_AUTH` is set. See [Bearer token](docs/usage.md#bearer-token). A browser `EventSource` cannot send the header.
+
+### Host allowlist
+
+`ALL_SMI_API_ALLOWED_HOSTS` (environment only) is a comma-separated list of `host` or `host:port` values, such as `node-1.example,127.0.0.1:9090,[::1]`. An entry without a port matches every port. `/metrics`, `/snapshot`, and `/events` on the TCP listener then answer `421 Misdirected Request` when the `Host` of a request is not on the list, or missing as in some HTTP/1.0 requests. This stops a web page from reaching the API through a DNS name it controls (DNS rebinding). List every name and address that your clients use.
+
+`/-/ready` is exempt, because orchestrator probes send the address of the pod or host. Without the variable every host is accepted. An entry that is not a host stops all-smi with an error.
+
+### Unreadable config file
+
+If all-smi finds a config file but cannot read it, for example because it is a symlink or has no read permission, its settings are missing. `all-smi api` then exits with status 1 instead of answering the network without the restrictions that the file may contain. It still starts when it listens only on a loopback address or a Unix socket, or when a token is set through the environment.
+
+### Connection limits
+
+- **Open connections.** At most 512 connections, over TCP and the Unix socket together, are open at the same time. Set `ALL_SMI_API_MAX_CONNECTIONS` to change that, or to `0` for no limit. Clients over the limit wait until a connection closes, and all-smi logs a warning the first time that happens. When both listeners are used, 16 of the connections (half of them below a limit of 32) are reserved for the Unix socket, so that clients on the network cannot lock out local ones. Each listener needs at least one, so the smallest effective limit is then 2.
+- **Open files.** all-smi raises its soft limit on open files as far as the hard limit allows, and logs a warning when the connections still do not fit.
+- **Idle connections.** A client has 30 seconds to send the headers of a request. This also closes a keep-alive connection that is idle for 30 seconds, so a scraper with a longer interval reconnects for each scrape. `/events` streams are not affected.
+- **Clients that stop reading.** A connection is closed when data for the client has been waiting for 30 seconds and the client took none of it.
+- **Not covered.** There is no limit per client. One client can hold many connections by sending a request on each of them every 30 seconds. Use a firewall or a reverse proxy where that matters.
 
 ## Readiness and the Startup Window
 
@@ -59,7 +125,7 @@ r = session.get('http+unix://%2Ftmp%2Fall-smi.sock/metrics')
 
 | Metric | Type | Value | Labels |
 |--------|------|-------|--------|
-| `all_smi_up` | gauge | `0` until the first collection cycle populates the exporter, `1` afterwards | `instance`, `hostname` |
+| `all_smi_up` | gauge | `1` while collection cycles complete, `0` before the first one and when collection has [stalled](#stalled-collection) | `instance`, `hostname` |
 | `all_smi_build_info` | gauge | always `1` | `instance`, `hostname`, `version`, `os`, `arch` |
 
 Without these, a scrape landing in the startup window recorded a *successful* scrape with zero samples, which reads as a silent gap in the series rather than a failed target and therefore does not alert.
@@ -71,7 +137,9 @@ The dedicated readiness gate, for consumers that need a yes/no answer rather tha
 | Condition | Status | Headers | Body |
 |-----------|--------|---------|------|
 | No collection cycle completed yet | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: no collection cycle has completed yet.` |
-| At least one cycle completed | `200 OK` | `Cache-Control: no-store` | `all-smi is ready.` |
+| Collection cycles complete | `200 OK` | `Cache-Control: no-store` | `all-smi is ready.` |
+| The last cycle is older than the staleness threshold | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: the last collection cycle completed more than <N> s ago.` |
+| The collection loop ended and the process is shutting down | `503 Service Unavailable` | `Retry-After: 1`, `Cache-Control: no-store` | `all-smi is not ready: the collection loop has stopped.` |
 
 ```bash
 # Wait for real data before scraping.
@@ -80,13 +148,39 @@ until curl -sf --max-time 5 localhost:9090/-/ready >/dev/null; do sleep 1; done
 
 Use `/-/ready` for Kubernetes `readinessProbe`s, load-balancer health checks, and service-startup gates. A probe pointed at `/metrics` passes immediately, before there is anything to serve. The path follows the Prometheus-ecosystem convention (`/-/ready` on Prometheus, Alertmanager, and the Pushgateway).
 
-`all_smi_up` and `/-/ready` are two views of one predicate and cannot disagree.
+`all_smi_up` and `/-/ready` are two views of one verdict and cannot disagree. Do not use `/-/ready` as a liveness probe: it is 503 during a slow start too, and all-smi exits by itself when its collection loop ends.
+
+### Stalled collection
+
+From the first completed collection cycle on, `/metrics` also reports on collection itself:
+
+| Metric | Type | Value | Labels |
+|--------|------|-------|--------|
+| `all_smi_last_collection_timestamp_seconds` | gauge | Unix time at which the last cycle completed | `instance`, `hostname` |
+| `all_smi_collection_duration_seconds` | gauge | Duration of the last cycle | `instance`, `hostname` |
+| `all_smi_collection_section_errors_total` | counter | Cycles in which a section produced no data | `instance`, `hostname`, `section`, `kind` |
+
+`section` is `gpu`, `cpu`, `memory`, `chassis`, `process` (only with `--processes`), or `storage`. `kind` is `timeout`, `busy`, `panic`, or `error`, as in the `errors` array of [`/snapshot`](#get-snapshot). Every pair is exported from the first cycle on, at `0`.
+
+**One section hangs.** Each section gets 10 times the collection interval, at least 30 s and at most 300 s, to answer. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` (1 to 3600) to change that. The cycle in which a driver call or vendor tool hangs lasts that long, and the other sections keep their previous values during it. Later cycles skip the section and count it as `busy` until the call returns, so the others are current again. The section's series are missing from `/metrics` meanwhile, its energy counters included. Chassis power that is only the sum of the GPUs goes with the GPU section. `all_smi_up` stays `1`. Energy used during an outage longer than `energy.gap_interpolate_seconds` is not counted.
+
+**One section is slow.** A reader that takes longer than the timeout but does return is called again in a later cycle, which then waits for the whole timeout again. The other sections can therefore repeatedly be as old as the section timeout while `all_smi_up` is `1`. `all_smi_last_collection_timestamp_seconds` shows it. Set `ALL_SMI_API_SECTION_TIMEOUT_SECS` to a lower value to shorten these waits.
+
+**No cycle completes.** Once the last cycle is older than the section timeout plus two intervals (36 s by default), `/metrics` still answers `200 OK` but contains only `all_smi_up 0`, `all_smi_build_info`, and the three families above with their last values. Prometheus then ends the device series instead of extending old readings. Everything returns with the next completed cycle.
+
+**The collection loop ends.** all-smi drains open requests, saves the energy totals, and exits with status 1, so that a service manager restarts it.
 
 ### Useful queries
 
 ```promql
-# Exporters that are up but have not produced a collection cycle.
+# Exporters that answer but have no current data.
 all_smi_up == 0
+
+# Age of the data in seconds, also while collection is stalled.
+time() - all_smi_last_collection_timestamp_seconds
+
+# Hosts on which a section produced no data in the last 10 minutes.
+sum by (instance, section) (increase(all_smi_collection_section_errors_total[10m])) > 0
 
 # Attach the running version to any series.
 all_smi_gpu_utilization * on (instance) group_left(version) all_smi_build_info
@@ -98,7 +192,8 @@ count by (version) (all_smi_build_info)
 ## JSON Endpoints (Streaming + One-Shot)
 
 Alongside `/metrics`, API mode exposes two JSON endpoints that share the
-same schema as the `snapshot` subcommand (`schema: 1`).
+same schema as the `snapshot` subcommand (`schema: 1`). `timestamp` is
+when the collection of the frame started.
 
 ### `GET /snapshot`
 
@@ -163,7 +258,7 @@ data: { … }
 |-----------|---------|---------|
 | `include` | `gpu,cpu,memory,chassis` | Same grammar as `/snapshot`. |
 | `throttle` | = collection interval | Minimum seconds between emitted events. Clamped to `>=` the collection interval. |
-| `heartbeat` | `30` | Keep-alive comment interval in seconds. |
+| `heartbeat` | `30` | Keep-alive comment interval in seconds, at most 60. |
 
 **Keep-alive and lag**
 
@@ -210,15 +305,28 @@ turned off for the SSE route.
 
 ### Security knobs
 
+For the listen address, the bearer token, the host allowlist, and connection limits, see [Restricting access](#restricting-access).
+
 | Env var | Default | Effect |
 |---------|---------|--------|
 | `ALL_SMI_API_CORS_ALLOWED_ORIGINS` | (empty → **no CORS**) | Comma-separated list of origins permitted to read `/metrics`, `/snapshot`, and `/events` cross-origin. Set to `*` to allow all origins; a warning is logged in that case. |
-| `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` | `256` | Cap on concurrent `/events` subscribers. Extra clients get `503 Service Unavailable` with `Retry-After: 5`. Set to `0` to disable the cap. |
+| `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` | `256` | Cap on concurrent `/events` subscribers. Extra clients get `503 Service Unavailable` with `Retry-After: 5`. `/snapshot` requests do not count. Set to `0` to disable the cap. |
 
 The default CORS posture blocks cross-origin browser reads of the live
 telemetry stream. That includes process command lines (when
 `--processes` is enabled), usernames, GPU utilization, and power
 consumption — keep the allowlist narrow.
+
+**Process scope and command lines.** `--processes` exports only
+processes that use an accelerator. `--process-scope all` adds every
+other process on the host on readers that list them (NVIDIA, Jetson,
+Tenstorrent, and AMD or Intel on Windows). `--process-command argv0`
+exports only the text up to the first whitespace of each command line,
+and `--process-command omit` an empty string. Both settings apply to
+`/metrics`, `/snapshot`, and `/events` alike, and without `--processes`
+no surface returns process data, whatever `?include=` asks for. Patterns
+such as `--password=...` are not redacted; use `argv0` or `omit` where
+command lines may carry secrets.
 
 **Process label truncation.** `command`, `process_name`, and `user`
 fields are truncated at 256 / 128 / 128 bytes respectively on all
@@ -701,7 +809,7 @@ Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_
 | `all_smi_gaudi_power_utilization_percent`     | Power utilization percentage             | percent | `npu`, `instance`, `npu_uuid`, `npu_index`                           |
 | `all_smi_gaudi_temperature_celsius`           | AIP temperature                          | celsius | `npu`, `instance`, `npu_uuid`, `npu_index`                           |
 
-Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line tool running as a background process. Device names are automatically mapped from internal identifiers (e.g., HL-325L) to human-friendly names (e.g., Intel Gaudi 3 PCIe LP). The tool supports various form factors including PCIe, OAM, UBB, and HLS variants.
+Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line tool running as a background process. When it stops reporting, the device series disappear after 15 seconds or three collection intervals, whichever is longer. Device names are automatically mapped from internal identifiers (e.g., HL-325L) to human-friendly names (e.g., Intel Gaudi 3 PCIe LP). The tool supports various form factors including PCIe, OAM, UBB, and HLS variants.
 
 ### Google TPU Metrics
 
@@ -737,7 +845,7 @@ Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line
 | `all_smi_tpu_hlo_exec_p95_microseconds`    | HLO execution timing (P95)           | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 | `all_smi_tpu_hlo_exec_p999_microseconds`   | HLO execution timing (P99.9)         | µs    | `npu`, `instance`, `npu_uuid`, `npu_index`                       |
 
-Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored via the `tpu-info` command-line tool running in streaming mode. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
+Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored through the libtpu gRPC metrics server while a workload runs, and by running the `tpu-info` command-line tool every 30 seconds otherwise. `tpu-info` values older than 90 seconds are dropped. When neither source answers, the utilization series are left out and used memory reads 0, because it has no way to say that a value is missing. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
 
 ### AWS Neuron NPU Metrics
 
@@ -900,6 +1008,8 @@ Runtime environment metrics are detected at startup and provide information abou
 | `all_smi_process_memory_used_bytes`  | GPU memory used by the process                  | bytes   | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
 | `all_smi_process_cpu_percent`        | CPU utilization of the process                  | percent | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
 | `all_smi_process_start_time_seconds` | Seconds derived from the process `TIME+` value  | seconds | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
+
+By default only processes that use an accelerator are exported. `--process-scope all` (`[api] process_scope`, `ALL_SMI_API_PROCESS_SCOPE`) exports every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs; releases up to v0.31.3 always did so there. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host exports no process series with `gpu`; use `all` to see any. Processes without an accelerator have an empty `device_uuid` and 0 memory. `--process-command` (`[api] process_command`, `ALL_SMI_API_PROCESS_COMMAND`) limits the `command` label to `argv0` or empties it with `omit`; the label itself is always present.
 
 `device_id` and `gpu_index` carry the same value. Long `command`, `name`, and `user` values are truncated, but a command line can still contain secrets, so enable `--processes` only where every scraper may see them.
 
@@ -1317,7 +1427,7 @@ Higher update rates provide more real-time data but increase system load. For pr
     - Temperature monitoring
     - Automatic device name mapping (HL-325L → Intel Gaudi 3 PCIe LP)
     - Support for Gaudi 1/2/3 across PCIe, OAM, UBB, and HLS form factors
-    - Background process monitoring via hl-smi with circular buffer
+    - Background process monitoring via hl-smi, reporting only its latest output
 11. Chassis/Node-level metrics include:
     - Total chassis power consumption aggregating CPU, GPU, and ANE power
     - Thermal pressure monitoring (Apple Silicon)

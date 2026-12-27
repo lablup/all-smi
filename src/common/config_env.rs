@@ -32,21 +32,36 @@
 //!
 //! Invalid values are silently dropped so a typo cannot brick the TUI;
 //! surface warnings via the returned `warnings` vector which `config
-//! print` shows to the user.
+//! print` shows to the user. The exceptions are `ALL_SMI_API_BIND`,
+//! `ALL_SMI_API_PROCESS_SCOPE` and `ALL_SMI_API_PROCESS_COMMAND`, which fail
+//! the load: ignoring a misspelled value there could expose more than the
+//! operator asked for (issues #563 and #566).
 
-use crate::common::config_file::{Settings, SocketSetting};
+use crate::common::config::clamp_interval_secs;
+use crate::common::config_file::{ConfigError, Settings, SocketSetting, parse_bind};
+
+/// Environment variables behind the settings `all-smi config print` redacts.
+///
+/// The one definition of a sensitive setting: the renderer refuses to redact
+/// a setting that is not listed, and the doctor bundle replaces the value of
+/// every variable that is (issue #566).
+pub const SENSITIVE_ENV_VARS: &[&str] = &["ALL_SMI_ALERTS_WEBHOOK_URL"];
 
 /// Apply environment-variable overrides on top of `settings`.
-pub(super) fn apply_env(settings: &mut Settings, warnings: &mut Vec<String>) {
+pub(super) fn apply_env(
+    settings: &mut Settings,
+    warnings: &mut Vec<String>,
+) -> Result<(), ConfigError> {
     apply_env_general(settings, warnings);
-    apply_env_local(settings);
-    apply_env_view(settings);
-    apply_env_api(settings);
+    apply_env_local(settings, warnings);
+    apply_env_view(settings, warnings);
+    apply_env_api(settings, warnings)?;
     apply_env_alerts(settings);
     apply_env_energy(settings);
     apply_env_display(settings);
     apply_env_record(settings, warnings);
     apply_env_snapshot(settings, warnings);
+    Ok(())
 }
 
 fn apply_env_general(settings: &mut Settings, warnings: &mut Vec<String>) {
@@ -72,16 +87,20 @@ fn apply_env_general(settings: &mut Settings, warnings: &mut Vec<String>) {
     }
 }
 
-fn apply_env_local(settings: &mut Settings) {
+fn apply_env_local(settings: &mut Settings, warnings: &mut Vec<String>) {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_LOCAL_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.local.interval_secs = Some(n);
+        settings.local.interval_secs = Some(clamp_interval_secs(
+            n,
+            "env ALL_SMI_LOCAL_INTERVAL_SECS",
+            warnings,
+        ));
     }
 }
 
-fn apply_env_view(settings: &mut Settings) {
+fn apply_env_view(settings: &mut Settings, warnings: &mut Vec<String>) {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_VIEW_HOSTFILE")
         && !v.trim().is_empty()
@@ -96,12 +115,24 @@ fn apply_env_view(settings: &mut Settings) {
     if let Ok(v) = env::var("ALL_SMI_VIEW_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.view.interval_secs = Some(n);
+        settings.view.interval_secs = Some(clamp_interval_secs(
+            n,
+            "env ALL_SMI_VIEW_INTERVAL_SECS",
+            warnings,
+        ));
     }
 }
 
-fn apply_env_api(settings: &mut Settings) {
+fn apply_env_api(settings: &mut Settings, warnings: &mut Vec<String>) -> Result<(), ConfigError> {
     use std::env;
+    // An empty value means "not set", as in a commented-out line of an
+    // environment file. The same holds for the process settings below.
+    if let Some(v) = env::var_os("ALL_SMI_API_BIND")
+        && !v.is_empty()
+    {
+        settings.api.bind = parse_bind(&v.to_string_lossy())
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_BIND {e}")))?;
+    }
     if let Ok(v) = env::var("ALL_SMI_API_PORT")
         && let Ok(n) = v.parse::<u16>()
     {
@@ -119,11 +150,34 @@ fn apply_env_api(settings: &mut Settings) {
     if let Ok(v) = env::var("ALL_SMI_API_PROCESSES") {
         settings.api.processes = matches!(v.as_str(), "1" | "true" | "TRUE" | "True");
     }
+    if let Some(v) = env::var_os("ALL_SMI_API_PROCESS_SCOPE")
+        && !v.is_empty()
+    {
+        settings.api.process_scope = v
+            .to_string_lossy()
+            .parse()
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_SCOPE {e}")))?;
+    }
+    if let Some(v) = env::var_os("ALL_SMI_API_PROCESS_COMMAND")
+        && !v.is_empty()
+    {
+        settings.api.process_command = v
+            .to_string_lossy()
+            .parse()
+            .map_err(|e| ConfigError::Env(format!("ALL_SMI_API_PROCESS_COMMAND {e}")))?;
+    }
     if let Ok(v) = env::var("ALL_SMI_API_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.api.interval_secs = n;
+        settings.api.interval_secs =
+            clamp_interval_secs(n, "env ALL_SMI_API_INTERVAL_SECS", warnings);
     }
+    // Kept when empty, unlike the others: `all-smi api` refuses an empty path
+    // instead of starting without the token that was asked for.
+    if let Some(v) = env::var_os("ALL_SMI_API_AUTH_TOKEN_FILE") {
+        settings.api.auth_token_file = Some(v.to_string_lossy().into_owned());
+    }
+    Ok(())
 }
 
 /// Apply both the canonical `ALL_SMI_ALERTS_*` names and the legacy
@@ -265,5 +319,18 @@ fn apply_env_snapshot(settings: &mut Settings, warnings: &mut Vec<String>) {
     }
     if let Ok(v) = env::var("ALL_SMI_SNAPSHOT_DEFAULT_PRETTY") {
         settings.snapshot.default_pretty = matches!(v.as_str(), "1" | "true" | "TRUE" | "True");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every setting `config print` redacts, by variable. The renderer
+    /// asserts the other direction: it panics in tests when it redacts a
+    /// setting whose variable is missing here (issue #566).
+    #[test]
+    fn every_redacted_setting_is_a_sensitive_variable() {
+        assert_eq!(SENSITIVE_ENV_VARS, ["ALL_SMI_ALERTS_WEBHOOK_URL"]);
     }
 }

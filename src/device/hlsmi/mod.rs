@@ -27,6 +27,7 @@ mod manager;
 pub mod parser;
 mod process;
 mod store;
+mod stream;
 
 // Re-export public types and functions
 pub use manager::{

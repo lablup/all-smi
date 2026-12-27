@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::collections::HashMap;
 use std::io::Write;
 
 use crossterm::{queue, style::Color, style::Print};
@@ -22,8 +21,9 @@ use crate::device::MigGpuInfo;
 use crate::device::VgpuHostInfo;
 use crate::device::readers::detail_keys;
 use crate::device::types::{NvLinkRemoteType, ThermalProximity, ThermalProximityConfig};
-use crate::ui::renderers::utils::SUB_ITEM_INDENT;
-use crate::ui::text::print_colored_text;
+use crate::ui::renderers::device_lookup::DeviceLookup;
+use crate::ui::renderers::utils::{DEVICE_NAME_WIDTH, HOSTNAME_WIDTH, SUB_ITEM_INDENT};
+use crate::ui::text::{marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
 
 #[path = "gpu_pe_row.rs"]
@@ -51,10 +51,8 @@ use pe_row::{gpu_has_pe_utilization_row, render_pe_utilization_row};
 ///   7. A nested MIG section, when a matching [`MigGpuInfo`] is present and
 ///      the host is "active": 1 header line + 1 line per MIG instance.
 ///
-/// The vGPU/MIG matching here mirrors `find_matching_vgpu_host` /
-/// `find_matching_mig_gpu` in `view::frame_renderer` (UUID first, then
-/// hostname + gpu_name fallback) so that layout math agrees with what is
-/// actually rendered.
+/// The vGPU/MIG matching is [`DeviceLookup`], which the frame renderer uses
+/// too, so that layout math agrees with what is actually rendered.
 ///
 /// Used by the layout calculator and the PgUp/PgDn handlers to size the
 /// scrollable GPU area correctly when optional rows are present, since they
@@ -67,8 +65,8 @@ pub fn gpu_render_line_count(
 ) -> usize {
     // Build single-use lookup maps. When called from `max_gpu_lines_over`
     // for many GPUs, prefer `gpu_render_line_count_with_lookup` instead.
-    let vgpu_lookup = build_vgpu_uuid_lookup(vgpu_info);
-    let mig_lookup = build_mig_uuid_lookup(mig_info);
+    let vgpu_lookup = DeviceLookup::<&str>::vgpu(vgpu_info);
+    let mig_lookup = DeviceLookup::<&str>::mig(mig_info);
     gpu_render_line_count_with_lookup(gpu, vgpu_info, mig_info, &vgpu_lookup, &mig_lookup)
 }
 
@@ -79,8 +77,8 @@ pub fn gpu_render_line_count_with_lookup(
     gpu: &GpuInfo,
     vgpu_info: &[VgpuHostInfo],
     mig_info: &[MigGpuInfo],
-    vgpu_lookup: &HashMap<&str, usize>,
-    mig_lookup: &HashMap<&str, usize>,
+    vgpu_lookup: &DeviceLookup<&str>,
+    mig_lookup: &DeviceLookup<&str>,
 ) -> usize {
     // Base: info line + gauges line.
     let mut lines: usize = 2;
@@ -103,32 +101,16 @@ pub fn gpu_render_line_count_with_lookup(
         lines += 1;
     }
 
-    // Optional vGPU section: header + one row per instance. O(1) UUID
-    // lookup with hostname+gpu_name fallback for remote-mode data.
-    let matched = vgpu_lookup
-        .get(gpu.uuid.as_str())
-        .map(|&idx| &vgpu_info[idx])
-        .or_else(|| {
-            vgpu_info
-                .iter()
-                .find(|v| v.hostname == gpu.hostname && v.gpu_name == gpu.name)
-        });
+    // Optional vGPU section: header + one row per instance.
+    let matched = vgpu_lookup.find_vgpu(vgpu_info, gpu);
     if let Some(host) = matched
         && host.is_vgpu_active()
     {
         lines += 1 + host.vgpus.len();
     }
 
-    // Optional MIG section: header + one row per instance. O(1) UUID
-    // lookup with hostname+gpu_name fallback for remote-mode data.
-    let mig_matched = mig_lookup
-        .get(gpu.uuid.as_str())
-        .map(|&idx| &mig_info[idx])
-        .or_else(|| {
-            mig_info
-                .iter()
-                .find(|m| m.hostname == gpu.hostname && m.gpu_name == gpu.name)
-        });
+    // Optional MIG section: header + one row per instance.
+    let mig_matched = mig_lookup.find_mig(mig_info, gpu);
     if let Some(host) = mig_matched
         && host.is_mig_active()
     {
@@ -136,74 +118,6 @@ pub fn gpu_render_line_count_with_lookup(
     }
 
     lines
-}
-
-/// Build a `gpu_uuid -> index` lookup map for vGPU host info. O(V) build
-/// time, O(1) per-GPU lookup.
-pub fn build_vgpu_uuid_lookup(vgpu_info: &[VgpuHostInfo]) -> HashMap<&str, usize> {
-    let mut map = HashMap::with_capacity(vgpu_info.len());
-    for (i, host) in vgpu_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.as_str()).or_insert(i);
-    }
-    map
-}
-
-/// Build a `gpu_uuid -> index` lookup map for MIG GPU info. O(M) build
-/// time, O(1) per-GPU lookup.
-pub fn build_mig_uuid_lookup(mig_info: &[MigGpuInfo]) -> HashMap<&str, usize> {
-    let mut map = HashMap::with_capacity(mig_info.len());
-    for (i, host) in mig_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.as_str()).or_insert(i);
-    }
-    map
-}
-
-/// Helper function to format hostname with scrolling.
-///
-/// For short hostnames (<= 9 chars) this returns a padded view without
-/// allocating an extended scroll string. For long hostnames the scrolling
-/// window is computed with a single allocation.
-///
-/// The byte-level fast path is used only for ASCII hostnames (the common
-/// case per RFC 952). Non-ASCII hostnames fall back to char iteration.
-pub(crate) fn format_hostname_with_scroll(hostname: &str, scroll_offset: usize) -> String {
-    if hostname.len() > 9 {
-        let scroll_len = hostname.len() + 3;
-        let start_pos = scroll_offset % scroll_len;
-
-        if hostname.is_ascii() {
-            // Fast path for ASCII hostnames: byte indexing is safe and
-            // byte length equals character count.
-            let mut result = String::with_capacity(9);
-            let extended_len = hostname.len() * 2 + 3;
-            let mut idx = start_pos;
-            while result.len() < 9 && idx < extended_len {
-                let effective_idx = idx % extended_len;
-                let ch = if effective_idx < hostname.len() {
-                    hostname.as_bytes()[effective_idx] as char
-                } else if effective_idx < hostname.len() + 3 {
-                    ' '
-                } else {
-                    hostname.as_bytes()[effective_idx - hostname.len() - 3] as char
-                };
-                result.push(ch);
-                idx += 1;
-            }
-            result
-        } else {
-            // Safe fallback for non-ASCII hostnames: use char iteration
-            // to avoid splitting multibyte UTF-8 sequences.
-            let extended_hostname = format!("{hostname}   {hostname}");
-            extended_hostname
-                .chars()
-                .skip(start_pos)
-                .take(9)
-                .collect::<String>()
-        }
-    } else {
-        // Always return 9 characters, left-aligned with space padding
-        format!("{hostname:<9}")
-    }
 }
 
 /// Render GPU information including utilization, memory, temperature, and power
@@ -217,19 +131,7 @@ pub fn print_gpu_info<W: Write>(
     show_hostname: bool,
 ) {
     // Format device name with scrolling if needed
-    let device_name = if info.name.len() > 15 {
-        let scroll_len = info.name.len() + 3;
-        let start_pos = device_name_scroll_offset % scroll_len;
-        let extended_name = format!("{}   {}", info.name, info.name);
-
-        extended_name
-            .chars()
-            .skip(start_pos)
-            .take(15)
-            .collect::<String>()
-    } else {
-        format!("{:<15}", info.name)
-    };
+    let device_name = marquee_window(&info.name, device_name_scroll_offset, DEVICE_NAME_WIDTH);
 
     // Calculate values
     let memory_gb = info.used_memory as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -251,7 +153,8 @@ pub fn print_gpu_info<W: Write>(
     );
     print_colored_text(stdout, &device_name, Color::White, None, None);
     if show_hostname {
-        let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+        let hostname_display =
+            marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
         print_colored_text(stdout, " @ ", Color::DarkGreen, None, None);
         print_colored_text(stdout, &hostname_display, Color::White, None, None);
     }
@@ -840,26 +743,35 @@ mod tests {
     }
 
     #[test]
-    fn test_format_hostname_with_scroll() {
+    fn test_hostname_marquee() {
         // Test short hostname (no scrolling needed)
-        assert_eq!(format_hostname_with_scroll("host", 0), "host     ");
-        assert_eq!(format_hostname_with_scroll("host", 5), "host     ");
+        assert_eq!(marquee_window("host", 0, HOSTNAME_WIDTH), "host     ");
+        assert_eq!(marquee_window("host", 5, HOSTNAME_WIDTH), "host     ");
 
         // Test exact 9 characters
-        assert_eq!(format_hostname_with_scroll("localhost", 0), "localhost");
+        assert_eq!(marquee_window("localhost", 0, HOSTNAME_WIDTH), "localhost");
 
         // Test long hostname with scrolling
         let long_hostname = "very-long-hostname";
-        assert_eq!(format_hostname_with_scroll(long_hostname, 0).len(), 9);
-        assert_eq!(format_hostname_with_scroll(long_hostname, 0), "very-long");
-        assert_eq!(format_hostname_with_scroll(long_hostname, 5), "long-host");
-        assert_eq!(format_hostname_with_scroll(long_hostname, 10), "hostname ");
+        assert_eq!(marquee_window(long_hostname, 0, HOSTNAME_WIDTH).len(), 9);
+        assert_eq!(
+            marquee_window(long_hostname, 0, HOSTNAME_WIDTH),
+            "very-long"
+        );
+        assert_eq!(
+            marquee_window(long_hostname, 5, HOSTNAME_WIDTH),
+            "long-host"
+        );
+        assert_eq!(
+            marquee_window(long_hostname, 10, HOSTNAME_WIDTH),
+            "hostname "
+        );
 
         // Test scrolling wraps around
         let scroll_len = long_hostname.len() + 3;
         assert_eq!(
-            format_hostname_with_scroll(long_hostname, scroll_len),
-            format_hostname_with_scroll(long_hostname, 0)
+            marquee_window(long_hostname, scroll_len, HOSTNAME_WIDTH),
+            marquee_window(long_hostname, 0, HOSTNAME_WIDTH)
         );
     }
 
@@ -1495,6 +1407,7 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         let host = make_vgpu_host("GPU-A", 3);
         // 2 base + 0 thermal + (1 header + 3 instances) = 6
         assert_eq!(
@@ -1504,10 +1417,9 @@ mod tests {
     }
 
     #[test]
-    fn line_count_falls_back_to_hostname_and_name_when_uuid_does_not_match() {
+    fn line_count_falls_back_to_host_and_name_when_uuid_does_not_match() {
         // Remote-mode metrics may carry a missing/empty UUID; the fallback
-        // matcher uses hostname + gpu_name. Layout math must agree with
-        // `find_matching_vgpu_host`.
+        // matcher uses host_id + gpu_name.
         let mut gpu = make_gpu(40);
         gpu.temperature_threshold_slowdown = None;
         gpu.temperature_threshold_shutdown = None;
@@ -1515,9 +1427,9 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
-        gpu.hostname = "h".to_string();
+        gpu.host_id = "h".to_string();
         gpu.name = "Test GPU".to_string();
-        // Host has a *different* uuid but matching hostname + gpu_name.
+        // Host has a *different* uuid but matching host_id + gpu_name.
         let host = make_vgpu_host("GPU-OTHER", 2);
         assert_eq!(
             gpu_render_line_count(&gpu, std::slice::from_ref(&host), &[]),
@@ -1534,6 +1446,7 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         let mut host = make_vgpu_host("GPU-A", 0);
         host.host_mode = "Disabled".to_string();
         // Disabled host with no instances renders nothing → count stays at 2.
@@ -1549,6 +1462,7 @@ mod tests {
         // host with two instances.
         let mut gpu = make_gpu(40);
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         // make_gpu sets slowdown/shutdown/max_op + P-state; that's the
         // thermal row +1 line.
         let host = make_vgpu_host("GPU-A", 2);
@@ -1595,6 +1509,7 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         let mig_host = make_mig_host("GPU-A", 4);
         // 2 base + 0 thermal + (1 MIG header + 4 instances) = 7
         assert_eq!(
@@ -1604,7 +1519,7 @@ mod tests {
     }
 
     #[test]
-    fn line_count_falls_back_to_hostname_for_mig_when_uuid_missing() {
+    fn line_count_falls_back_to_host_for_mig_when_uuid_missing() {
         let mut gpu = make_gpu(40);
         gpu.temperature_threshold_slowdown = None;
         gpu.temperature_threshold_shutdown = None;
@@ -1612,9 +1527,9 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
-        gpu.hostname = "h".to_string();
+        gpu.host_id = "h".to_string();
         gpu.name = "Test GPU".to_string();
-        // MIG host has a different UUID but matching hostname + gpu_name.
+        // MIG host has a different UUID but matching host_id + gpu_name.
         let mig_host = make_mig_host("GPU-OTHER", 2);
         // 2 base + (1 header + 2 instances) = 5
         assert_eq!(
@@ -1636,6 +1551,7 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         let vgpu_host = make_vgpu_host("GPU-A", 2);
         let mig_host = make_mig_host("GPU-A", 3);
         // 2 base + 0 thermal + (1+2 vGPU) + (1+3 MIG) = 9
@@ -1658,6 +1574,7 @@ mod tests {
         gpu.temperature_threshold_acoustic = None;
         gpu.performance_state = None;
         gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
         let mut mig_host = make_mig_host("GPU-A", 0);
         mig_host.mig_mode = false;
         assert_eq!(
@@ -1882,5 +1799,25 @@ mod tests {
             },
         ];
         assert_eq!(count_nvlink_remote_types(&links), (1, 1, 1, 1));
+    }
+
+    /// Issue #576: UUIDs and hostnames are what a host reports, so they may
+    /// repeat across hosts.
+    #[test]
+    fn line_count_ignores_vgpu_and_mig_records_of_another_host() {
+        let mut gpu = make_gpu(40);
+        gpu.uuid = "GPU-A".to_string();
+        gpu.host_id = "h".to_string();
+        gpu.hostname = "h".to_string();
+        gpu.name = "Test GPU".to_string();
+        let base = gpu_render_line_count(&gpu, &[], &[]);
+
+        let mut vgpus = vec![make_vgpu_host("GPU-A", 5), make_vgpu_host("GPU-A", 1)];
+        vgpus[0].host_id = "other".to_string();
+        let mut migs = vec![make_mig_host("GPU-A", 5), make_mig_host("GPU-A", 2)];
+        migs[0].host_id = "other".to_string();
+        assert_eq!(gpu_render_line_count(&gpu, &vgpus[..1], &migs[..1]), base);
+        // The other host's records do not hide the ones of this host.
+        assert_eq!(gpu_render_line_count(&gpu, &vgpus, &migs), base + 2 + 3);
     }
 }

@@ -27,12 +27,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use all_smi::api::FrameBus;
-use all_smi::api::handlers::events::events_handler;
-use all_smi::api::handlers::snapshot::snapshot_handler;
+use all_smi::api::admission::Admission;
+use all_smi::api::collection_health::CollectionHealth;
 use all_smi::api::server_state::ApiState;
 use all_smi::app_state::AppState;
+use all_smi::device::process_list::ProcessPolicy;
 use all_smi::snapshot::Snapshot;
-use axum::{Router, routing::get};
+use axum::Router;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::RwLock;
@@ -66,17 +67,16 @@ fn spawn_publisher(bus: FrameBus, interval_ms: u64) -> JoinHandle<()> {
     })
 }
 
-/// Build the axum router used by the tests. Matches `server.rs` wiring
-/// but without the CORS / Trace layers that are orthogonal to the
-/// routes under test.
+/// The router `run_api_mode` serves, on a bus the tests publish to.
 fn build_router(bus: FrameBus) -> (Router, ApiState) {
     let shared = Arc::new(RwLock::new(AppState::default()));
-    let state = ApiState::new(shared, bus);
-    let router = Router::new()
-        .route("/events", get(events_handler))
-        .route("/snapshot", get(snapshot_handler))
-        .with_state(state.clone());
-    (router, state)
+    let interval = bus.collection_interval();
+    let health = Arc::new(CollectionHealth::new(interval, interval, false));
+    let state = ApiState::new(shared, bus, health);
+    (
+        all_smi::api::build_router(state.clone(), &Admission::open()),
+        state,
+    )
 }
 
 /// Bind a TCP listener on `127.0.0.1:0`, serve the router, and return
@@ -173,7 +173,7 @@ async fn collect_snapshot_events(
 async fn events_emits_at_least_three_frames_within_five_seconds() {
     // 100 ms publish interval → ≥3 frames within ~300 ms; we give it up
     // to 5 s per the issue spec.
-    let bus = FrameBus::new(Duration::from_millis(100));
+    let bus = FrameBus::new(Duration::from_millis(100), ProcessPolicy::default());
     let publisher = spawn_publisher(bus.clone(), 100);
     let (router, _state) = build_router(bus);
     let addr = spawn_server(router).await;
@@ -201,7 +201,7 @@ async fn events_emits_at_least_three_frames_within_five_seconds() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn events_include_filter_drops_other_sections() {
-    let bus = FrameBus::new(Duration::from_millis(100));
+    let bus = FrameBus::new(Duration::from_millis(100), ProcessPolicy::default());
     let publisher = spawn_publisher(bus.clone(), 100);
     let (router, _state) = build_router(bus);
     let addr = spawn_server(router).await;
@@ -228,7 +228,7 @@ async fn events_throttle_reduces_emission_rate() {
     // Producer runs at 100 ms; with `throttle=1` (seconds), we should
     // see at most ~2-3 frames in a 2-second window (the first frame is
     // always emitted, then throttled to 1 s intervals).
-    let bus = FrameBus::new(Duration::from_millis(100));
+    let bus = FrameBus::new(Duration::from_millis(100), ProcessPolicy::default());
     let publisher = spawn_publisher(bus.clone(), 100);
     let (router, _state) = build_router(bus);
     let addr = spawn_server(router).await;
@@ -255,7 +255,7 @@ async fn events_lag_event_emitted_for_slow_receiver() {
     // stream finally starts pulling, the broadcast receiver will see a
     // `Lagged` error and the handler must convert that into a
     // synthetic `event: lag` frame.
-    let bus = FrameBus::new(Duration::from_millis(10));
+    let bus = FrameBus::new(Duration::from_millis(10), ProcessPolicy::default());
     let (router, _state) = build_router(bus.clone());
     let addr = spawn_server(router).await;
 
@@ -403,7 +403,7 @@ async fn fifty_concurrent_clients_do_not_stall_the_publisher() {
     // runner kills it rather than a test failing with a message. 5 s is
     // 25x the nominal burst, far too loose to fire on scheduling noise.
     let burst_hang_guard = Duration::from_secs(5);
-    let bus = FrameBus::new(publish_interval);
+    let bus = FrameBus::new(publish_interval, ProcessPolicy::default());
     let (router, _state) = build_router(bus.clone());
     let addr = spawn_server(router).await;
 
@@ -528,7 +528,7 @@ async fn fifty_concurrent_clients_do_not_stall_the_publisher() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn snapshot_pretty_flag_produces_multiline_body() {
-    let bus = FrameBus::new(Duration::from_secs(1));
+    let bus = FrameBus::new(Duration::from_secs(1), ProcessPolicy::default());
     let published = Snapshot {
         schema: 1,
         timestamp: "2026-04-20T00:00:00Z".to_string(),
@@ -567,7 +567,7 @@ async fn snapshot_pretty_flag_produces_multiline_body() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn snapshot_include_filter_drops_sections() {
-    let bus = FrameBus::new(Duration::from_secs(1));
+    let bus = FrameBus::new(Duration::from_secs(1), ProcessPolicy::default());
     let published = Snapshot {
         schema: 1,
         timestamp: "2026-04-20T00:00:00Z".to_string(),
@@ -617,7 +617,7 @@ async fn snapshot_falls_back_to_fresh_collect_when_stale() {
     // collection. On CI hosts with no GPU/CPU reader ever registering,
     // the snapshot may contain zero devices but it must still return
     // a valid JSON object with `schema: 1`.
-    let bus = FrameBus::new(Duration::from_millis(100));
+    let bus = FrameBus::new(Duration::from_millis(100), ProcessPolicy::default());
     let (router, _state) = build_router(bus);
     let addr = spawn_server(router).await;
 
@@ -652,7 +652,7 @@ async fn snapshot_fresh_collect_honours_storage_include() {
     // particular, `?include=storage` must populate the `storage`
     // section. Before the fix the stale-fallback path hard-coded
     // `storage: false` and silently dropped the requested section.
-    let bus = FrameBus::new(Duration::from_millis(100));
+    let bus = FrameBus::new(Duration::from_millis(100), ProcessPolicy::default());
     let (router, _state) = build_router(bus);
     let addr = spawn_server(router).await;
 
@@ -700,7 +700,7 @@ async fn snapshot_error_response_carries_no_cache_headers() {
     // shared `no_cache_headers()` helper. A code-level regression is
     // therefore prevented by the unit tests in the handler module; here
     // we simply verify the success-path headers stay consistent.
-    let bus = FrameBus::new(Duration::from_secs(1));
+    let bus = FrameBus::new(Duration::from_secs(1), ProcessPolicy::default());
     let published = Snapshot {
         schema: 1,
         timestamp: "2026-04-20T00:00:00Z".to_string(),
@@ -738,7 +738,7 @@ async fn snapshot_error_response_carries_no_cache_headers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn snapshot_returns_latest_frame() {
-    let bus = FrameBus::new(Duration::from_secs(1));
+    let bus = FrameBus::new(Duration::from_secs(1), ProcessPolicy::default());
     let published = Snapshot {
         schema: 1,
         timestamp: "2026-04-20T00:00:00Z".to_string(),

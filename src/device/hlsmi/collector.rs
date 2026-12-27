@@ -57,6 +57,11 @@ impl DataCollector {
         self.process_manager.kill_child_on_panic();
     }
 
+    #[cfg(test)]
+    pub(super) fn stale_after(&self) -> std::time::Duration {
+        self.store.stale_after()
+    }
+
     /// Check if collection is running (test use only)
     #[cfg(test)]
     pub(super) fn is_running(&self) -> bool {

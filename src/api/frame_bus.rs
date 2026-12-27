@@ -49,10 +49,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::broadcast;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 
+use crate::api::handlers::events::configured_max_subscribers;
 use crate::api::handlers::snapshot::{SectionFilter, serialize_filtered};
+use crate::api::listen::semaphore;
 use crate::api::snapshot_fallback::SnapshotFallback;
+use crate::device::process_list::ProcessPolicy;
 use crate::snapshot::Snapshot;
 
 /// Number of `Arc<Snapshot>` frames buffered in the broadcast channel.
@@ -96,6 +99,17 @@ struct Inner {
     /// lock, the collector it builds once, and its last result. See
     /// [`SnapshotFallback`].
     fallback: SnapshotFallback,
+    /// Cap on concurrent `/events` streams, read once from the environment.
+    max_sse_subscribers: usize,
+    /// One permit per allowed `/events` stream, or `None` without a cap.
+    sse_slots: Option<Arc<Semaphore>>,
+}
+
+/// The right to run one `/events` stream. Dropping it frees the slot. Holds
+/// nothing when there is no cap.
+#[derive(Debug)]
+pub struct SseSlot {
+    _permit: Option<OwnedSemaphorePermit>,
 }
 
 /// Serialized JSON bodies for one frame.
@@ -129,9 +143,15 @@ pub struct LatestFrame {
 impl FrameBus {
     /// Construct a new bus with the given `collection_interval`. Callers
     /// from the HTTP server pass `Duration::from_secs(interval)` where
-    /// `interval` is the merged CLI / config value.
-    pub fn new(collection_interval: Duration) -> Self {
-        Self::with_fallback(collection_interval, SnapshotFallback::default())
+    /// `interval` is the merged CLI / config value. `process_policy` must be
+    /// the one the collection loop runs with: the `/snapshot` fallback
+    /// collects under it when no fresh frame exists.
+    pub fn new(collection_interval: Duration, process_policy: ProcessPolicy) -> Self {
+        Self::with_fallback(
+            collection_interval,
+            SnapshotFallback::with_device_readers(process_policy),
+            configured_max_subscribers(),
+        )
     }
 
     /// A bus whose `/snapshot` fallback builds its collector with
@@ -140,11 +160,30 @@ impl FrameBus {
     pub(crate) fn with_collector_factory(
         collection_interval: Duration,
         factory: crate::api::snapshot_fallback::CollectorFactory,
+        process_policy: ProcessPolicy,
     ) -> Self {
-        Self::with_fallback(collection_interval, SnapshotFallback::new(factory))
+        Self::with_fallback(
+            collection_interval,
+            SnapshotFallback::new(factory, process_policy),
+            configured_max_subscribers(),
+        )
     }
 
-    fn with_fallback(collection_interval: Duration, fallback: SnapshotFallback) -> Self {
+    /// A bus that allows `max` concurrent `/events` streams.
+    #[cfg(test)]
+    pub(crate) fn with_max_sse_subscribers(collection_interval: Duration, max: usize) -> Self {
+        Self::with_fallback(
+            collection_interval,
+            SnapshotFallback::with_device_readers(ProcessPolicy::default()),
+            max,
+        )
+    }
+
+    fn with_fallback(
+        collection_interval: Duration,
+        fallback: SnapshotFallback,
+        max_sse_subscribers: usize,
+    ) -> Self {
         let (sender, _rx) = broadcast::channel(FRAME_BUFFER);
         Self {
             inner: Arc::new(Inner {
@@ -154,6 +193,8 @@ impl FrameBus {
                 collection_interval,
                 bodies: Mutex::new(FrameBodyCache::default()),
                 fallback,
+                max_sse_subscribers,
+                sse_slots: semaphore(max_sse_subscribers),
             }),
         }
     }
@@ -237,9 +278,27 @@ impl FrameBus {
         &self.inner.fallback
     }
 
-    /// Current number of live SSE subscribers. Used by the test suite to
-    /// verify that dropped connections actually release their slot; the
-    /// operator-facing log line also includes it.
+    /// Reserve one of the `/events` streams. `Err` holds the cap, when all of
+    /// them are taken. Unlike [`Self::subscriber_count`], this does not count
+    /// `/snapshot` requests that wait for a frame, and two requests cannot
+    /// get the same slot (issue #563).
+    pub fn try_sse_slot(&self) -> Result<SseSlot, usize> {
+        let permit = match &self.inner.sse_slots {
+            Some(slots) => Some(
+                slots
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| self.inner.max_sse_subscribers)?,
+            ),
+            None => None,
+        };
+        Ok(SseSlot { _permit: permit })
+    }
+
+    /// Current number of receivers: the `/events` streams and the
+    /// `/snapshot` requests that wait for a frame. Used by the test suite to
+    /// verify that dropped connections release theirs, and for the
+    /// operator-facing log line.
     pub fn subscriber_count(&self) -> usize {
         self.inner.sender.receiver_count()
     }

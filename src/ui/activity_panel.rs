@@ -31,10 +31,11 @@ use crate::common::config::ThemeConfig;
 use crate::device::{CoreType, CoreUtilization, CpuInfo, CpuTier};
 use crate::ui::braille::sparkline_braille_rows;
 use crate::ui::buffer::BufferWriter;
+use crate::ui::renderers::utils::truncate_str;
 use crate::ui::renderers::widgets::gauges::{
     GAUGE_HIGH_COLOR, GAUGE_MEDIUM_COLOR, get_utilization_block,
 };
-use crate::ui::text::print_colored_text;
+use crate::ui::text::{display_width, print_colored_text};
 use crate::ui::widgets::{MIN_BAR_WIDTH, draw_bar};
 
 /// Minimum terminal width required to show the Activity panel.
@@ -394,7 +395,7 @@ fn draw_panel_top_border<W: Write>(
 
     // "+-" + " title " + "---..." + "-+"
     let inner_width = panel_width.saturating_sub(2); // 2 corners
-    let title_space = 1 + title.chars().count() + 1; // space + title + space
+    let title_space = 1 + display_width(&title) + 1; // space + title + space
     let dashes = inner_width.saturating_sub(title_space + 1); // +1 for the initial dash
 
     print_colored_text(stdout, "\u{256d}\u{2500}", Color::Cyan, None, None);
@@ -725,20 +726,13 @@ where
     used
 }
 
-/// Truncate `text` to `max_width` visible characters, using an ellipsis when
+/// Truncate `text` to `max_width` terminal cells, using an ellipsis when
 /// there is room, while leaving shorter strings unchanged.
 fn truncate_with_ellipsis(text: &str, max_width: usize) -> String {
-    if text.chars().count() <= max_width {
-        return text.to_string();
-    }
-    match max_width {
-        0 => String::new(),
-        1 => "…".to_string(),
-        _ => {
-            let mut truncated: String = text.chars().take(max_width - 1).collect();
-            truncated.push('…');
-            truncated
-        }
+    if max_width == 0 {
+        String::new()
+    } else {
+        truncate_str(text, max_width)
     }
 }
 

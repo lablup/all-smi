@@ -317,4 +317,32 @@ mod tests {
         assert!(gpu_metrics_supported(1, 5));
         assert!(!gpu_metrics_supported(1, 9));
     }
+
+    #[test]
+    fn a_panicking_card_does_not_hide_the_others() {
+        let read = for_each_card(
+            ["0000:01:00.0", "0000:02:00.0", "0000:03:00.0", "0000:04:00.0"],
+            |card| card.to_string(),
+            |card| match card {
+                "0000:01:00.0" => panic!("simulated driver panic"),
+                "0000:03:00.0" => None,
+                _ => Some(card),
+            },
+        );
+        assert_eq!(read, ["0000:02:00.0", "0000:04:00.0"]);
+    }
+
+    #[test]
+    fn a_recovered_mutex_is_no_longer_poisoned() {
+        let mutex = Mutex::new(1);
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("simulated driver panic");
+        }));
+        assert!(panicked.is_err() && mutex.is_poisoned());
+
+        let poisoned = mutex.lock().unwrap_err();
+        assert_eq!(*replace_poisoned(&mutex, poisoned, 2), 2);
+        assert_eq!(*mutex.lock().expect("no longer poisoned"), 2);
+    }
 }

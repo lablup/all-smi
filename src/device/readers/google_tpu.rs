@@ -41,13 +41,15 @@ use crate::device::GpuReader;
 #[cfg(target_os = "linux")]
 use crate::device::common::constants::google_tpu::is_libtpu_available;
 #[cfg(target_os = "linux")]
-use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
+use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo, RetryGate};
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_grpc;
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_info_runner;
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_sysfs;
+#[cfg(target_os = "linux")]
+use crate::device::types::GPU_METRIC_UNAVAILABLE;
 use crate::device::types::{GpuInfo, ProcessInfo};
 #[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
@@ -57,7 +59,13 @@ use serde::Deserialize;
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
-use std::sync::OnceLock;
+use std::io;
+#[cfg(target_os = "linux")]
+use std::process::Output;
+#[cfg(target_os = "linux")]
+use std::sync::{Condvar, Mutex, OnceLock};
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
 
 /// TPU generation enumeration with specifications
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +232,129 @@ struct TpuDeviceInfo {
     hlo_exec_p999_us: Option<f64>,
 }
 
+/// `tpu-info` starts a Python interpreter, which can take seconds.
+#[cfg(target_os = "linux")]
+const TPU_INFO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait before asking a `tpu-info` that timed out again.
+#[cfg(target_os = "linux")]
+const TPU_INFO_RETRY: Duration = Duration::from_secs(60);
+
+/// How long the first caller waits for the answer: [`TPU_INFO_TIMEOUT`] and
+/// the time it can take to clean up after it.
+#[cfg(target_os = "linux")]
+const FIRST_ANSWER_WAIT: Duration = Duration::from_secs(11);
+
+/// Asks `tpu-info -v` for the accelerator type on a thread of its own.
+///
+/// Only the first caller waits, because a one-shot command has no later
+/// collection that could use the answer. While a tool that timed out is asked
+/// again, collection goes on without it.
+#[cfg(target_os = "linux")]
+struct AcceleratorProbe {
+    state: Mutex<AcceleratorState>,
+    /// Signalled when a run has ended.
+    ended: Condvar,
+    /// Blocks for [`TPU_INFO_RETRY`] after a timeout.
+    retry: RetryGate,
+}
+
+#[cfg(target_os = "linux")]
+struct AcceleratorState {
+    /// `Some` is final, also when the tool is missing or names no type.
+    answer: Option<Option<String>>,
+    running: bool,
+    /// Some caller has done the one-time wait.
+    waited: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl AcceleratorProbe {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(AcceleratorState {
+                answer: None,
+                running: false,
+                waited: false,
+            }),
+            ended: Condvar::new(),
+            retry: RetryGate::new(),
+        }
+    }
+
+    /// The answer, or `None` while there is none.
+    fn get(
+        &'static self,
+        now: Instant,
+        run: impl FnOnce() -> io::Result<Output> + Send + 'static,
+    ) -> Option<Option<String>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.answer.is_some() {
+            return state.answer.clone();
+        }
+        if !state.running && !self.retry.is_blocked(now) {
+            state.running = true;
+            let spawned = std::thread::Builder::new()
+                .name("tpu-info-version".to_string())
+                .spawn(move || self.finish(run()));
+            if spawned.is_err() {
+                state.running = false;
+                self.retry.fail(now, TPU_INFO_RETRY);
+            }
+        }
+        if !state.waited {
+            state.waited = true;
+            state = self
+                .ended
+                .wait_timeout_while(state, FIRST_ANSWER_WAIT, |state| state.running)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        state.answer.clone()
+    }
+
+    fn finish(&self, result: io::Result<Output>) {
+        let answer = match result {
+            Ok(output) if output.status.success() => Some(parse_accelerator_type_line(
+                &String::from_utf8_lossy(&output.stdout),
+            )),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => None,
+            _ => Some(None),
+        };
+        if answer.is_none() {
+            self.retry.fail(Instant::now(), TPU_INFO_RETRY);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.answer = answer;
+        state.running = false;
+        self.ended.notify_all();
+    }
+}
+
+/// The utilization of the device row: the duty cycle, or the TensorCore value
+/// when there is none. `known` says that a source has answered; without one a
+/// 0 is not a reading of an idle device.
+#[cfg(target_os = "linux")]
+fn main_utilization(duty_cycle: f64, tensorcore: f64, known: bool) -> f64 {
+    if duty_cycle == 0.0 && tensorcore > 0.0 {
+        tensorcore
+    } else if duty_cycle == 0.0 && !known {
+        GPU_METRIC_UNAVAILABLE
+    } else {
+        duty_cycle
+    }
+}
+
+/// The type in `tpu-info -v` output, whose lines look like
+/// `- accelerator type: v6e`.
+#[cfg(target_os = "linux")]
+fn parse_accelerator_type_line(stdout: &str) -> Option<String> {
+    let line = stdout
+        .lines()
+        .find(|line| line.contains("accelerator type:"))?;
+    line.split(':').nth(1).map(|value| value.trim().to_string())
+}
+
 /// Static metadata for a TPU device (does not change during runtime)
 #[derive(Debug, Clone)]
 #[cfg(target_os = "linux")]
@@ -336,11 +467,27 @@ impl GoogleTpuReader {
         self.device_static_info.get().and_then(|map| map.get(uuid))
     }
 
+    /// The devices `discover` finds, kept once its answer is complete.
+    #[cfg(target_os = "linux")]
+    fn device_metadata(
+        &self,
+        discover: impl FnOnce() -> (Vec<TpuDeviceMetadata>, bool),
+    ) -> Vec<TpuDeviceMetadata> {
+        if let Some(known) = self.device_metadata.get() {
+            return known.clone();
+        }
+        let (devices, complete) = discover();
+        if complete {
+            let _ = self.device_metadata.set(devices.clone());
+        }
+        devices
+    }
+
     /// Get TPU info using gRPC (primary) or CLI fallback
     #[cfg(target_os = "linux")]
     fn get_tpu_info_internal(&self) -> Vec<GpuInfo> {
         // Perform device discovery once and cache the result
-        let metadata_list = self.device_metadata.get_or_init(Self::discover_tpu_devices);
+        let metadata_list = self.device_metadata(Self::discover_tpu_devices);
 
         if metadata_list.is_empty() {
             return Vec::new();
@@ -357,6 +504,7 @@ impl GoogleTpuReader {
 
         // Construct current device info by combining static metadata with dynamic metrics
         let runner = tpu_info_runner::get_runner();
+        let cli_answers = runner.is_answering();
         let devices: Vec<TpuDeviceInfo> = metadata_list
             .iter()
             .map(|meta| {
@@ -365,12 +513,14 @@ impl GoogleTpuReader {
                 let mut memory_used = 0;
                 let mut total_memory = meta.memory_total;
                 let mut power_draw = 0.0;
+                let mut has_grpc_metrics = false;
 
                 // Try gRPC metrics first for memory and duty cycle
                 if let Some(ref metrics) = grpc_metrics {
                     if let Some(grpc_data) =
                         metrics.iter().find(|m| m.device_id == meta.index as i64)
                     {
+                        has_grpc_metrics = true;
                         // gRPC provides duty_cycle which we use as main utilization
                         utilization = grpc_data.duty_cycle_pct;
                         memory_used = grpc_data.memory_usage;
@@ -401,10 +551,11 @@ impl GoogleTpuReader {
                     tensorcore_utilization = val;
                 }
 
-                // If no duty cycle but we have tensorcore, use it as main utilization
-                if utilization == 0.0 && tensorcore_utilization > 0.0 {
-                    utilization = tensorcore_utilization;
-                }
+                utilization = main_utilization(
+                    utilization,
+                    tensorcore_utilization,
+                    has_grpc_metrics || cli_answers,
+                );
 
                 // Power metrics (only available via CLI for now)
                 if let Some(val) = runner.get_metric(meta.index, "power_usage") {
@@ -462,8 +613,11 @@ impl GoogleTpuReader {
             })
             .collect();
 
-        // Initialize static cache on first call
-        self.ensure_static_cache_initialized(&devices);
+        // Initialize static cache on first call, unless a later discovery may
+        // still correct what it would hold
+        if self.device_metadata.get().is_some() {
+            self.ensure_static_cache_initialized(&devices);
+        }
 
         let time = jiff::ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M:%S")
@@ -484,10 +638,12 @@ impl GoogleTpuReader {
             .collect()
     }
 
-    /// Discover TPU devices (sysfs, vfio, env) - Run only once!
+    /// Discover TPU devices (sysfs, vfio, env). The flag is false when
+    /// `tpu-info` was needed and timed out, so a later run may tell more.
     #[cfg(target_os = "linux")]
-    fn discover_tpu_devices() -> Vec<TpuDeviceMetadata> {
+    fn discover_tpu_devices() -> (Vec<TpuDeviceMetadata>, bool) {
         let mut metadata = Vec::new();
+        let mut complete = true;
 
         // 1. Sysfs scan (Most reliable for hardware presence)
         let sysfs_devices = tpu_sysfs::scan_sysfs_tpus();
@@ -510,24 +666,24 @@ impl GoogleTpuReader {
 
         // Method 3: Check /dev/vfio/* for v6e and newer TPUs (if not found via sysfs)
         if metadata.is_empty()
-            && let Some(vfio_metadata) = Self::detect_tpu_metadata_from_vfio()
+            && let Some(vfio_metadata) = Self::detect_tpu_metadata_from_vfio(&mut complete)
         {
             metadata = vfio_metadata;
         }
 
         // Method 4: For TPU VMs, use environment variables
         if metadata.is_empty()
-            && let Some(env_metadata) = Self::detect_tpu_metadata_from_environment()
+            && let Some(env_metadata) = Self::detect_tpu_metadata_from_environment(&mut complete)
         {
             metadata.push(env_metadata);
         }
 
-        metadata
+        (metadata, complete)
     }
 
     /// Detect TPU devices via /dev/vfio/* (used by v6e and newer)
     #[cfg(target_os = "linux")]
-    fn detect_tpu_metadata_from_vfio() -> Option<Vec<TpuDeviceMetadata>> {
+    fn detect_tpu_metadata_from_vfio(complete: &mut bool) -> Option<Vec<TpuDeviceMetadata>> {
         let vfio_path = std::path::Path::new("/dev/vfio");
         if !vfio_path.exists() {
             return None;
@@ -555,7 +711,7 @@ impl GoogleTpuReader {
         // 1. tpu-info CLI can detect it (most reliable)
         // 2. TPU environment variables are set
         // 3. libtpu.so exists in known locations
-        let chip_version_from_cli = Self::get_accelerator_type_from_tpu_info();
+        let chip_version_from_cli = Self::get_accelerator_type_from_tpu_info(complete);
         let chip_version_from_env = std::env::var("TPU_ACCELERATOR_TYPE").ok();
         let has_tpu_env = std::env::var("TPU_CHIPS_PER_HOST_BOUNDS").is_ok()
             || std::env::var("TPU_HOST_BOUNDS").is_ok()
@@ -618,41 +774,28 @@ impl GoogleTpuReader {
         }
     }
 
-    /// Try to get accelerator type from tpu-info CLI (fast, no heavy imports)
+    /// The accelerator type `tpu-info -v` reports, or `None` when it names
+    /// none. Clears `complete` when the tool has not answered yet.
     #[cfg(target_os = "linux")]
-    fn get_accelerator_type_from_tpu_info() -> Option<String> {
+    fn get_accelerator_type_from_tpu_info(complete: &mut bool) -> Option<String> {
+        use crate::device::common::tool_path::TPU_INFO;
         use crate::utils::command::new_command;
-        static ACCELERATOR_TYPE_CACHE: OnceLock<Option<String>> = OnceLock::new();
+        use crate::utils::command_timeout::run_prepared_with_timeout;
 
-        ACCELERATOR_TYPE_CACHE
-            .get_or_init(|| {
-                // tpu-info -v is fast and outputs:
-                // - tpu-info version: 0.8.0
-                // - libtpu version: 0.0.17
-                // - accelerator type: v6e
-                let output = new_command("tpu-info").arg("-v").output().ok()?;
+        static PROBE: AcceleratorProbe = AcceleratorProbe::new();
 
-                if !output.status.success() {
-                    return None;
-                }
-
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for line in stdout.lines() {
-                    if line.contains("accelerator type:") {
-                        // Extract the type after the colon
-                        if let Some(type_str) = line.split(':').nth(1) {
-                            return Some(type_str.trim().to_string());
-                        }
-                    }
-                }
-                None
-            })
-            .clone()
+        let answer = PROBE.get(Instant::now(), || {
+            let mut cmd = new_command(TPU_INFO.require()?);
+            cmd.arg("-v");
+            run_prepared_with_timeout(cmd, "tpu-info -v", TPU_INFO_TIMEOUT)
+        });
+        *complete &= answer.is_some();
+        answer.flatten()
     }
 
     /// Detect TPU info from TPU VM environment variables
     #[cfg(target_os = "linux")]
-    fn detect_tpu_metadata_from_environment() -> Option<TpuDeviceMetadata> {
+    fn detect_tpu_metadata_from_environment(complete: &mut bool) -> Option<TpuDeviceMetadata> {
         // Check if we're on a TPU VM
         let tpu_name = std::env::var("TPU_NAME").ok();
         let accelerator_type = std::env::var("TPU_ACCELERATOR_TYPE").ok();
@@ -670,7 +813,7 @@ impl GoogleTpuReader {
 
         // Parse accelerator type to determine TPU version
         // Priority: 1) tpu-info CLI, 2) TPU_ACCELERATOR_TYPE env var
-        let chip_version = Self::get_accelerator_type_from_tpu_info()
+        let chip_version = Self::get_accelerator_type_from_tpu_info(complete)
             .or_else(|| {
                 accelerator_type
                     .as_ref()
@@ -938,6 +1081,106 @@ mod tests {
         let reader = GoogleTpuReader::new();
         // Just verify we can create the reader
         let _ = reader.get_gpu_info();
+    }
+
+    fn exited(code: i32, stdout: &str) -> io::Result<Output> {
+        use std::os::unix::process::ExitStatusExt;
+        Ok(Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn probe() -> &'static AcceleratorProbe {
+        Box::leak(Box::new(AcceleratorProbe::new()))
+    }
+
+    const V6E: &str = "- tpu-info version: 0.8.0\n- accelerator type: v6e\n";
+
+    #[test]
+    fn a_tpu_info_timeout_is_asked_again_without_waiting() {
+        let probe = probe();
+        // The first caller waits for the run and sees it time out.
+        let t0 = Instant::now();
+        let timed_out = || Err(io::Error::from(io::ErrorKind::TimedOut));
+        assert_eq!(probe.get(t0, timed_out), None);
+        let early = t0 + TPU_INFO_RETRY - Duration::from_secs(1);
+        assert_eq!(probe.get(early, || unreachable!("backed off")), None);
+
+        // Later ones are not held up by the next run, nor start a second one.
+        let later = Instant::now() + TPU_INFO_RETRY;
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let slow = move || {
+            let _ = answered.recv();
+            exited(0, V6E)
+        };
+        assert_eq!(probe.get(later, slow), None);
+        assert_eq!(probe.get(later, || unreachable!("already running")), None);
+
+        drop(answer);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while probe.state.lock().unwrap().running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // An answer is kept.
+        let much_later = later + TPU_INFO_RETRY * 10;
+        assert_eq!(
+            probe.get(much_later, || unreachable!("answered")),
+            Some(Some("v6e".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_first_caller_gets_the_answer_of_a_slow_tpu_info() {
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(100));
+            exited(0, V6E)
+        };
+        assert_eq!(
+            probe().get(Instant::now(), slow),
+            Some(Some("v6e".to_string()))
+        );
+    }
+
+    #[test]
+    fn an_idle_device_reads_zero_and_an_unknown_one_nothing() {
+        assert_eq!(main_utilization(0.0, 0.0, true), 0.0);
+        assert_eq!(main_utilization(0.0, 0.0, false), GPU_METRIC_UNAVAILABLE);
+        assert_eq!(main_utilization(40.0, 10.0, true), 40.0);
+        assert_eq!(main_utilization(0.0, 10.0, true), 10.0);
+    }
+
+    #[test]
+    fn a_missing_or_failing_tpu_info_is_final() {
+        let now = Instant::now();
+        let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
+        assert_eq!(probe().get(now, missing), Some(None));
+        assert_eq!(probe().get(now, || exited(1, "")), Some(None));
+    }
+
+    #[test]
+    fn incomplete_discovery_is_repeated_and_a_complete_one_kept() {
+        let reader = GoogleTpuReader {
+            device_static_info: OnceLock::new(),
+            device_metadata: OnceLock::new(),
+        };
+        let device = |chip: &str| TpuDeviceMetadata {
+            index: 0,
+            chip_version: chip.to_string(),
+            uuid: "TPU-0".to_string(),
+            core_count: 1,
+            memory_total: 0,
+            accelerator_type: format!("TPU {chip}"),
+        };
+        let chip = |found: Vec<TpuDeviceMetadata>| found[0].chip_version.clone();
+
+        let found = reader.device_metadata(|| (vec![device("unknown")], false));
+        assert_eq!(chip(found), "unknown");
+        let found = reader.device_metadata(|| (vec![device("v6e")], true));
+        assert_eq!(chip(found), "v6e");
+        let found = reader.device_metadata(|| unreachable!("discovery is complete"));
+        assert_eq!(chip(found), "v6e");
     }
 
     #[test]

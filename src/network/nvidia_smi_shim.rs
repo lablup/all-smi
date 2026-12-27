@@ -35,6 +35,7 @@
 use std::collections::HashMap;
 
 use crate::device::GpuInfo;
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, sanitize_text};
 
 /// The exact `nvidia-smi` command string the SSH transport should
 /// execute on a remote host. Kept as a single `&'static str` so the
@@ -89,6 +90,10 @@ pub fn parse_nvidia_smi_csv(
     let mut last_error: Option<NvidiaSmiParseError> = None;
 
     for raw_line in csv.lines() {
+        // One row over the cap is enough for the caller to notice and cut.
+        if out.len() > MAX_DEVICES_PER_TYPE {
+            break;
+        }
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
@@ -113,6 +118,9 @@ pub fn parse_nvidia_smi_csv(
     Ok(out)
 }
 
+/// Longest part of a rejected line that its error keeps.
+const MAX_ERROR_LINE_BYTES: usize = 200;
+
 fn parse_row(
     line: &str,
     host_id: &str,
@@ -127,13 +135,16 @@ fn parse_row(
     // ">= N" check would let a malicious remote emit a shortened row
     // that silently aliases later metrics onto earlier columns (e.g.
     // making temperature-like values appear as power draw).
-    let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-    if cols.len() != EXPECTED_COLUMN_COUNT {
+    // Count first: a line can be as long as the whole output, and collecting
+    // one entry per comma would take many times its size.
+    let got = line.split(',').count();
+    if got != EXPECTED_COLUMN_COUNT {
         return Err(NvidiaSmiParseError::ColumnCount {
-            got: cols.len(),
-            line: line.to_string(),
+            got,
+            line: sanitize_text(line, MAX_ERROR_LINE_BYTES).into_owned(),
         });
     }
+    let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
 
     let get = |i: usize| -> &str { cols.get(i).copied().unwrap_or("") };
 
@@ -214,11 +225,13 @@ fn is_missing(s: &str) -> bool {
     )
 }
 
+/// Non-finite and negative values are treated as missing: no queried field
+/// can legitimately hold one, and they would spread into totals and gauges.
 fn parse_f64(s: &str) -> Option<f64> {
     if is_missing(s) {
         return None;
     }
-    s.parse::<f64>().ok()
+    s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 #[cfg(test)]
@@ -387,5 +400,39 @@ mod tests {
         assert!(NVIDIA_SMI_COMMAND.contains("utilization.gpu,memory.used,memory.total"));
         assert!(NVIDIA_SMI_COMMAND.contains("temperature.gpu,clocks.current.graphics,power.draw"));
         assert!(NVIDIA_SMI_COMMAND.contains("--format=csv,noheader,nounits"));
+    }
+
+    #[test]
+    fn stops_reading_rows_past_the_device_cap() {
+        let csv = "0, GPU-a, N1, 1.0, 1, 1, 1, 1, 1, 1\n".repeat(MAX_DEVICES_PER_TYPE * 4);
+        let gpus = parse_nvidia_smi_csv(&csv, "u@h", "h", "t").unwrap();
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE + 1);
+    }
+
+    #[test]
+    fn non_finite_and_negative_numbers_become_zero() {
+        for bad in ["nan", "inf", "-inf", "infinity", "1e999", "-5"] {
+            let csv = format!("0, GPU-a, N1, 1.0, {bad}, {bad}, {bad}, {bad}, {bad}, {bad}\n");
+            let gpu = parse_nvidia_smi_csv(&csv, "u@h", "h", "t")
+                .unwrap()
+                .remove(0);
+            assert_eq!(gpu.utilization, 0.0, "{bad}");
+            assert_eq!(gpu.used_memory, 0, "{bad}");
+            assert_eq!(gpu.total_memory, 0, "{bad}");
+            assert_eq!(gpu.temperature, 0, "{bad}");
+            assert_eq!(gpu.frequency, 0, "{bad}");
+            assert_eq!(gpu.power_consumption, 0.0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejected_long_line_is_counted_and_cut() {
+        let csv = ",".repeat(1_000_000);
+        match parse_nvidia_smi_csv(&csv, "u@h", "h", "t").unwrap_err() {
+            NvidiaSmiParseError::ColumnCount { got, line } => {
+                assert_eq!(got, 1_000_001);
+                assert!(line.len() <= MAX_ERROR_LINE_BYTES);
+            }
+        }
     }
 }

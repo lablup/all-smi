@@ -19,7 +19,6 @@
 //! This means the `AppState` mutex is not held during any of this work.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::io::Write;
 
 use crossterm::{
@@ -27,6 +26,7 @@ use crossterm::{
     style::{Color, Print},
 };
 
+use crate::app_state::ConnectionStatus;
 use crate::cli::ViewArgs;
 use crate::device::ProcessInfo;
 use crate::ui::activity_panel;
@@ -44,12 +44,58 @@ use crate::ui::renderer::{
     print_storage_info, print_vgpu_section,
 };
 use crate::ui::renderers::chassis_renderer::print_chassis_energy_row_for_host;
+use crate::ui::renderers::device_lookup::DeviceLookup;
 use crate::ui::renderers::gpu_renderer::print_gpu_diagnostic_rows;
 use crate::ui::tabs::draw_tabs;
-use crate::ui::tabs::is_users_tab_active;
-use crate::ui::text::{marquee_offset, print_colored_text};
+use crate::ui::tabs::{is_users_tab_active, row_is_on_host_tab};
+use crate::ui::text::{display_width, marquee_offset, print_colored_text, truncate_to_width};
 use crate::view::render_snapshot::RenderSnapshot;
 use crate::view::view_cache::ViewCache;
+
+/// Rows of the disconnection notice that may hold the cause.
+const MAX_CAUSE_ROWS: usize = 4;
+
+/// The host of the selected tab, when it is an SSH host without devices to
+/// draw: one that is not connected, or connected but without a usable tool.
+/// SSH mode does not go through `render_remote_devices` by default, so this
+/// is checked ahead of the choice of pipeline.
+fn ssh_host_with_notice(snapshot: &RenderSnapshot) -> Option<(&str, &ConnectionStatus)> {
+    let host = snapshot.tabs.get(snapshot.current_tab)?;
+    let status = snapshot.heavy.connection_status.get(host)?;
+    let notice = !status.is_connected || status.last_error.is_some();
+    (status.url.starts_with("ssh://") && notice).then_some((host, status))
+}
+
+/// Break `text` at spaces into at most `max_rows` rows of `width` characters.
+/// A word longer than a row is split.
+fn wrap_words(text: &str, width: usize, max_rows: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = vec![String::new()];
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let word: Vec<char> = word.chars().collect();
+        for (i, part) in word.chunks(width).enumerate() {
+            if used > 0 && (i > 0 || used + 1 + part.len() > width) {
+                rows.push(String::new());
+                used = 0;
+            }
+            if let Some(row) = rows.last_mut() {
+                if used > 0 {
+                    row.push(' ');
+                    used += 1;
+                }
+                row.extend(part);
+                used += part.len();
+            }
+        }
+        if rows.len() > max_rows {
+            break;
+        }
+    }
+    rows.truncate(max_rows);
+    rows.retain(|row| !row.is_empty());
+    rows
+}
 
 /// Stateless frame renderer that operates on a `RenderSnapshot`.
 ///
@@ -279,7 +325,10 @@ impl FrameRenderer {
         Self::render_gpu_section(&mut buffer, snapshot, args, cols, rows, cache);
 
         // Render other device information based on mode
-        let visible_process_rows = if render_remote_devices {
+        let visible_process_rows = if let Some((host, status)) = ssh_host_with_notice(snapshot) {
+            Self::render_disconnection_notification(&mut buffer, host, width, Some(status));
+            0
+        } else if render_remote_devices {
             Self::render_remote_devices(&mut buffer, snapshot, args, width, cache);
             0
         } else {
@@ -356,8 +405,8 @@ impl FrameRenderer {
             Some(lookups) => (&*lookups.vgpu, &*lookups.mig),
             None => {
                 fallback_lookups = (
-                    build_vgpu_lookup(&snapshot.heavy.vgpu_info),
-                    build_mig_lookup(&snapshot.heavy.mig_info),
+                    DeviceLookup::vgpu(&snapshot.heavy.vgpu_info),
+                    DeviceLookup::mig(&snapshot.heavy.mig_info),
                 );
                 (&fallback_lookups.0, &fallback_lookups.1)
             }
@@ -371,9 +420,9 @@ impl FrameRenderer {
         {
             let gpu_info = &snapshot.heavy.gpu_info[gpu_idx];
             let device_name_scroll_offset =
-                marquee_offset(snapshot.frame_counter, gpu_info.name.len());
+                marquee_offset(snapshot.frame_counter, display_width(&gpu_info.name));
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, gpu_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&gpu_info.hostname));
 
             // Filter matching (issue #186). Non-matching rows are dimmed
             // by default and hidden when `filter_hide_nonmatching` is on.
@@ -404,14 +453,11 @@ impl FrameRenderer {
                         true,
                     );
                 }
-                if let Some(vgpu_host) =
-                    lookup_vgpu_host(vgpu_lookup, &snapshot.heavy.vgpu_info, gpu_info)
+                if let Some(vgpu_host) = vgpu_lookup.find_vgpu(&snapshot.heavy.vgpu_info, gpu_info)
                 {
                     print_vgpu_section(buffer, vgpu_host, cols as usize);
                 }
-                if let Some(mig_host) =
-                    lookup_mig_gpu(mig_lookup, &snapshot.heavy.mig_info, gpu_info)
-                {
+                if let Some(mig_host) = mig_lookup.find_mig(&snapshot.heavy.mig_info, gpu_info) {
                     print_mig_section(buffer, mig_host, cols as usize);
                 }
             } else {
@@ -433,14 +479,11 @@ impl FrameRenderer {
                         true,
                     );
                 }
-                if let Some(vgpu_host) =
-                    lookup_vgpu_host(vgpu_lookup, &snapshot.heavy.vgpu_info, gpu_info)
+                if let Some(vgpu_host) = vgpu_lookup.find_vgpu(&snapshot.heavy.vgpu_info, gpu_info)
                 {
                     print_vgpu_section(&mut scratch, vgpu_host, cols as usize);
                 }
-                if let Some(mig_host) =
-                    lookup_mig_gpu(mig_lookup, &snapshot.heavy.mig_info, gpu_info)
-                {
+                if let Some(mig_host) = mig_lookup.find_mig(&snapshot.heavy.mig_info, gpu_info) {
                     print_mig_section(&mut scratch, mig_host, cols as usize);
                 }
 
@@ -485,7 +528,7 @@ impl FrameRenderer {
             for (i, &idx) in hd.chassis_indices.iter().enumerate() {
                 let chassis = &snapshot.heavy.chassis_info[idx];
                 let hostname_scroll_offset =
-                    marquee_offset(snapshot.frame_counter, chassis.hostname.len());
+                    marquee_offset(snapshot.frame_counter, display_width(&chassis.hostname));
                 if snapshot.is_local_mode {
                     print_chassis_details(buffer, chassis, width);
                 } else {
@@ -519,7 +562,7 @@ impl FrameRenderer {
                 .heavy
                 .chassis_info
                 .iter()
-                .filter(|c| c.host_id == *current_host || c.hostname == *current_host)
+                .filter(|c| row_is_on_host_tab(current_host, &c.host_id, &c.hostname))
                 .collect()
         } else {
             snapshot.heavy.chassis_info.iter().collect()
@@ -527,7 +570,7 @@ impl FrameRenderer {
 
         for (i, chassis) in chassis_to_display.iter().enumerate() {
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, chassis.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&chassis.hostname));
             if snapshot.is_local_mode {
                 print_chassis_details(buffer, chassis, width);
             } else {
@@ -562,26 +605,12 @@ impl FrameRenderer {
 
         let current_hostname = &snapshot.tabs[snapshot.current_tab];
 
-        // Check connection status for the current node
-        let is_connected =
-            if let Some(host_id) = snapshot.heavy.hostname_to_host_id.get(current_hostname) {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(host_id)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(false)
-            } else {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(current_hostname)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(true)
-            };
-
-        if !is_connected {
-            Self::render_disconnection_notification(buffer, current_hostname, width);
+        // Tab names are the configured identifiers that key the status map. A
+        // name a host reports for itself must not select a status (#576).
+        if let Some(status) = snapshot.heavy.connection_status.get(current_hostname)
+            && !status.is_connected
+        {
+            Self::render_disconnection_notification(buffer, current_hostname, width, Some(status));
             return;
         }
 
@@ -618,9 +647,9 @@ impl FrameRenderer {
         for (i, &idx) in cpu_idx.iter().enumerate() {
             let cpu_info = &snapshot.heavy.cpu_info[idx];
             let cpu_name_scroll_offset =
-                marquee_offset(snapshot.frame_counter, cpu_info.cpu_model.len());
+                marquee_offset(snapshot.frame_counter, display_width(&cpu_info.cpu_model));
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, cpu_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&cpu_info.hostname));
             print_cpu_info(
                 buffer,
                 i,
@@ -637,7 +666,7 @@ impl FrameRenderer {
         for (i, &idx) in mem_idx.iter().enumerate() {
             let memory_info = &snapshot.heavy.memory_info[idx];
             let hostname_scroll_offset =
-                marquee_offset(snapshot.frame_counter, memory_info.hostname.len());
+                marquee_offset(snapshot.frame_counter, display_width(&memory_info.hostname));
             print_memory_info(buffer, i, memory_info, width, hostname_scroll_offset, true);
         }
 
@@ -650,8 +679,10 @@ impl FrameRenderer {
                 .enumerate()
             {
                 let storage_info = &snapshot.heavy.storage_info[idx];
-                let hostname_scroll_offset =
-                    marquee_offset(snapshot.frame_counter, storage_info.hostname.len());
+                let hostname_scroll_offset = marquee_offset(
+                    snapshot.frame_counter,
+                    display_width(&storage_info.hostname),
+                );
                 print_storage_info(buffer, i, storage_info, width, hostname_scroll_offset, true);
             }
         }
@@ -667,7 +698,15 @@ impl FrameRenderer {
             .collect()
     }
 
-    fn render_disconnection_notification(buffer: &mut BufferWriter, hostname: &str, width: usize) {
+    /// The error in `status` names what the operator has to fix (a rejected
+    /// key, a token that must not be sent), and the TUI has no log that would
+    /// show it.
+    fn render_disconnection_notification(
+        buffer: &mut BufferWriter,
+        hostname: &str,
+        width: usize,
+        status: Option<&ConnectionStatus>,
+    ) {
         writeln!(buffer).unwrap();
         writeln!(buffer).unwrap();
 
@@ -679,34 +718,54 @@ impl FrameRenderer {
         let margin = width.saturating_sub(box_width) / 2;
         let margin_str = " ".repeat(margin);
 
+        let state = status.map(|s| (s.is_connected, s.connection_state.as_deref()));
+        let (title, accent, no_cause) = match state {
+            Some((true, _)) => ("NO DEVICE DATA", Color::Yellow, ""),
+            Some((_, Some("connecting"))) => {
+                ("CONNECTING", Color::Yellow, "Waiting for the first result")
+            }
+            _ => (
+                "CONNECTION LOST",
+                Color::Red,
+                "Unable to retrieve node information",
+            ),
+        };
+
         // Top border
         write!(buffer, "{margin_str}").unwrap();
-        print_colored_text(buffer, "\u{250c}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{250c}", accent, None, None);
         print_colored_text(
             buffer,
             &"\u{2500}".repeat(box_width.saturating_sub(2)),
-            Color::Red,
+            accent,
             None,
             None,
         );
-        print_colored_text(buffer, "\u{2510}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2510}", accent, None, None);
         writeln!(buffer).unwrap();
 
-        // Content rows: title, blank, hostname, status, blank
-        let rows: &[(&str, Color)] = &[
-            ("CONNECTION LOST", Color::Red),
-            ("", Color::White),
-            (&format!("Node: {hostname}"), Color::Yellow),
-            ("Unable to retrieve node information", Color::DarkGrey),
-            ("", Color::White),
-        ];
         // Inner width available for text content (between "| " and " |")
         let inner_width = box_width.saturating_sub(4);
-        for (text, color) in rows {
+
+        // Content rows: title, blank, hostname, status or cause, blank
+        let node = format!("Node: {hostname}");
+        // `mark_failure` has made the text safe to print.
+        let cause = status
+            .and_then(|s| s.last_error.as_deref())
+            .map(|e| wrap_words(e, inner_width, MAX_CAUSE_ROWS))
+            .unwrap_or_default();
+        let mut rows: Vec<(&str, Color)> =
+            vec![(title, accent), ("", Color::White), (&node, Color::Yellow)];
+        if cause.is_empty() {
+            rows.push((no_cause, Color::DarkGrey));
+        }
+        rows.extend(cause.iter().map(|row| (row.as_str(), Color::White)));
+        rows.push(("", Color::White));
+        for &(text, color) in &rows {
             write!(buffer, "{margin_str}").unwrap();
             if text.is_empty() {
                 // Empty row
-                print_colored_text(buffer, "\u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, "\u{2502}", accent, None, None);
                 print_colored_text(
                     buffer,
                     &" ".repeat(box_width.saturating_sub(2)),
@@ -714,36 +773,33 @@ impl FrameRenderer {
                     None,
                     None,
                 );
-                print_colored_text(buffer, "\u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, "\u{2502}", accent, None, None);
             } else {
                 // Truncate text if it exceeds available inner width
-                let display_text: Cow<'_, str> = if text.len() > inner_width {
-                    Cow::Owned(text.chars().take(inner_width).collect())
-                } else {
-                    Cow::Borrowed(text)
-                };
-                let pad_left = inner_width.saturating_sub(display_text.len()) / 2;
-                let pad_right = inner_width.saturating_sub(pad_left + display_text.len());
-                print_colored_text(buffer, "\u{2502} ", Color::Red, None, None);
+                let display_text = truncate_to_width(text, inner_width);
+                let text_width = display_width(&display_text);
+                let pad_left = inner_width.saturating_sub(text_width) / 2;
+                let pad_right = inner_width.saturating_sub(pad_left + text_width);
+                print_colored_text(buffer, "\u{2502} ", accent, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_left), Color::White, None, None);
-                print_colored_text(buffer, &display_text, *color, None, None);
+                print_colored_text(buffer, &display_text, color, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_right), Color::White, None, None);
-                print_colored_text(buffer, " \u{2502}", Color::Red, None, None);
+                print_colored_text(buffer, " \u{2502}", accent, None, None);
             }
             writeln!(buffer).unwrap();
         }
 
         // Bottom border
         write!(buffer, "{margin_str}").unwrap();
-        print_colored_text(buffer, "\u{2514}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2514}", accent, None, None);
         print_colored_text(
             buffer,
             &"\u{2500}".repeat(box_width.saturating_sub(2)),
-            Color::Red,
+            accent,
             None,
             None,
         );
-        print_colored_text(buffer, "\u{2518}", Color::Red, None, None);
+        print_colored_text(buffer, "\u{2518}", accent, None, None);
         writeln!(buffer).unwrap();
     }
 
@@ -788,7 +844,9 @@ impl FrameRenderer {
             // Reserve 1 line for function keys at the bottom
             let function_key_rows = 1;
 
-            let available_rows = rows.saturating_sub(lines_used as u16 + 1 + function_key_rows);
+            let available_rows = rows.saturating_sub(
+                u16::try_from(lines_used + 1 + function_key_rows).unwrap_or(u16::MAX),
+            );
 
             // Calculate actual visible process rows (must match process_renderer logic)
             // RESERVED_HEADER_ROWS = 4 ("Processes:" title, column header, separator, blank)
@@ -916,83 +974,10 @@ fn topology_target_host(snapshot: &RenderSnapshot) -> String {
     String::new()
 }
 
-/// Locate the [`crate::device::VgpuHostInfo`] record matching a given GPU row.
-///
-/// Build an O(1) lookup map from `gpu_uuid` to index in the vGPU info slice.
-/// The view cache calls this once per data version.
-pub(crate) fn build_vgpu_lookup(
-    vgpu_info: &[crate::device::VgpuHostInfo],
-) -> HashMap<String, usize> {
-    let mut map = HashMap::with_capacity(vgpu_info.len());
-    for (i, host) in vgpu_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.clone()).or_insert(i);
-    }
-    map
-}
-
-/// Build an O(1) lookup map from `gpu_uuid` to index in the MIG info slice.
-/// The view cache calls this once per data version.
-pub(crate) fn build_mig_lookup(mig_info: &[crate::device::MigGpuInfo]) -> HashMap<String, usize> {
-    let mut map = HashMap::with_capacity(mig_info.len());
-    for (i, host) in mig_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.clone()).or_insert(i);
-    }
-    map
-}
-
-/// O(1) vGPU host lookup by UUID with hostname+gpu_name fallback.
-///
-/// Matching precedence:
-/// 1. Exact `gpu_uuid` match via HashMap (authoritative, O(1)).
-/// 2. Fallback: same `hostname` + matching `gpu_name` — used when UUID
-///    propagation is missing (e.g. remote mode with incomplete metrics).
-///    This path is a rare linear scan only hit for entries not found by UUID.
-///
-/// Returns `None` when no match is found, which keeps the vGPU section from
-/// appearing under unrelated GPU rows.
-fn lookup_vgpu_host<'a>(
-    lookup: &HashMap<String, usize>,
-    vgpu_info: &'a [crate::device::VgpuHostInfo],
-    gpu: &crate::device::GpuInfo,
-) -> Option<&'a crate::device::VgpuHostInfo> {
-    if let Some(&idx) = lookup.get(gpu.uuid.as_str())
-        && let Some(info) = vgpu_info.get(idx)
-    {
-        return Some(info);
-    }
-    // Fallback: hostname + gpu_name linear scan for entries without UUID match.
-    vgpu_info
-        .iter()
-        .find(|v| v.hostname == gpu.hostname && v.gpu_name == gpu.name)
-}
-
-/// O(1) MIG GPU lookup by UUID with hostname+gpu_name fallback.
-///
-/// Same precedence as [`lookup_vgpu_host`]:
-/// 1. Exact `gpu_uuid` match via HashMap (authoritative, O(1)).
-/// 2. Fallback: same `hostname` + matching `gpu_name` — used when UUID
-///    propagation is missing (e.g. remote mode with incomplete metrics).
-///
-/// Returns `None` when no match is found, keeping the MIG section from
-/// appearing under unrelated GPU rows.
-fn lookup_mig_gpu<'a>(
-    lookup: &HashMap<String, usize>,
-    mig_info: &'a [crate::device::MigGpuInfo],
-    gpu: &crate::device::GpuInfo,
-) -> Option<&'a crate::device::MigGpuInfo> {
-    if let Some(&idx) = lookup.get(gpu.uuid.as_str())
-        && let Some(info) = mig_info.get(idx)
-    {
-        return Some(info);
-    }
-    // Fallback: hostname + gpu_name linear scan for entries without UUID match.
-    mig_info
-        .iter()
-        .find(|m| m.hostname == gpu.hostname && m.gpu_name == gpu.name)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::app_state::AppState;
     use crate::device::MemoryInfo;
@@ -1006,6 +991,29 @@ mod tests {
     fn make_snapshot() -> RenderSnapshot {
         let mut state = AppState::new();
         RenderSnapshot::capture(&mut state, &mut HeavyCache::default())
+    }
+
+    #[test]
+    fn connection_lost_box_stays_rectangular_for_a_wide_host_name() {
+        for hostname in ["node-1", "서울-서버", &"긴이름".repeat(20)] {
+            for width in [20, 41, 100] {
+                let mut buffer = BufferWriter::new();
+                FrameRenderer::render_disconnection_notification(
+                    &mut buffer,
+                    hostname,
+                    width,
+                    None,
+                );
+                let box_width = (width - 4).min(60);
+                for line in buffer.get_buffer().lines().skip(2) {
+                    assert_eq!(
+                        crate::ui::text::ansi_display_width(line),
+                        (width - box_width) / 2 + box_width,
+                        "{hostname} at {width}: {line:?}"
+                    );
+                }
+            }
+        }
     }
 
     fn make_storage(host_id: &str, index: u32) -> StorageInfo {
@@ -1370,7 +1378,7 @@ mod tests {
         // width=9 → box_width = min(9-4, 60) = 5 which is < 6, so nothing is rendered
         // (only the two leading blank lines appear).
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 9);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 9, None);
         let output = buffer.get_buffer().to_string();
         // The box should NOT be rendered; the output must not contain the box corner.
         assert!(!output.contains('\u{250c}'));
@@ -1379,7 +1387,7 @@ mod tests {
     #[test]
     fn test_disconnection_notification_normal_width_contains_hostname() {
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "my-node", 80);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "my-node", 80, None);
         let output = buffer.get_buffer().to_string();
         assert!(output.contains("my-node"));
         assert!(output.contains("CONNECTION LOST"));
@@ -1389,7 +1397,7 @@ mod tests {
     fn test_disconnection_notification_box_max_width_capped_at_60() {
         // With a very wide terminal (200 cols) the box should be capped at 60 chars.
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 200);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 200, None);
         let output = buffer.get_buffer().to_string();
         // The box top border is: "─" repeated (box_width-2) times, capped at 58 for width=200.
         // Count the number of consecutive box-drawing horizontal lines.
@@ -1402,11 +1410,73 @@ mod tests {
     }
 
     #[test]
+    fn disconnection_notification_shows_the_cause_for_an_ssh_host() {
+        let mut status = ConnectionStatus::new("a@b:22".into(), "ssh://a@b".into());
+        status.mark_failure("host-key-rejected: key has\x1b[2J changed".into());
+        let render = |status: &ConnectionStatus| {
+            let mut buffer = BufferWriter::new();
+            FrameRenderer::render_disconnection_notification(
+                &mut buffer,
+                "a@b:22",
+                80,
+                Some(status),
+            );
+            buffer.get_buffer().to_string()
+        };
+        let output = render(&status);
+        assert!(output.contains("host-key-rejected: key has[2J changed"));
+        assert!(output.contains("CONNECTION LOST"));
+
+        status.last_error = None;
+        status.connection_state = Some("connecting".into());
+        let output = render(&status);
+        assert!(output.contains("CONNECTING"));
+        assert!(output.contains("Waiting for the first result"));
+        assert!(!output.contains("CONNECTION LOST"));
+        assert!(!output.contains("Unable to retrieve"));
+    }
+
+    #[test]
+    fn wrap_words_breaks_at_spaces_and_splits_long_words() {
+        assert_eq!(wrap_words("ab cd ef", 5, 4), ["ab cd", "ef"]);
+        assert_eq!(wrap_words("a bcdefgh i", 3, 9), ["a", "bcd", "efg", "h i"]);
+        assert_eq!(wrap_words("a b c d", 1, 2), ["a", "b"]);
+        assert!(wrap_words("", 5, 4).is_empty());
+    }
+
+    #[test]
+    fn tab_of_an_ssh_host_without_devices_says_why() {
+        let host = "a@b:22".to_string();
+        let mut status = ConnectionStatus::new(host.clone(), "ssh://a@b".into());
+        let render = |status: &ConnectionStatus| {
+            let mut state = AppState::new();
+            state.is_local_mode = false;
+            state.loading = false;
+            state.tabs = vec!["All".into(), host.clone()];
+            state.current_tab = 1;
+            state.connection_status.insert(host.clone(), status.clone());
+            let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+            let mut args = make_local_args();
+            args.ssh = Some("a@b".into());
+            FrameRenderer::render_main(&snapshot, &args, 100, 40, None).0
+        };
+        status.mark_success();
+        assert!(!render(&status).contains("NO DEVICE DATA"));
+        status.last_error = Some("unsupported: no all-smi, nvidia-smi, or rocm-smi".into());
+        let output = render(&status);
+        assert!(output.contains("NO DEVICE DATA"), "{output}");
+        assert!(output.contains("unsupported: no all-smi, nvidia-smi, or rocm-smi"));
+        status.mark_failure("timeout: a version probe did not finish".into());
+        let output = render(&status);
+        assert!(output.contains("timeout: a version probe did not finish"));
+    }
+
+    #[test]
     fn test_disconnection_notification_long_hostname_is_truncated() {
         // A hostname that exceeds inner_width (box_width - 4) should be truncated.
         let long_hostname = "a".repeat(200);
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, &long_hostname, 80);
+        FrameRenderer::render_disconnection_notification(&mut buffer, &long_hostname, 80, None);
         let output = buffer.get_buffer().to_string();
         // "Node: " prefix plus some of the hostname must appear, but not all 200 'a's.
         assert!(output.contains("Node: "));
@@ -1484,21 +1554,66 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn lookup_vgpu_host_stale_index_falls_back_to_none() {
+    fn device_lookup_with_a_stale_index_finds_nothing() {
         // A cached map whose index points past the (shorter) info slice must
         // be treated as not found instead of panicking.
-        let mut lookup = HashMap::new();
-        lookup.insert("GPU-X".to_string(), 3usize);
         let gpu = make_gpu("GPU-X", "A100");
-        assert!(lookup_vgpu_host(&lookup, &[], &gpu).is_none());
+        let mig = mig_record(&gpu.host_id);
+        let lookup = DeviceLookup::<String>::mig(std::slice::from_ref(&mig));
+        assert!(lookup.find_mig(std::slice::from_ref(&mig), &gpu).is_some());
+        assert!(lookup.find_mig(&[], &gpu).is_none());
+        assert!(lookup.find_vgpu(&[], &gpu).is_none());
     }
 
+    fn mig_record(host_id: &str) -> crate::device::MigGpuInfo {
+        crate::device::MigGpuInfo {
+            host_id: host_id.to_string(),
+            hostname: "testhost".to_string(),
+            instance: "testhost".to_string(),
+            gpu_index: 0,
+            gpu_uuid: "GPU-X".to_string(),
+            gpu_name: "A100".to_string(),
+            mig_mode: true,
+            instances: Vec::new(),
+        }
+    }
+
+    /// Issue #576: two hosts that report the same UUID and hostname.
     #[test]
-    fn lookup_mig_gpu_stale_index_falls_back_to_none() {
-        let mut lookup = HashMap::new();
-        lookup.insert("GPU-X".to_string(), 3usize);
-        let gpu = make_gpu("GPU-X", "A100");
-        assert!(lookup_mig_gpu(&lookup, &[], &gpu).is_none());
+    fn mig_section_comes_from_the_host_of_the_gpu() {
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".into(), "a:9090".into(), "b:9090".into()];
+        state.current_tab = 2;
+        let mut gpu = make_gpu("GPU-X", "A100");
+        gpu.host_id = "b:9090".to_string();
+        state.gpu_info = vec![gpu];
+        let mut other = mig_record("a:9090");
+        other.instances = vec![crate::device::MigInstanceInfo {
+            instance_id: 0,
+            gpu_instance_id: Some(1),
+            compute_instance_id: Some(0),
+            uuid: "MIG-0".to_string(),
+            profile_name: "7g.other".to_string(),
+            utilization_gpu: None,
+            utilization_memory: None,
+            memory_used_bytes: 0,
+            memory_total_bytes: 1 << 30,
+        }];
+        let mut own = other.clone();
+        own.host_id = "b:9090".to_string();
+        own.instances[0].profile_name = "1g.own".to_string();
+        let render = |state: &mut AppState| {
+            let snapshot = RenderSnapshot::capture(state, &mut HeavyCache::default());
+            FrameRenderer::render_main(&snapshot, &make_local_args(), 120, 40, None).0
+        };
+
+        state.mig_info = vec![other.clone()];
+        assert!(!render(&mut state).contains("7g.other"));
+        state.mig_info = vec![other, own];
+        let output = render(&mut state);
+        assert!(output.contains("1g.own"), "{output}");
+        assert!(!output.contains("7g.other"), "{output}");
     }
 
     fn make_gpu(uuid: &str, name: &str) -> crate::device::GpuInfo {
@@ -1669,5 +1784,35 @@ mod tests {
         // Pointer equality only holds for the cached `&'static str`; a
         // per-call lookup would hand back a fresh allocation each time.
         assert!(std::ptr::eq(current_username(), current_username()));
+    }
+
+    /// Issue #576: a host's tab shows that host's status, whatever name
+    /// another host reports for itself.
+    #[test]
+    fn a_reported_hostname_does_not_select_another_tabs_status() {
+        let (a, b) = ("host-a:9090", "host-b:9090");
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.loading = false;
+        state.tabs = vec!["All".into(), a.into(), b.into()];
+        state.current_tab = 2;
+        let mut first = ConnectionStatus::new(a.into(), format!("http://{a}"));
+        first.mark_success();
+        first.actual_hostname = Some(b.into());
+        let mut second = ConnectionStatus::new(b.into(), format!("http://{b}"));
+        second.mark_failure("HTTP 500 Internal Server Error".into());
+        state.hostname_to_host_id.insert(b.into(), a.into());
+        state.connection_status.insert(a.into(), first);
+        state.connection_status.insert(b.into(), second);
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let mut args = make_local_args();
+        args.hosts = Some(vec![a.into(), b.into()]);
+
+        let (output, _) = FrameRenderer::render_main(&snapshot, &args, 100, 40, None);
+        assert!(output.contains("CONNECTION LOST"), "{output}");
+        assert!(
+            output.contains("HTTP 500 Internal Server Error"),
+            "{output}"
+        );
     }
 }

@@ -16,7 +16,7 @@
 //! report plus a curated set of system context files.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 // Only the Unix-gated context collectors (uname/lspci/lsmod/dmesg/
 // system_profiler) use these; on Windows none are compiled in.
 #[cfg(unix)]
@@ -26,9 +26,14 @@ use anyhow::{Context, Result};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+use crate::common::config_env::SENSITIVE_ENV_VARS;
+use crate::common::http_hosts::redact_host_list;
 #[cfg(unix)]
 use crate::doctor::exec::try_exec;
-use crate::doctor::redact::{RedactOptions, scrub};
+// Used on command output, which only Unix collects.
+#[cfg(unix)]
+use crate::doctor::redact::scrub_text;
+use crate::doctor::redact::{RedactOptions, scrub, scrub_credentials};
 use crate::doctor::report::{render_human_string, render_json_string};
 use crate::doctor::{DoctorOptions, Report};
 
@@ -53,20 +58,21 @@ pub fn write_bundle(path: &Path, report: &Report, opts: &DoctorOptions) -> Resul
     // (like the short-form version.txt that references the other files).
     let entries = collect_entries(report, opts, &redact)?;
 
-    // Wrap the file in a gzip encoder feeding a tar builder. Both layers
-    // are buffered; we only need one `finish()` per wrapper.
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create bundle parent {parent:?}"))?;
     }
-    let f =
-        open_bundle_file(path).with_context(|| format!("failed to create bundle file {path:?}"))?;
-    let gz = GzEncoder::new(f, Compression::default());
+    write_via_temp_file(path, |file| write_archive(file, &entries))
+}
+
+/// Write `entries` as a tar.gz stream into `file` and hand it back.
+fn write_archive(file: File, entries: &[(String, Vec<u8>)]) -> Result<File> {
+    let gz = GzEncoder::new(file, Compression::default());
     let mut tar = tar::Builder::new(gz);
 
-    for (name, bytes) in &entries {
+    for (name, bytes) in entries {
         let mut header = tar::Header::new_gnu();
         header.set_size(bytes.len() as u64);
         header.set_mode(0o600);
@@ -82,66 +88,121 @@ pub fn write_bundle(path: &Path, report: &Report, opts: &DoctorOptions) -> Resul
     }
 
     let gz = tar.into_inner().context("failed to finalise tar stream")?;
-    let f = gz.finish().context("failed to finalise gzip stream")?;
-    // Persist the archive to disk before returning so a subsequent
-    // tampering attempt cannot race a short-lived file descriptor
-    // flush.
-    if let Err(e) = f.sync_all() {
-        return Err(e).with_context(|| format!("failed to fsync bundle {path:?}"));
-    }
-    Ok(())
+    gz.finish().context("failed to finalise gzip stream")
 }
 
-/// Open the bundle file with symlink-safe, owner-only permissions.
+/// Create the file at `path` through a temporary sibling and a rename.
 ///
-/// On Unix the file is created with `O_NOFOLLOW | O_CREAT | O_EXCL`-style
-/// semantics via `custom_flags(libc::O_NOFOLLOW)` and mode `0o600`. This
-/// mirrors the hardening used for snapshot (`src/snapshot/mod.rs`) and
-/// record (`src/record/writer.rs`) output and addresses the same TOCTOU
-/// risk: a pre-existing symlink at `path` must NOT cause the writer to
-/// follow into an unintended destination (e.g., `/etc/shadow`).
+/// `write` gets the new temporary file and hands it back when it is done. The
+/// file is then synced and renamed onto `path`, so `path` always ends up as a
+/// new file with the permissions of [`open_temp_file`]: an earlier file is
+/// replaced instead of being written into (its mode and owner do not carry
+/// over), and a symlink is replaced instead of being followed. On any error
+/// the temporary file is removed and `path` is left as it was.
 ///
-/// On Windows the file is opened with `share_mode(0)` (exclusive
-/// sharing) which blocks other processes from opening it while the tar
-/// stream is being written. Fine-grained symlink TOCTOU mitigation on
-/// Windows needs different primitives and is out of scope for this
-/// helper.
-///
-/// A pre-existing symlink at `path` surfaces `ErrorKind::InvalidInput`
-/// (via `ELOOP` on Linux) rather than the write silently going through
-/// the symlink.
-fn open_bundle_file(path: &Path) -> std::io::Result<File> {
-    use std::fs::OpenOptions;
+/// An existing `path` that is not a regular file (a directory, a device, a
+/// pipe) is refused, because the rename would replace it.
+fn write_via_temp_file(path: &Path, write: impl FnOnce(File) -> Result<File>) -> Result<()> {
+    if std::fs::metadata(path).is_ok_and(|md| !md.is_file()) {
+        anyhow::bail!("{path:?} exists and is not a regular file");
+    }
 
+    let (file, temp) =
+        create_temp_sibling(path).with_context(|| format!("failed to create {path:?}"))?;
+    let file = write(file)?;
+    // Persist the archive to disk before it appears under its final name.
+    file.sync_all()
+        .with_context(|| format!("failed to fsync bundle {path:?}"))?;
+    // Windows cannot rename a file that is open without sharing.
+    drop(file);
+    temp.rename_to(path)
+        .with_context(|| format!("failed to move the bundle to {path:?}"))
+}
+
+/// Removes the temporary file on drop unless it was renamed.
+struct TempFile(Option<PathBuf>);
+
+impl TempFile {
+    fn rename_to(mut self, path: &Path) -> std::io::Result<()> {
+        if let Some(temp) = &self.0 {
+            retry_while_in_use(|| std::fs::rename(temp, path))?;
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+/// Run `rename`, and on Windows try again for up to half a second while a file
+/// is in use: a virus scanner may briefly open the new archive, or the old one
+/// it replaces.
+fn retry_while_in_use(mut rename: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    const ATTEMPTS: u32 = 10;
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+    // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
+    let in_use = |e: &std::io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
+    for _ in 0..ATTEMPTS {
+        match rename() {
+            Err(e) if in_use(&e) => std::thread::sleep(DELAY),
+            result => return result,
+        }
+    }
+    rename()
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(temp) = &self.0 {
+            let _ = std::fs::remove_file(temp);
+        }
+    }
+}
+
+/// Create `<path>.tmp.<pid>` next to `path`.
+///
+/// A killed run can leave that name behind, and PIDs repeat (in a container
+/// they are nearly constant), so a taken name moves on to a numbered one.
+/// An existing file is never opened.
+fn create_temp_sibling(path: &Path) -> std::io::Result<(File, TempFile)> {
+    const ATTEMPTS: u32 = 16;
+    let mut attempt = 0;
+    loop {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(format!(".tmp.{}", std::process::id()));
+        if attempt > 0 {
+            name.push(format!(".{attempt}"));
+        }
+        let temp = PathBuf::from(name);
+        match open_temp_file(&temp) {
+            Ok(file) => return Ok((file, TempFile(Some(temp)))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < ATTEMPTS => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Create a file that must not exist yet, readable by its owner only.
+///
+/// The same flags as the recorder's output (`src/record/writer.rs`). On Unix
+/// that is `O_CREAT | O_EXCL | O_NOFOLLOW` with mode `0o600`; because the
+/// file is always new, the mode always applies. On Windows the file is opened
+/// with `share_mode(0)`, so no other process can open it while the archive is
+/// being written.
+fn open_temp_file(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .mode(0o600)
-            .open(path)
+        options.custom_flags(libc::O_NOFOLLOW).mode(0o600);
     }
-    #[cfg(all(windows, not(unix)))]
+    #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .share_mode(0)
-            .open(path)
+        options.share_mode(0);
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)
-    }
+    options.open(path)
 }
 
 fn collect_entries(
@@ -232,18 +293,40 @@ const SECRET_NAME_SUBSTRINGS: &[&str] = &[
 ];
 
 /// Redaction marker substituted for the value of any variable whose
-/// name matches [`SECRET_NAME_SUBSTRINGS`].
+/// name matches [`is_secret_env_name`].
 pub(crate) const REDACT_SECRET_VALUE: &str = "<redacted:secret>";
 
 /// Returns `true` when `name` looks like a credential-bearing env var.
 /// Matching is case-insensitive and substring-based so both
-/// `BACKENDAI_SECRET_KEY` and `backendai_secret_key` are caught.
+/// `BACKENDAI_SECRET_KEY` and `backendai_secret_key` are caught. Variables
+/// behind a setting that `config print` redacts ([`SENSITIVE_ENV_VARS`])
+/// count as well, whatever their name looks like.
 pub(crate) fn is_secret_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     SECRET_NAME_SUBSTRINGS.iter().any(|p| upper.contains(p))
+        || SENSITIVE_ENV_VARS.contains(&upper.as_str())
 }
 
+/// Variables holding a comma-separated list of remote hosts, which may omit
+/// the scheme that [`scrub_credentials`] needs to recognise a URL.
+const HOST_LIST_ENV_VARS: &[&str] = &["ALL_SMI_VIEW_HOSTS", "BACKENDAI_CLUSTER_HOSTS"];
+
 fn env_dump(redact: &RedactOptions) -> String {
+    // `vars()` panics on a value that is not UTF-8.
+    let vars = std::env::vars_os().map(|(k, v)| {
+        (
+            k.to_string_lossy().into_owned(),
+            v.to_string_lossy().into_owned(),
+        )
+    });
+    env_dump_from(vars, redact)
+}
+
+/// [`env_dump`] for the given variables.
+fn env_dump_from(
+    vars: impl IntoIterator<Item = (String, String)>,
+    redact: &RedactOptions,
+) -> String {
     // Keep the env dump focused on hardware-related prefixes so we
     // do not leak the whole environment unnecessarily. `PATH` and
     // `LD_LIBRARY_PATH` are intentionally *not* included verbatim —
@@ -270,12 +353,19 @@ fn env_dump(redact: &RedactOptions) -> String {
         "BACKENDAI_",
         "HOME",
     ];
-    let mut vars: Vec<(String, String)> = std::env::vars()
+    let all: Vec<(String, String)> = vars.into_iter().collect();
+    let mut vars: Vec<(String, String)> = all
+        .iter()
         .filter(|(k, _)| keep.iter().any(|p| k.starts_with(*p) || k == p))
+        .cloned()
         .map(|(k, v)| {
             if is_secret_env_name(&k) {
                 (k, REDACT_SECRET_VALUE.to_string())
+            } else if HOST_LIST_ENV_VARS.contains(&k.as_str()) {
+                let hosts = redact_host_list(&v);
+                (k, hosts)
             } else {
+                let v = scrub_credentials(&v);
                 (k, v)
             }
         })
@@ -291,8 +381,8 @@ fn env_dump(redact: &RedactOptions) -> String {
     // fact of being set and the number of entries is useful for
     // debugging; the actual paths are not.
     for var in ["PATH", "LD_LIBRARY_PATH"] {
-        match std::env::var(var) {
-            Ok(v) if !v.is_empty() => {
+        match all.iter().find(|(k, _)| k == var) {
+            Some((_, v)) if !v.is_empty() => {
                 let sep = if cfg!(windows) { ';' } else { ':' };
                 let entries = v.split(sep).filter(|s| !s.is_empty()).count();
                 text.push_str(&format!("{var}=<redacted:path-list {entries} entries>\n"));
@@ -301,6 +391,8 @@ fn env_dump(redact: &RedactOptions) -> String {
         }
     }
 
+    // Credentials are gone already, value by value. Looking for them again in
+    // the joined text could match from one host list entry into the next.
     scrub(&text, redact)
 }
 
@@ -377,7 +469,7 @@ fn uname_bytes(redact: &RedactOptions) -> Option<Vec<u8>> {
     {
         let out = try_exec("uname", &["-a"], Duration::from_millis(500))?;
         if out.success() {
-            return Some(scrub(out.stdout.trim_end(), redact).into_bytes());
+            return Some(scrub_text(out.stdout.trim_end(), redact).into_bytes());
         }
         None
     }
@@ -420,7 +512,7 @@ fn lspci_bytes(redact: &RedactOptions) -> Option<Vec<u8>> {
             }
         }
         let text = keep.join("\n");
-        Some(scrub(&text, redact).into_bytes())
+        Some(scrub_text(&text, redact).into_bytes())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -436,7 +528,7 @@ fn lsmod_bytes(redact: &RedactOptions) -> Option<Vec<u8>> {
         if !out.success() {
             return None;
         }
-        Some(scrub(&out.stdout, redact).into_bytes())
+        Some(scrub_text(&out.stdout, redact).into_bytes())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -464,7 +556,7 @@ fn dmesg_gpu_bytes(redact: &RedactOptions) -> Option<Vec<u8>> {
         // Last 200 lines only.
         let start = filtered.len().saturating_sub(200);
         let text = filtered[start..].join("\n");
-        Some(scrub(&text, redact).into_bytes())
+        Some(scrub_text(&text, redact).into_bytes())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -485,7 +577,7 @@ fn macos_system_profiler_bytes(redact: &RedactOptions) -> Option<Vec<u8>> {
     if !out.success() {
         return None;
     }
-    Some(scrub(&out.stdout, redact).into_bytes())
+    Some(scrub_text(&out.stdout, redact).into_bytes())
 }
 
 #[cfg(test)]
@@ -676,26 +768,21 @@ mod tests {
 
     #[test]
     fn env_dump_redacts_secret_values_and_summarises_path() {
-        // SAFETY: env var mutation is unsafe in Rust 2024. This test
-        // mutates process-global state; parallel tests that also read
-        // these names might see transient values, but the matrix here
-        // uses unique test-scoped names.
-        unsafe {
-            std::env::set_var("ALL_SMI_DOCTOR_TEST_TOKEN", "hunter2");
-            std::env::set_var("ALL_SMI_DOCTOR_TEST_PLAIN", "public-value");
-            std::env::set_var("PATH", "/a:/b:/c");
-        }
         let opts = RedactOptions {
             hostname: None,
             username: None,
+            extra_usernames: Vec::new(),
             scrub_kernel_pointers: false,
             enabled: true,
         };
-        let dump = env_dump(&opts);
-        unsafe {
-            std::env::remove_var("ALL_SMI_DOCTOR_TEST_TOKEN");
-            std::env::remove_var("ALL_SMI_DOCTOR_TEST_PLAIN");
-        }
+        let dump = env_of(
+            &[
+                ("ALL_SMI_DOCTOR_TEST_TOKEN", "hunter2"),
+                ("ALL_SMI_DOCTOR_TEST_PLAIN", "public-value"),
+                ("PATH", "/a:/b:/c"),
+            ],
+            &opts,
+        );
 
         // Secret value replaced with redaction marker.
         assert!(
@@ -724,83 +811,225 @@ mod tests {
         );
     }
 
+    fn env_of(vars: &[(&str, &str)], redact: &RedactOptions) -> String {
+        env_dump_from(
+            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())),
+            redact,
+        )
+    }
+
+    /// Both redaction modes: the default one, and `--include-identifiers`.
+    fn redact_modes() -> [RedactOptions; 2] {
+        let scrubbing = RedactOptions {
+            hostname: None,
+            username: None,
+            extra_usernames: Vec::new(),
+            scrub_kernel_pointers: true,
+            enabled: true,
+        };
+        [scrubbing, RedactOptions::passthrough()]
+    }
+
     #[test]
-    fn bundle_unix_mode_is_0o600() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let tmp = tempfile::NamedTempFile::new().expect("tempfile");
-            let report = Report {
-                schema: 1,
-                version: "0.99.9".to_string(),
-                timestamp: "2026-04-20T00:00:00Z".to_string(),
-                summary: Summary::default(),
-                checks: vec![],
-            };
-            let opts = DoctorOptions {
-                json: false,
-                verbose: false,
-                bundle_path: Some(tmp.path().to_path_buf()),
-                include_identifiers: true,
-                remote_checks: vec![],
-                skip: vec![],
-                only: vec![],
-                use_color: false,
-            };
-            write_bundle(tmp.path(), &report, &opts).expect("bundle ok");
-            let meta = std::fs::metadata(tmp.path()).expect("metadata");
-            let mode = meta.permissions().mode() & 0o777;
-            assert_eq!(
-                mode, 0o600,
-                "bundle file must be owner-read/write only, got {mode:o}"
-            );
+    fn env_dump_redacts_the_settings_config_print_redacts() {
+        for redact in redact_modes() {
+            for name in SENSITIVE_ENV_VARS {
+                let dump = env_of(&[(name, "https://hooks.example/path-value")], &redact);
+                assert_eq!(dump, format!("{name}={REDACT_SECRET_VALUE}\n"));
+            }
+        }
+    }
+
+    /// The API token is not a setting, so `config print` never has it. The
+    /// name alone has to be enough here (issue #563).
+    #[test]
+    fn env_dump_redacts_the_bearer_tokens() {
+        for redact in redact_modes() {
+            for name in ["ALL_SMI_API_AUTH_TOKEN", "ALL_SMI_AUTH_TOKEN"] {
+                let dump = env_of(&[(name, "example-value")], &redact);
+                assert_eq!(dump, format!("{name}={REDACT_SECRET_VALUE}\n"));
+            }
         }
     }
 
     #[test]
-    fn bundle_refuses_preexisting_symlink() {
-        #[cfg(unix)]
-        {
-            // Build a symlink and ask write_bundle to overwrite its
-            // target. With O_NOFOLLOW the open must fail rather than
-            // dereferencing the symlink.
-            use std::os::unix::fs::symlink;
-            let dir = tempfile::tempdir().expect("tempdir");
-            let decoy_target = dir.path().join("DECOY");
-            std::fs::write(&decoy_target, b"sensitive").expect("decoy write");
-            let link_path = dir.path().join("bundle.tar.gz");
-            symlink(&decoy_target, &link_path).expect("symlink");
+    fn env_dump_drops_url_userinfo() {
+        for redact in redact_modes() {
+            for (name, value, expected) in [
+                (
+                    "ALL_SMI_VIEW_HOSTS",
+                    "http://user:pass@node-a:9090,http://user:pass@node-b:9090",
+                    "http://***@node-a:9090,http://***@node-b:9090",
+                ),
+                // Hosts may be written without a scheme, also in one list
+                // with others that have one.
+                (
+                    "ALL_SMI_VIEW_HOSTS",
+                    "http://user:pass@node-a:9090,user:pass@node-b:9090,node-c:9090",
+                    "http://***@node-a:9090,***@node-b:9090,node-c:9090",
+                ),
+                (
+                    "BACKENDAI_CLUSTER_HOSTS",
+                    "user:pass@node-a,http://user:pa,ss@node-b",
+                    "***@node-a,<redacted:host>,***@node-b",
+                ),
+                (
+                    "BACKENDAI_ENDPOINT",
+                    "https://user:pass@api.example/v1",
+                    "https://***@api.example/v1",
+                ),
+            ] {
+                assert_eq!(
+                    env_of(&[(name, value)], &redact),
+                    format!("{name}={expected}\n")
+                );
+            }
+        }
+    }
 
-            let report = Report {
-                schema: 1,
-                version: "0.99.9".to_string(),
-                timestamp: "2026-04-20T00:00:00Z".to_string(),
-                summary: Summary::default(),
-                checks: vec![],
-            };
-            let opts = DoctorOptions {
-                json: false,
-                verbose: false,
-                bundle_path: Some(link_path.clone()),
-                include_identifiers: true,
-                remote_checks: vec![],
-                skip: vec![],
-                only: vec![],
-                use_color: false,
-            };
-            let result = write_bundle(&link_path, &report, &opts);
-            assert!(
-                result.is_err(),
-                "write_bundle must refuse to follow a pre-existing symlink"
-            );
-
-            // Decoy target must not have been overwritten.
-            let decoy_contents = std::fs::read(&decoy_target).expect("decoy read");
+    /// Only Windows reports a file in use through these codes, and only for a
+    /// moment. Everything else fails at once.
+    #[test]
+    fn a_rename_is_retried_only_while_a_windows_file_is_in_use() {
+        for (code, retried) in [(32, cfg!(windows)), (5, cfg!(windows)), (2, false)] {
+            let mut calls = 0;
+            let result = retry_while_in_use(|| {
+                calls += 1;
+                if calls == 1 {
+                    Err(std::io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            });
             assert_eq!(
-                decoy_contents, b"sensitive",
-                "symlink target was overwritten despite O_NOFOLLOW"
+                (result.is_ok(), calls),
+                if retried { (true, 2) } else { (false, 1) }
             );
         }
+    }
+
+    fn empty_report() -> Report {
+        Report {
+            schema: 1,
+            version: "0.99.9".to_string(),
+            timestamp: "2026-04-20T00:00:00Z".to_string(),
+            summary: Summary::default(),
+            checks: vec![],
+        }
+    }
+
+    fn bundle_opts(path: &Path) -> DoctorOptions {
+        DoctorOptions {
+            json: false,
+            verbose: false,
+            bundle_path: Some(path.to_path_buf()),
+            include_identifiers: true,
+            remote_checks: vec![],
+            skip: vec![],
+            only: vec![],
+            use_color: false,
+        }
+    }
+
+    /// The names in `dir`, to show that no temporary file is left.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read dir")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A second run with the same path replaces the file, and the mode of the
+    /// file that was there does not carry over.
+    #[test]
+    fn bundle_replaces_an_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bundle.tar.gz");
+        std::fs::write(&path, b"old").expect("old file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        }
+
+        for _ in 0..2 {
+            write_bundle(&path, &empty_report(), &bundle_opts(&path)).expect("bundle ok");
+            let bytes = std::fs::read(&path).expect("read bundle");
+            assert_eq!(bytes[..2], [0x1f, 0x8b], "gzip header");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).expect("metadata").permissions();
+                assert_eq!(mode.mode() & 0o777, 0o600, "owner read/write only");
+            }
+            assert_eq!(names_in(dir.path()), ["bundle.tar.gz"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bundle_replaces_a_symlink_and_leaves_its_target_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched").expect("target");
+        let path = dir.path().join("bundle.tar.gz");
+        std::os::unix::fs::symlink(&target, &path).expect("symlink");
+
+        write_bundle(&path, &empty_report(), &bundle_opts(&path)).expect("bundle ok");
+
+        let kind = std::fs::symlink_metadata(&path).expect("metadata");
+        assert!(kind.file_type().is_file(), "the link itself is replaced");
+        assert_eq!(std::fs::read(&target).expect("target"), b"untouched");
+        assert_eq!(names_in(dir.path()), ["bundle.tar.gz", "target"]);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_old_bundle_and_no_temporary_file() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bundle.tar.gz");
+        std::fs::write(&path, b"old").expect("old file");
+
+        let result = write_via_temp_file(&path, |mut file| {
+            file.write_all(b"partial")?;
+            anyhow::bail!("injected")
+        });
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).expect("old file"), b"old");
+        assert_eq!(names_in(dir.path()), ["bundle.tar.gz"]);
+    }
+
+    /// A leftover from a killed run with the same PID is not opened and does
+    /// not block the next bundle.
+    #[test]
+    fn a_leftover_temporary_file_is_skipped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bundle.tar.gz");
+        let leftover = format!("bundle.tar.gz.tmp.{}", std::process::id());
+        std::fs::write(dir.path().join(&leftover), b"leftover").expect("leftover");
+
+        write_bundle(&path, &empty_report(), &bundle_opts(&path)).expect("bundle ok");
+
+        assert_eq!(
+            std::fs::read(dir.path().join(&leftover)).expect("leftover"),
+            b"leftover"
+        );
+        assert_eq!(names_in(dir.path()), ["bundle.tar.gz", leftover.as_str()]);
+    }
+
+    /// The rename would replace a device node or an empty directory.
+    #[test]
+    fn a_destination_that_is_not_a_regular_file_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bundle.tar.gz");
+        std::fs::create_dir(&path).expect("directory");
+        assert!(write_bundle(&path, &empty_report(), &bundle_opts(&path)).is_err());
+        assert!(path.is_dir());
+        assert_eq!(names_in(dir.path()), ["bundle.tar.gz"]);
     }
 
     /// The effective Level Zero state is reported separately from the

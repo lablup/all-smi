@@ -2,6 +2,120 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- **Breaking:** `all-smi api --processes` now exports only processes that use an accelerator. On NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs it used to export every process on the host. Set `--process-scope all`, `[api] process_scope = "all"`, or `ALL_SMI_API_PROCESS_SCOPE=all` to restore that. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host needs `all` to export any (#566).
+- Added `--process-command full|argv0|omit` (`process_command`, `ALL_SMI_API_PROCESS_COMMAND`) to limit the command lines in `/metrics`, `/snapshot`, and `/events`. An unknown value for this or for the scope stops all-smi with an error (#566).
+- Fixed `/snapshot?include=process` returning processes from a server started without `--processes` when no recent frame existed (#566).
+- Fixed container, pod, namespace, and hypervisor names with a quote, backslash, or line break making `/metrics` unparseable (#566).
+- `all-smi doctor` now removes the alert webhook URL and credentials in URLs from its reports and bundles, also with `--include-identifiers`, and the invoking user's name under `sudo`. `--bundle` always writes a new file with mode 0600, replaces a symlink instead of failing on it, and refuses a directory, device, or pipe (#566).
+- Remote recordings store `host:port` in their header instead of the full target URL, which could contain credentials (#566).
+- Library: `api::FrameBus::new` and `run_collection_loop` take a `ProcessPolicy`, `ConfigError` has a new `Env` variant, `RedactOptions` has a new `extra_usernames` field, and `GpuReader` has a new method with a default (#566).
+- Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
+- Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
+- Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
+- `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
+- A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Fixed Intel Gaudi devices never appearing, with memory growing for as long as all-smi ran, when the first device index `hl-smi` prints is not 0 (#562).
+- Intel Gaudi and Google TPU values are no longer exported forever after `hl-smi` or `tpu-info` stopped answering. Gaudi devices disappear after 15 seconds (or three collection intervals, if longer) without new data, and `tpu-info` values after 90 seconds. Both return without a restart (#562).
+- Google TPU utilization is no longer reported as 0 when neither the gRPC server nor `tpu-info` answers. The TUI shows no value and the utilization series are left out (#562).
+- One Gaudi card with an unreadable field no longer hides all cards. Only its own row is left out, with a warning (#562).
+- `hl-smi` is now started again when an earlier start failed, when it is installed after all-smi started, and when it runs without reporting devices. Repeated failures are retried after 5 seconds, doubling to 5 minutes (#562).
+- A failing `furiosa-smi`, `rbln-stat`, or `neuron-ls` is now retried after 5 seconds, doubling to 5 minutes, instead of costing a timeout on every collection (#562).
+- Fixed Furiosa RNGD devices staying hidden until restart after the first `furiosa-smi` call failed (#562).
+- A hanging `tpu-info` no longer delays every collection for 10 seconds about once a minute (#562).
+- Repeated reader warnings are printed at most once per 5 minutes each, with a count of the ones left out (#562).
+- Exiting no longer hangs on an `hl-smi` that is stuck in the driver (#562).
+- Processes that an exited `hl-smi` leaves behind are now stopped before it is started again (#562).
+- One hanging subcommand of a vendor tool no longer stops the other subcommands of that tool from running (#562).
+- Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
+- EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
+- Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
+- `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
+- `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
+- Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
+- `known_hosts` host names now match without regard to case, `--ssh-known-hosts` expands a leading `~`, and a dangling symlink at that path is refused on every platform (#561).
+- Fixed `all-smi record --max-files 1` exiting with "File exists" at the first rollover. The active file is now removed and started again (#569).
+- `record` now flushes its output about every 5 seconds, so a killed recorder loses seconds of frames instead of everything still in its buffers (#569).
+- `view --replay` now plays a `.zst` or `.gz` recording that was cut off by a crash up to its last complete frame and then says that it is cut off, instead of ending with a read error. A file without any frame or header is refused with an error, also when it is not compressed (#569).
+- Terminal control characters, bidirectional overrides, and invisible format characters are now removed from process command lines, mount points, SSH device rows, replayed recordings, and scraped labels before the TUI shows them. Command lines are cut at 4096 bytes and other strings at 1024 (#564).
+- `view --ssh` keeps at most 256 devices per host and reads non-finite and negative numbers from `nvidia-smi` and `rocm-smi` as missing (#564).
+- `view --ssh` rejects a target whose user part contains whitespace or control characters (#564).
+- Fixed the TUI exiting when the process list was scrolled sideways with the CPU% or VRAM sort active or with multibyte text in a user name or command line, and when the help popup was opened at some terminal widths (#570).
+- Horizontal scrolling of the process list now stops at the end of the longest command, and rows with double-width characters such as CJK and emoji stay aligned (#570).
+- The process list shows percentages of 1000 or more without decimals and priorities of -100 or lower as `rt`, and the sort arrow no longer shifts the header, so the columns stay aligned (#570).
+- Host and device names, the Users tab, vGPU and MIG rows, and the connection-lost box also stay aligned with double-width characters, and the help popup keeps its right border at every width (#570).
+- The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
+- TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
+- Fixed devices getting no energy accounting for the rest of the run once 10,000 had been seen. Devices idle for an hour are now dropped when 5,000 or more are tracked, API mode keeps their totals in the WAL, and reaching the limit is reported (#568).
+- Fixed a recorded energy total being lost on restart when the device limit was reached before its device appeared (#568).
+- Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
+- On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It waits up to 6 seconds for the first one to shut down, then logs a warning and starts from the recorded totals (#568).
+- Moving the energy WAL from `~/.cache` to a newly configured cache directory is skipped while a running all-smi on Unix uses the file (#568).
+- Fixed `all-smi api` serving frozen readings with `all_smi_up 1` when a driver call or vendor tool hangs. Each section now has a timeout, 30 seconds by default. The collection cycle that meets the hang waits for it, then the section is left out of `/metrics`, `/snapshot`, and `/events` until the call returns and the others are current again. A reader that is slower than the timeout but returns causes that wait repeatedly; `ALL_SMI_API_SECTION_TIMEOUT_SECS` shortens it (#572).
+- `all_smi_up` is `0` and `/-/ready` answers 503 when no collection cycle completes any more, not only before the first one. `/metrics` then carries no device series (#572).
+- Added `all_smi_last_collection_timestamp_seconds`, `all_smi_collection_duration_seconds`, and `all_smi_collection_section_errors_total` to `/metrics` (#572).
+- `all-smi api` exits with status 1 when its collection loop ends, so that the service manager restarts it (#572).
+- Fixed `/snapshot` requests waiting without limit, and each starting another probe of the devices, when a driver hangs before the first collection cycle. They now get 503 after about 5 seconds plus one interval (#572).
+- Fixed `all-smi api` not exiting after a shutdown signal while a driver call hangs (#572).
+- Energy used while a section gives no answer for longer than `gap_interpolate_seconds` is no longer charged at the last power reading in API mode (#572).
+- The interval of `api`, `local`, and `view` must be 1 to 3600 seconds. `--interval` rejects other values. In the config file and the environment they are moved to the nearest limit with a warning, which includes the `0` that `config init` described as adaptive: omit the key for that (#572).
+- Library: `run_collection_loop`, `ApiState::new`, `ExporterStatusMetricExporter::new`, and `metrics_handler` take the collection health, `MetricsRenderInputs` has a new `collection` field, and `api::build_router` returns the server's router (#572).
+- On Linux and macOS, root now skips a discovered config file, with a warning, when another user could have written it. This affects `sudo all-smi` with a preserved `HOME`; use `sudo -H`, `--config`, or the machine-wide file instead. `all-smi config path` shows what was skipped and why, and `sudo all-smi config init` no longer writes into another user's home (#575).
+- `all-smi config validate` without a path now checks the file that all-smi would load, not always the per-user one (#575).
+- On Linux, the AMD companion library and `librocm-core` under `ROCM_PATH` are refused when a part of the path belongs to another user or is writable by a non-root group. A companion installed with the program is accepted when the same owner or group controls the program, so Homebrew, an unpacked archive, and a build tree keep working. A copy in `/usr/local/lib/all-smi` is refused where `/usr/local/lib` is group-writable and all-smi itself is installed outside `/usr/local` (#575).
+- The energy WAL, the Intel energy cache, and users-CSV exports no longer use a cache directory that is a symlink. As root they also refuse one that another user controls, and the WAL counters then stay in memory (#575).
+- On Windows, the Level Zero loader is loaded only from System32, and NVML only from System32 or the NVSMI directory. A copy found only through `PATH` is no longer used (#575).
+- On Windows, `service install` now protects the service data directory: standard users can no longer read the service logs, and a directory that another account controls is refused. The service ignores a `config.toml` or `energy.wal_path` that another account can change (#567).
+- After an upgrade on Windows, run `all-smi service install` once for a service that uses `--service-user`. Until then it runs without its config and log files (#567).
+- `view --ssh` no longer waits for the slowest host before it updates. Each update takes at most 4 seconds and shows the latest result of every host, and a slow host keeps connecting in the background (#565).
+- `--ssh-timeout-secs` now also covers SSH authentication. A server that stalled there held the attempt for 60 seconds or longer. An abandoned attempt also closes its socket at once (#565).
+- `view --ssh` now backs off from failing hosts, from 2 seconds up to 60 seconds. After a rejected login, a rejected host key, or a missing private key it waits at least 5 minutes, instead of sending a login attempt on every update (#565).
+- An SSH target given more than once in `--ssh` or `--ssh-hostfile` now gets one tab and one connection (#565).
+- The tab bar now scrolls far enough to keep the selected tab visible when labels are longer than the host names (#565).
+- `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone. A host whose probes all time out is no longer shown as connected (#565).
+- The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
+- `--ssh-hostfile` is never read past its 10 MiB limit (#565).
+- A panic in the AMD driver library no longer ends all-smi. The shipped `liball_smi_amd.so` is now built so that its panic guards work, and one card is missing from one reading instead (#571).
+- An AMD GPU whose render node cannot be opened is now skipped with a warning and no longer hides the other AMD GPUs (#571).
+- Building the AMD companion in release mode now needs `CARGO_PROFILE_RELEASE_PANIC=unwind` and stops with an error without it. `cargo build --release --workspace` is affected as well (#571).
+- Fixed Intel GPU readings from Level Zero staying empty until restart after a driver reload or a display-driver reset, or when the Level Zero loader library was installed after all-smi started (#571).
+- On Windows, `all-smi api` now finds an NVIDIA GPU whose driver became ready after it started. It looks again after 1 minute, doubling to 15 minutes (#571).
+- Fixed Mac temperatures staying absent until restart when the first search for SMC sensors failed or missed some. On Intel Macs, an SMC that could not be opened is tried again every minute (#571).
+- Fixed Linux hosts being treated as containers when all-smi runs in a systemd service or login session, which reported one CPU socket on multi-socket machines. A cgroup without a CPU, memory, or cpuset limit no longer counts as a container unless something else marks it as one (#571).
+- Podman containers are now recognised also when they have a cgroup namespace of their own, so `podman run --memory` and `--cpus` limits are reported (#571).
+- Fixed used memory wrapping to a huge value when `/proc/meminfo` reports more available than total memory, and a malformed cpuset range using gigabytes of memory (#571).
+- Library: removed `NativeMetricsManager::start` on macOS, which never delivered data and made `shutdown` hang. Use `collect_once` (#571).
+- **Breaking:** with `ALL_SMI_AUTH_TOKEN` set, `view` and `record --source remote` no longer contact `http://` or bare `host:port` hosts other than loopback, because the shared token would cross the network in cleartext. Their tabs show `insecure-auth`, and `record` stops with an error when no other host is left. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to restore the old behavior (#576).
+- **Breaking:** `view` and `record --source remote` no longer follow HTTP redirects. A host that answers with one is shown as disconnected with a message to configure the final URL (#576).
+- **Breaking:** more than 1000 entries in `--hosts` are now an error, and `--hosts` and a hostfile together are cut at 1000 with a warning (#576).
+- A remote host can no longer change the connection state on another host's tab, or put chassis, topology, vGPU, or MIG rows there, by reporting that host's name or GPU UUIDs. Disks of hosts that report the same hostname no longer hide each other. GPU and CPU energy of remote hosts is now counted per configured endpoint. The view keeps these totals only in memory, so no recorded total changes (#576).
+- Utilization and power readings from remote hosts, over HTTP and SSH, are limited to 100% and 100 kW, so a broken exporter can no longer fill the TUI with digits (#576).
+- Remote modes now raise the limit of open files as far as the hard limit allows. With more HTTP hosts than fit, or a hostfile that could grow past the limit, connections are closed after use and fewer hosts are contacted at once. A warning is printed before the TUI starts when the hosts known then do not fit. `view --ssh` exits with an error that names the limit (#576).
+- Hosts that were still waiting for a connection slot at the end of a refresh are no longer counted as failing and backed off, and the next refresh starts with them (#576).
+- `view` and `record --source remote` warn at startup when a configured proxy would read the token on its way to a loopback host (#576).
+- Errors about invalid remote hosts no longer print credentials in the URL, and the warning about loopback and private addresses is printed before the TUI starts instead of into it (#576).
+- The tab of an HTTP host that is not connected now shows the reason, also while all-smi backs off from it. Hostfile errors and warnings are printed before the TUI starts, and an unreadable `--hostfile` exits with an error (#576).
+- **Breaking:** `sudo all-smi service install` now refuses an executable that an account other than root (Administrators on Windows) can replace, such as one in a home directory, a build tree, or a Homebrew prefix. Install from a root-owned copy, for example in `/usr/local/bin`, or pass the new `--allow-untrusted-path`. `--user` installs are not affected, except for root. Installed services keep running from the old path, so install them again from a protected copy (#578).
+- `all-smi api` no longer logs every request by default. The default filter is now `all_smi=info,tower_http=warn`; set `RUST_LOG=all_smi=debug,tower_http=debug` for the previous one (#578).
+- The macOS service now logs to `all-smi.<date>.log`, with daily rotation and 14 files kept, instead of an ever-growing `all-smi.log`, which keeps only startup messages, reader warnings, and panics. With `--service-user`, the files go to a directory of that account below `/var/log/all-smi`. Run `service install --now` again to switch an existing service. The new variable `ALL_SMI_LOG_DIR` does the same for any `all-smi api` (#578).
+- The systemd unit now also restricts system calls, socket types, namespaces, and access to kernel settings, and limits the service to 1 GiB of memory, 1024 tasks, and 4096 open files. The packaged unit runs without capabilities. See [Sandbox and limits](docs/services.md#linux-systemd) if a vendor tool stops working (#578).
+- `service install --service-user` on Linux now refuses account names with characters other than ASCII letters, digits, `_`, `-`, and `.` (#578).
+- `all-smi api` without a terminal no longer runs `sudo -n -v` at startup, rejected `/events` subscriptions are logged at most once a minute, and `503` answers are no longer logged as errors. An empty `ALL_SMI_API_MAX_SSE_SUBSCRIBERS` means the default (#578).
+- Added `--bind` (`[api] bind`, `ALL_SMI_API_BIND`) to choose the address `all-smi api` listens on, IPv6 included. The default is still `0.0.0.0`, now with a warning at startup when no token is set. An invalid address stops all-smi with an error (#563).
+- Added an optional bearer token for `/metrics`, `/snapshot`, and `/events` on TCP: `ALL_SMI_API_AUTH_TOKEN_FILE` (`[api] auth_token_file`) or `ALL_SMI_API_AUTH_TOKEN`. `/-/ready` and the Unix socket need none, and an unusable token source stops the server (#563).
+- Added `ALL_SMI_API_ALLOWED_HOSTS`, which limits the `Host` values that `all-smi api` answers (#563).
+- `all-smi api` now closes connections that send no request headers for 30 seconds, which includes idle keep-alive connections, and connections whose client takes no data for 30 seconds. It keeps at most 512 connections open, of which 16 are reserved for the Unix socket when both listeners are used. `ALL_SMI_API_MAX_CONNECTIONS` changes the limit (#563).
+- **Breaking:** `all-smi api` now exits with status 1 when a config file exists but cannot be read, for example because it is a symlink, and it would serve the network without a token. It used to start with the defaults. Fix the file, use `--bind 127.0.0.1`, or set a token through the environment (#563).
+- `auth_token` and `allowed_hosts` in the `[api]` section are now errors that name the right setting, and a config file that cannot be looked for because of directory permissions is reported (#563).
+- `?heartbeat=` of `/events` is now at most 60 seconds (#563).
+- `all-smi api` raises its soft limit on open files and warns when the connection limit does not fit in it (#563).
+- The default path of `--socket` changed for users other than root on Linux and for everyone on macOS, where it was `/tmp/all-smi.sock`. It is now in `$RUNTIME_DIRECTORY` under systemd, `/var/run` as root, `$XDG_RUNTIME_DIR`, or a private directory below the temporary directory. The log names it. Pass `--socket /tmp/all-smi.sock` for the old path (#563).
+- `all-smi api` no longer deletes a file at the socket path that is not a socket, nor the socket of a running server. When the Unix socket cannot be opened, the TCP listener now serves anyway, and the other way round (#563).
+- `all-smi api` now exits with status 1 when it cannot listen anywhere, for example because the port is in use, so that the service manager restarts it (#563).
+- The `/events` subscriber cap is now exact, and waiting `/snapshot` requests no longer count towards it (#563).
+- Library: `api::build_router` takes an `api::admission::Admission`, `build_sse_stream` takes the stream's slot, and `ApiArgs`, `ApiSettings`, and `ApiSection` have new fields, and `Settings` has `unreadable_file` (#563).
+
 ## v0.31.3 (2026/12/27)
 
 - Added the Home and End keys to the GPU list, the process list, and the Users tab. The TUI help listed them, but nothing handled them (#559).

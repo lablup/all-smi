@@ -92,7 +92,7 @@ pub struct ConfigPrintArgs {
 
 #[derive(Args, Clone, Debug)]
 pub struct ConfigValidateArgs {
-    /// File to validate. Defaults to the platform-canonical config
+    /// File to validate. Defaults to the config the loader would use
     /// path. When the path does not exist the command exits 2.
     pub path: Option<PathBuf>,
     /// Reject unknown keys (top-level or inside known sections).

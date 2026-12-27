@@ -48,7 +48,7 @@
 #![warn(dead_code)]
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows_service::service::{
@@ -59,6 +59,8 @@ use windows_service::service::{
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use super::scm::{self, RawScmStatus};
+use super::scm_dirs::prepare_then_register;
+use super::scm_log;
 use super::{
     InstallSpec, SERVICE_NAME, Scope, ServiceBackend, ServiceError, ServiceStatus,
     current_exe_canonical,
@@ -122,6 +124,14 @@ fn open_manager(access: ServiceManagerAccess, verb: &str) -> Result<ServiceManag
     ServiceManager::local_computer(None::<&OsStr>, access).map_err(|e| map_err(verb, &e))
 }
 
+/// Fails with the elevation refusal for a caller who may not install.
+fn open_manager_for_install() -> Result<ServiceManager, ServiceError> {
+    open_manager(
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+        "install",
+    )
+}
+
 /// Open the `all-smi` service, distinguishing "not registered" from
 /// every other failure.
 fn open_service(
@@ -148,6 +158,16 @@ fn registered_command_line(service: &Service) -> Option<String> {
         .map(|cfg| cfg.executable_path.to_string_lossy().into_owned())
 }
 
+/// The account the service is registered to run as, when it can be read.
+fn registered_account(service: &Service) -> Option<String> {
+    service
+        .query_config()
+        .ok()?
+        .account_name
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+}
+
 /// Snapshot the SCM's view of the service.
 fn read_status(service: &Service, verb: &str) -> Result<ServiceStatus, ServiceError> {
     let status = service.query_status().map_err(|e| map_err(verb, &e))?;
@@ -166,7 +186,7 @@ fn read_status(service: &Service, verb: &str) -> Result<ServiceStatus, ServiceEr
 /// Resolve the path to register, with the `\\?\` prefix
 /// `canonicalize` adds unwrapped so `services.msc` shows something an
 /// operator recognises.
-fn executable_to_register() -> Result<PathBuf, ServiceError> {
+pub(super) fn executable_to_register() -> Result<PathBuf, ServiceError> {
     let exe = current_exe_canonical()?;
     match exe.to_str() {
         Some(s) => Ok(PathBuf::from(scm::strip_verbatim_prefix(s))),
@@ -176,7 +196,7 @@ fn executable_to_register() -> Result<PathBuf, ServiceError> {
     }
 }
 
-fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
+fn build_service_info(spec: &InstallSpec) -> ServiceInfo {
     ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(scm::SERVICE_DISPLAY_NAME),
@@ -186,7 +206,7 @@ fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
         // an operator investigating a boot-time thermal event needs.
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: exe.to_path_buf(),
+        executable_path: spec.exe.clone(),
         launch_arguments: scm::LAUNCH_ARGUMENTS.iter().map(OsString::from).collect(),
         dependencies: vec![],
         // `None` means LocalSystem. NVML, the WMI thermal-zone classes
@@ -244,27 +264,18 @@ fn apply_extended_config(service: &Service, verb: &str) -> Result<(), ServiceErr
     Ok(())
 }
 
-/// Create `%PROGRAMDATA%\all-smi` and its `logs` subdirectory.
-///
-/// Done at install time, while the caller is elevated, so the service
-/// account never has to create a directory under `%PROGRAMDATA%` itself.
-/// Advisory: a failure here does not block registration, because the
-/// service host recreates the directory on demand.
-fn prepare_program_data() {
-    let dir = super::scm_log::log_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!(
-            "warning: could not create the log directory {}: {e}",
-            dir.display()
-        );
-    }
-}
-
 // ---------------------------------------------------------------------
 // ServiceBackend
 // ---------------------------------------------------------------------
 
 impl ServiceBackend for ScmBackend {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
+        if scope == Scope::User {
+            return Err(scm::user_scope_unsupported());
+        }
+        open_manager_for_install().map(drop)
+    }
+
     fn install(&self, spec: &InstallSpec) -> Result<(), ServiceError> {
         if spec.scope == Scope::User {
             return Err(scm::user_scope_unsupported());
@@ -278,12 +289,9 @@ impl ServiceBackend for ScmBackend {
             );
         }
 
-        let exe = executable_to_register()?;
-        let info = build_service_info(&exe, spec);
-        let manager = open_manager(
-            ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
-            "install",
-        )?;
+        let exe = spec.exe.as_path();
+        let info = build_service_info(spec);
+        let manager = open_manager_for_install()?;
 
         let access = ServiceAccess::QUERY_CONFIG
             | ServiceAccess::CHANGE_CONFIG
@@ -291,31 +299,43 @@ impl ServiceBackend for ScmBackend {
             | ServiceAccess::START
             | ServiceAccess::STOP;
 
-        let service = match open_service(&manager, access, "install")? {
-            Some(existing) => {
-                // Idempotent re-install: reconfigure a service that
-                // already points at this binary, refuse one that points
-                // elsewhere. This is the Windows analogue of the Linux
-                // backend's managed-by marker guard, since the SCM
-                // offers nowhere to stamp a marker.
-                if !spec.force {
-                    let command_line = registered_command_line(&existing).unwrap_or_default();
-                    if !scm::command_line_targets(&command_line, &exe) {
-                        return Err(scm::binary_path_conflict(&command_line, &exe));
-                    }
-                }
-                existing
-                    .change_config(&info)
-                    .map_err(|e| map_err("install", &e))?;
-                existing
+        let existing = open_service(&manager, access, "install")?;
+        if let Some(existing) = &existing
+            && !spec.force
+        {
+            // Idempotent re-install: reconfigure a service that already
+            // points at this binary, refuse one that points elsewhere.
+            // This is the Windows analogue of the Linux backend's
+            // managed-by marker guard, since the SCM offers nowhere to
+            // stamp a marker. Checked before the directories are touched,
+            // because they belong to that other service.
+            let command_line = registered_command_line(existing).unwrap_or_default();
+            if !scm::command_line_targets(&command_line, exe) {
+                return Err(scm::binary_path_conflict(&command_line, exe));
             }
-            None => manager
-                .create_service(&info, access)
-                .map_err(|e| map_err("install", &e))?,
-        };
+        }
+
+        // `change_config` without an account keeps the registered one, so
+        // that is the account whose log access has to survive.
+        let previous = existing.as_ref().and_then(registered_account);
+        let account = spec.service_user.as_deref().or(previous.as_deref());
+
+        let service =
+            prepare_then_register(&scm_log::app_dir(), account, previous.as_deref(), || {
+                match existing {
+                    Some(existing) => {
+                        existing
+                            .change_config(&info)
+                            .map_err(|e| map_err("install", &e))?;
+                        Ok(existing)
+                    }
+                    None => manager
+                        .create_service(&info, access)
+                        .map_err(|e| map_err("install", &e)),
+                }
+            })?;
 
         apply_extended_config(&service, "install")?;
-        prepare_program_data();
 
         if spec.start_now {
             start_service(&service, "install")?;

@@ -16,8 +16,10 @@ use crossterm::{
     queue,
     style::{Color, Print},
 };
+use std::collections::HashMap;
 use std::io::Write;
 
+use crate::app_state::ConnectionStatus;
 use crate::ui::text::print_colored_text;
 use crate::ui::view_state::ViewState;
 
@@ -84,6 +86,74 @@ pub fn host_tab_count(tabs: &[String]) -> usize {
     tabs.iter().filter(|t| !is_reserved_tab(t)).count()
 }
 
+/// Whether a device row belongs on the tab of host `tab`.
+///
+/// `hostname` is what the host reports for itself, so it counts only for a
+/// row without a `host_id`, which a recording can contain. Otherwise one host
+/// could put its rows on another host's tab (#576).
+pub(crate) fn row_is_on_host_tab(tab: &str, host_id: &str, hostname: &str) -> bool {
+    host_id == tab || (host_id.is_empty() && hostname == tab)
+}
+
+/// Label of `tab` in the tab strip.
+fn tab_label(tab: &str, status: Option<&ConnectionStatus>) -> String {
+    let Some(status) = status.filter(|_| tab != "All") else {
+        return tab.to_string();
+    };
+    // SSH mode tabs carry the `user@host:port` host id. Issue #194.
+    if !tab.contains('@') || tab.starts_with("http") {
+        return status.actual_hostname.as_deref().unwrap_or(tab).to_string();
+    }
+    // Append the transport chip of a connected host, so the operator can see
+    // which command is feeding each tab at a glance, or else the state
+    // (`connecting`, `auth-failed`, `backing-off`, ...).
+    let base = format_ssh_tab_label(tab);
+    let chip = if status.is_connected {
+        &status.transport_chip
+    } else {
+        &status.connection_state
+    };
+    match chip.as_deref() {
+        Some(chip) if !chip.is_empty() => format!("{base}·{chip}"),
+        _ => base,
+    }
+}
+
+/// Columns that a tab with `label` takes, with a space on each side.
+fn tab_width(label: &str) -> u16 {
+    u16::try_from(label.chars().count() + 2).unwrap_or(u16::MAX)
+}
+
+/// The smallest scroll offset, not below `offset`, at which the selected tab
+/// fits into a strip of `cols` columns. Offsets count the tabs after "All".
+pub fn scroll_offset_for_selected(
+    tabs: &[String],
+    statuses: &HashMap<String, ConnectionStatus>,
+    current_tab: usize,
+    offset: usize,
+    cols: u16,
+) -> usize {
+    let Some(selected) = current_tab.checked_sub(1) else {
+        return offset;
+    };
+    let all_width = tabs.first().map_or(0, |all| tab_width(all));
+    let mut available = cols.saturating_sub(8).saturating_sub(all_width);
+    // Walk back from the selected tab for as long as the tabs still fit.
+    let mut smallest = selected;
+    for (index, tab) in tabs.iter().skip(1).enumerate().take(current_tab).rev() {
+        let width = tab_width(&tab_label(tab, statuses.get(tab)));
+        if width > available {
+            break;
+        }
+        available -= width;
+        smallest = index;
+        if index <= offset {
+            break;
+        }
+    }
+    offset.max(smallest)
+}
+
 pub fn draw_tabs<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16) {
     // Print tabs
     let mut labels: Vec<(String, Color)> = Vec::new();
@@ -95,7 +165,7 @@ pub fn draw_tabs<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16) {
     // Always show "All" tab first (index 0)
     if !state.tabs().is_empty() {
         let all_tab = &state.tabs()[0];
-        let tab_width = all_tab.len() as u16 + 2; // Tab name + 2 spaces padding
+        let tab_width = tab_width(all_tab);
 
         if available_width >= tab_width {
             if state.current_tab() == 0 {
@@ -107,42 +177,28 @@ pub fn draw_tabs<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16) {
         }
     }
 
-    // Show node tabs starting from scroll offset (skip "All" tab at index 0)
+    // Show node tabs starting from scroll offset (skip "All" tab at index 0).
+    // SSH labels change width between key presses, so the stored offset may
+    // no longer show the selected tab.
+    let scroll_offset = scroll_offset_for_selected(
+        state.tabs(),
+        state.connection_status(),
+        state.current_tab(),
+        state.tab_scroll_offset(),
+        cols,
+    );
     let node_tabs: Vec<_> = state
         .tabs()
         .iter()
         .enumerate()
         .skip(1) // Skip "All" tab
-        .skip(state.tab_scroll_offset())
+        .skip(scroll_offset)
         .collect();
 
     for (i, tab) in node_tabs {
-        // Get display name (instance name) while keeping tab as the key
-        let connection_status = state.connection_status().get(tab);
-        let display_name = if tab == "All" {
-            tab.to_string()
-        } else if let Some(status) = connection_status {
-            // SSH mode tabs carry the `ssh://user@host` prefix in the
-            // host_id; when present we show that label verbatim so the
-            // operator immediately sees the transport. Issue #194.
-            if tab.contains('@') && !tab.starts_with("http") {
-                // SSH host_id: user@host:port. Strip the default port
-                // to keep the label compact. When we have a live
-                // transport chip, append it so the operator can see
-                // which command is feeding each tab at a glance.
-                let base = format_ssh_tab_label(tab);
-                match status.transport_chip.as_deref() {
-                    Some(chip) if !chip.is_empty() => format!("{base}·{chip}"),
-                    _ => base,
-                }
-            } else {
-                status.actual_hostname.as_ref().unwrap_or(tab).clone()
-            }
-        } else {
-            tab.to_string()
-        };
+        let display_name = tab_label(tab, state.connection_status().get(tab));
 
-        let tab_width = display_name.len() as u16 + 2; // Display name + 2 spaces padding
+        let tab_width = tab_width(&display_name);
         if available_width < tab_width {
             break; // No more space
         }
@@ -230,6 +286,26 @@ mod tests {
     }
 
     #[test]
+    fn ssh_tab_shows_the_transport_or_the_failure_state() {
+        let host = "admin@dgx-01:22".to_string();
+        let mut status = crate::app_state::ConnectionStatus::new(host.clone(), String::new());
+        status.transport_chip = Some("native".to_string());
+        status.mark_success();
+        let mut state = crate::app_state::AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".to_string(), host.clone()];
+        let mut render = |status: &crate::app_state::ConnectionStatus| {
+            state.connection_status.insert(host.clone(), status.clone());
+            let mut out = Vec::new();
+            draw_tabs(&mut out, &state, 200);
+            String::from_utf8(out).unwrap()
+        };
+        assert!(render(&status).contains("ssh://admin@dgx-01·native"));
+        status.mark_failure("auth-failed: no".to_string());
+        assert!(render(&status).contains("ssh://admin@dgx-01·auth-failed"));
+    }
+
+    #[test]
     fn host_tab_count_excludes_reserved_tabs() {
         // Mirrors the real remote-mode layout from
         // `remote_collector.rs`: [All, Users, Topology, host1, host2, ...]
@@ -258,5 +334,66 @@ mod tests {
         assert!(is_reserved_tab(TOPOLOGY_TAB_NAME));
         assert!(!is_reserved_tab("dgx-01"));
         assert!(!is_reserved_tab("admin@dgx-01:22"));
+    }
+
+    fn ssh_fleet(count: usize, connection_state: &str) -> crate::app_state::AppState {
+        let mut state = crate::app_state::AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".to_string()];
+        for i in 0..count {
+            let host = format!("admin@dgx-{i:02}:22");
+            let mut status = ConnectionStatus::new(host.clone(), String::new());
+            status.connection_state = Some(connection_state.to_string());
+            state.connection_status.insert(host.clone(), status);
+            state.tabs.push(host);
+        }
+        state
+    }
+
+    fn strip(state: &crate::app_state::AppState, cols: u16) -> String {
+        let mut out = Vec::new();
+        draw_tabs(&mut out, state, cols);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn selected_ssh_tab_is_always_drawn() {
+        for connection_state in ["connecting", "host-key-rejected"] {
+            let mut state = ssh_fleet(12, connection_state);
+            for selected in 0..state.tabs.len() {
+                state.current_tab = selected;
+                // The stored offset is stale, as after a label grew.
+                let out = strip(&state, 80);
+                let label = match selected {
+                    0 => "All".to_string(),
+                    i => format!("dgx-{:02}·{connection_state}", i - 1),
+                };
+                assert!(out.contains(&label), "{selected}: {out}");
+            }
+        }
+    }
+
+    #[test]
+    fn scroll_offset_moves_only_as_far_as_needed() {
+        let state = ssh_fleet(12, "connecting");
+        let offset = |current, offset, cols| {
+            scroll_offset_for_selected(&state.tabs, &state.connection_status, current, offset, cols)
+        };
+        // "ssh://admin@dgx-00·connecting" and two spaces: 31 columns, plus 13
+        // for the prefix and "All". The separator counts as one.
+        assert_eq!(offset(2, 0, 13 + 62), 0);
+        assert_eq!(offset(2, 0, 13 + 61), 1);
+        assert_eq!(offset(12, 0, 13 + 62), 10);
+        assert_eq!(offset(5, 4, 200), 4);
+        assert_eq!(offset(0, 4, 80), 4);
+        // Too narrow for any tab: start at the selected one.
+        assert_eq!(offset(3, 0, 20), 2);
+    }
+
+    #[test]
+    fn a_reported_hostname_does_not_place_a_row_on_another_tab() {
+        assert!(row_is_on_host_tab("b:9090", "b:9090", "node-b"));
+        assert!(!row_is_on_host_tab("b:9090", "a:9090", "b:9090"));
+        assert!(row_is_on_host_tab("node-b", "", "node-b"));
     }
 }

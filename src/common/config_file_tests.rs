@@ -26,10 +26,14 @@ fn clear_env() {
         "ALL_SMI_VIEW_HOSTFILE",
         "ALL_SMI_VIEW_HOSTS",
         "ALL_SMI_VIEW_INTERVAL_SECS",
+        "ALL_SMI_API_BIND",
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
+        "ALL_SMI_API_PROCESS_SCOPE",
+        "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
+        "ALL_SMI_API_AUTH_TOKEN_FILE",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",
         "ALL_SMI_ALERTS_UTIL_IDLE_PCT",
@@ -397,4 +401,180 @@ fn malformed_toml_returns_parse_error() {
         matches!(result, Err(ConfigError::Parse(_))),
         "malformed TOML must return ConfigError::Parse, got {result:?}"
     );
+}
+
+#[test]
+fn load_with_skips_untrusted_candidates_and_warns() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    // `trust` gets resolved paths, and macOS has its temporary directory
+    // behind a link.
+    let tmp = tmp.path().canonicalize().unwrap();
+    let missing = tmp.join("missing.toml");
+    let rejected = tmp.join("rejected.toml");
+    let accepted = tmp.join("accepted.toml");
+    std::fs::write(&rejected, "[api]\nport = 19191\n").unwrap();
+    std::fs::write(&accepted, "[api]\nport = 19292\n").unwrap();
+    let trust = |path: &Path| {
+        assert_ne!(path, missing, "only existing candidates are checked");
+        if path == rejected {
+            Err("not yours".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let expected = format!(
+        "{IGNORED_CANDIDATE_PREFIX}{}: not yours",
+        rejected.display()
+    );
+
+    // The search goes on to the next candidate.
+    let candidates = vec![missing.clone(), rejected.clone(), accepted.clone()];
+    let outcome = load_from(None, candidates, &trust).unwrap();
+    assert_eq!(outcome.settings.api.port, 19292);
+    assert_eq!(outcome.settings.source_path, Some(accepted));
+    assert_eq!(outcome.warnings, std::slice::from_ref(&expected));
+
+    // With nothing left, the defaults apply.
+    let outcome = load_from(None, vec![missing.clone(), rejected.clone()], &trust).unwrap();
+    assert_eq!(outcome.settings.api.port, Settings::default().api.port);
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings, [expected]);
+}
+
+/// Someone who can change a link above the file must not be able to swap the
+/// file between the check and the read.
+#[cfg(unix)]
+#[test]
+fn the_file_that_was_checked_is_the_one_that_is_read() {
+    use std::os::unix::fs::symlink;
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    for (dir, port) in [("checked", 19191), ("swapped", 19292)] {
+        std::fs::create_dir(base.join(dir)).unwrap();
+        let text = format!("[api]\nport = {port}\n");
+        std::fs::write(base.join(dir).join("config.toml"), text).unwrap();
+    }
+    let link = base.join("link");
+    symlink(base.join("checked"), &link).unwrap();
+    let candidate = link.join("config.toml");
+
+    let outcome = load_from(None, vec![candidate.clone()], &|path| {
+        assert_eq!(path, base.join("checked").join("config.toml"));
+        std::fs::remove_file(&link).unwrap();
+        symlink(base.join("swapped"), &link).unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(outcome.settings.api.port, 19191);
+    assert_eq!(outcome.settings.source_path, Some(candidate));
+}
+
+#[test]
+fn load_with_never_filters_an_explicit_path() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("explicit.toml");
+    std::fs::write(&path, "[api]\nport = 19191\n").unwrap();
+
+    let outcome = load_with(Some(&path), &|_| Err("rejected".to_string())).unwrap();
+
+    assert_eq!(outcome.settings.api.port, 19191);
+    assert_eq!(outcome.settings.source_path, Some(path));
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+}
+
+#[test]
+fn an_unreadable_file_is_told_apart_from_one_that_vanished() {
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Not UTF-8, so it exists but cannot be read as a config.
+    let unreadable = tmp.path().join("unreadable.toml");
+    std::fs::write(&unreadable, [0xff, 0xfe]).unwrap();
+    let outcome = load_from(None, vec![unreadable], &|_| Ok(())).unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].starts_with(UNREADABLE_PREFIX));
+
+    let vanishing = tmp.path().join("vanishing.toml");
+    std::fs::write(&vanishing, "").unwrap();
+    let outcome = load_from(None, vec![vanishing], &|path| {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    assert_eq!(outcome.settings.source_path, None);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].contains("disappeared"));
+}
+
+/// Issue #563: the settings of such a file are missing, so the API server has
+/// to know about it.
+#[cfg(unix)]
+#[test]
+fn a_discovered_file_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.toml");
+    std::fs::write(&file, "[api]\nbind = \"127.0.0.1\"\n").unwrap();
+    let load = |path: &Path| {
+        load_from(None, vec![path.to_path_buf()], &|_| Ok(()))
+            .unwrap()
+            .settings
+    };
+    assert_eq!(load(&file).unreadable_file, None);
+
+    let link = tmp.path().join("link.toml");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let unreadable = load(&link).unreadable_file.expect("a symlink is refused");
+    assert_eq!(unreadable.path, link);
+    assert!(unreadable.reason.contains("symlink"), "{unreadable:?}");
+
+    if crate::utils::path_trust::running_as_root() {
+        return;
+    }
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = load(&file).unreadable_file.expect("no read permission");
+    assert_eq!(unreadable.path, file);
+}
+
+/// A sandboxed service cannot look into the home directory. That is no reason
+/// to stop, and the search goes on.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_searched_is_only_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::utils::path_trust::running_as_root() {
+        return;
+    }
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let hidden = tmp.path().join("hidden");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(hidden.join("config.toml"), "").unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let dangling = tmp.path().join("dangling.toml");
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), &dangling).unwrap();
+    let next = tmp.path().join("next.toml");
+    std::fs::write(&next, "[api]\nport = 19191\n").unwrap();
+
+    let candidates = vec![hidden.join("config.toml"), dangling.clone(), next.clone()];
+    let outcome = load_from(None, candidates, &|_| Ok(())).unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(outcome.settings.unreadable_file, None);
+    assert_eq!(outcome.settings.source_path, Some(next));
+    assert_eq!(outcome.warnings.len(), 2, "{:?}", outcome.warnings);
+    for (warning, path) in outcome.warnings.iter().zip([&hidden, &dangling]) {
+        assert!(warning.contains(path.to_str().unwrap()), "{warning}");
+    }
 }

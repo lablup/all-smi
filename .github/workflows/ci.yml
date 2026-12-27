@@ -36,6 +36,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -43,7 +48,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -199,6 +204,10 @@ jobs:
       - name: Run tests
         run: cargo test --verbose
 
+      # The mock server is behind a feature, so the step above skips it.
+      - name: Test the mock server
+        run: cargo test --locked --features mock --bin all-smi-mock-server
+
       - name: Check formatting
         run: cargo fmt --check
 
@@ -292,8 +301,8 @@ jobs:
           fi
           for rules in debian/rules debian/rules.source; do
             if grep -q 'target/release/liball_smi_amd\.so' "$rules" \
-              && ! grep -Eq 'build .*(-p all-smi-amd-plugin|--workspace)' "$rules"; then
-              echo "::error file=${rules}::${rules} installs liball_smi_amd.so but never builds all-smi-amd-plugin"
+              && ! grep -Eq 'CARGO_PROFILE_RELEASE_PANIC=unwind .*build .*(-p all-smi-amd-plugin|--workspace)' "$rules"; then
+              echo "::error file=${rules}::${rules} installs liball_smi_amd.so but never builds all-smi-amd-plugin with CARGO_PROFILE_RELEASE_PANIC=unwind"
               fail=1
             fi
           done
@@ -424,6 +433,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -431,7 +445,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -498,7 +512,9 @@ jobs:
           # which is exactly the class of bug this job exists to catch.
           for forbidden in \
               "User=" "Group=" "SupplementaryGroups=" "ProtectKernelModules=" \
-              "ProtectSystem=" "ProtectHome=" "PrivateTmp=" "ProtectControlGroups="; do
+              "ProtectSystem=" "ProtectHome=" "PrivateTmp=" "ProtectControlGroups=" \
+              "CapabilityBoundingSet=" "ProtectKernelTunables=" \
+              "ProtectKernelLogs=" "ProtectHostname="; do
             if grep -q "^${forbidden}" "$UNIT"; then
               echo "::error::user-scope unit contains ${forbidden}, which a per-user systemd manager cannot apply"
               diagnose
@@ -508,6 +524,8 @@ jobs:
           # ...and the privilege-free hardening must survive.
           grep -q "^NoNewPrivileges=true$" "$UNIT"
           grep -q "^RestrictSUIDSGID=true$" "$UNIT"
+          grep -q "^SystemCallFilter=@system-service$" "$UNIT"
+          grep -q "^MemoryMax=1G$" "$UNIT"
 
           # systemd's own parser is the authority on whether the rendered
           # unit is valid. Also covers the issue's `systemd-analyze
@@ -583,7 +601,13 @@ jobs:
           # condition ubuntu-latest never meets (#330), so it had never
           # executed.
           BIN=/usr/local/bin/all-smi
-          sudo install -m 0755 "$PWD/target/debug/all-smi" "$BIN"
+          # `service install` refuses a path that anyone but root can change
+          # (#578), and hosted images ship some of these directories with
+          # loose modes. Only write access is removed, so nothing that is
+          # installed here stops working.
+          sudo chown root:root / /usr /usr/local /usr/local/bin
+          sudo chmod go-w / /usr /usr/local /usr/local/bin
+          sudo install -o root -g root -m 0755 "$PWD/target/debug/all-smi" "$BIN"
 
           # Same rationale as the user-scope trap: a unit that fails
           # before ExecStart produces an opaque error, so always dump the
@@ -591,6 +615,8 @@ jobs:
           diagnose() {
             set +x
             echo "::group::diagnostics: system-scope all-smi.service"
+            echo "--- owners and modes above $BIN ---"
+            namei -l "$BIN" 2>&1 || true
             echo "--- rendered unit ($UNIT) ---"
             sudo cat "$UNIT" 2>&1 || true
             echo "--- systemctl status ---"
@@ -641,13 +667,28 @@ jobs:
           for required in \
               "NoNewPrivileges=true" "ProtectSystem=strict" "ProtectHome=true" \
               "PrivateTmp=true" "ProtectKernelModules=true" \
-              "ProtectControlGroups=true" "RestrictSUIDSGID=true"; do
+              "ProtectControlGroups=true" "RestrictSUIDSGID=true" \
+              "ProtectKernelTunables=true" "ProtectKernelLogs=true" \
+              "ProtectHostname=true" "LockPersonality=true" \
+              "RestrictNamespaces=true" "RestrictRealtime=true" \
+              "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" \
+              "SystemCallArchitectures=native" \
+              "SystemCallFilter=@system-service" "SystemCallErrorNumber=EPERM" \
+              "UMask=0077" "LimitNOFILE=4096" "TasksMax=1024" "MemoryMax=1G" \
+              "SystemCallFilter=perf_event_open" "OOMPolicy=continue"; do
             sudo grep -q "^${required}$" "$UNIT" || {
               echo "::error::system-scope unit lost hardening directive ${required}"
               diagnose
               exit 1
             }
           done
+          # This install runs as root, and whether every vendor reader works
+          # for root without capabilities is still open (#354).
+          if sudo grep -q "^CapabilityBoundingSet=" "$UNIT"; then
+            echo "::error::the unit that runs as root must not drop all capabilities"
+            diagnose
+            exit 1
+          fi
           # systemd's own parser is the authority. Also covers the
           # issue's `systemd-analyze verify` acceptance criterion.
           sudo systemd-analyze verify "$UNIT"
@@ -725,6 +766,11 @@ jobs:
             exit 1
           fi
 
+          # For the record (#578): how exposed the sandbox leaves the
+          # service, and how close it gets to MemoryMax=1G.
+          systemd-analyze security --no-pager all-smi.service || true
+          systemctl show all-smi -p MemoryPeak -p MemoryCurrent -p TasksCurrent
+
           # Crash recovery: systemd must bring it back within RestartSec.
           MAINPID=$(systemctl show all-smi -p MainPID --value)
           sudo kill -9 "$MAINPID"
@@ -764,8 +810,18 @@ jobs:
       - name: Refuse to clobber a foreign unit
         run: |
           set -eux
-          BIN="$PWD/target/debug/all-smi"
+          # Staged by the previous step. The build tree is no place for a
+          # system service, and `--force` does not change that (#578).
+          BIN=/usr/local/bin/all-smi
           UNIT=/etc/systemd/system/all-smi.service
+          sudo "$PWD/target/debug/all-smi" service install --force > /tmp/refusal.txt 2>&1 && rc=0 || rc=$?
+          cat /tmp/refusal.txt
+          test "$rc" -eq 1
+          # The build tree is below /home, which the unit cannot see, so the
+          # override is not offered.
+          grep -q -- "--allow-untrusted-path does not help" /tmp/refusal.txt
+          sudo test ! -f "$UNIT"
+
           printf '[Unit]\nDescription=hand written\n' | sudo tee "$UNIT" >/dev/null
 
           sudo "$BIN" service install && rc=0 || rc=$?
@@ -892,6 +948,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: osx-aarch_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       # Its own key: `launchd-service` saves the same paths under the plain
       # `-cargo-` key, and only the first job to finish gets to save it.
       - name: Cache cargo
@@ -901,7 +962,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-unit-tests-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-unit-tests-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-unit-tests-
             ${{ runner.os }}-cargo-
@@ -939,6 +1000,11 @@ jobs:
       - name: NVML handle
         run: cargo test --lib device::readers::nvml_handle
 
+      # The launchd backend, the executable check, and the log files.
+      - name: Service subcommand
+        run: |
+          cargo test --lib -- service_cmd:: api::file_log
+
   launchd-service:
     name: launchd Service Smoke Test
     runs-on: macos-15
@@ -955,6 +1021,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: osx-aarch_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -962,7 +1033,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -1014,6 +1085,8 @@ jobs:
           grep -qF "<!-- Managed by 'all-smi service' -->" "$PLIST"
           grep -qF "<string>api</string>" "$PLIST"
           grep -qF "$HOME/Library/Logs/all-smi/all-smi.log" "$PLIST"
+          test "$(plutil -extract EnvironmentVariables.ALL_SMI_LOG_DIR raw "$PLIST")" \
+            = "$HOME/Library/Logs/all-smi"
 
           # Keys a gui/$UID domain cannot honour must be absent.
           for key in UserName GroupName InitGroups; do
@@ -1043,6 +1116,14 @@ jobs:
           "$BIN" service install 2>&1 | grep -q "requires root"
           test ! -f /Library/LaunchDaemons/com.lablup.all-smi.plist
 
+          # So must an elevated one from the build tree, which belongs to
+          # the runner's user (#578).
+          sudo "$BIN" service install > /tmp/refusal.txt 2>&1 && rc=0 || rc=$?
+          cat /tmp/refusal.txt
+          test "$rc" -eq 1
+          grep -q -- "--allow-untrusted-path" /tmp/refusal.txt
+          sudo test ! -e /Library/LaunchDaemons/com.lablup.all-smi.plist
+
           printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
             '<plist version="1.0"><dict><key>Label</key><string>hand written</string></dict></plist>' \
             > "$PLIST"
@@ -1062,7 +1143,11 @@ jobs:
           set -eEux
           BIN="$PWD/target/debug/all-smi"
           PLIST="$HOME/Library/LaunchAgents/com.lablup.all-smi.plist"
-          LOG="$HOME/Library/Logs/all-smi/all-smi.log"
+          LOG_DIR="$HOME/Library/Logs/all-smi"
+          # What launchd captures. The daemon's own log is in the dated
+          # files next to it (#578), which this pattern does not match.
+          LOG="$LOG_DIR/all-smi.log"
+          logged() { cat "$LOG_DIR"/all-smi.*.log | grep "$1" >/dev/null; }
           TARGET="gui/$(id -u)/com.lablup.all-smi"
 
           # A job that fails to spawn under launchd reports almost
@@ -1077,8 +1162,10 @@ jobs:
             launchctl print "$TARGET" 2>&1 || true
             echo "--- launchctl print-disabled gui/$(id -u) ---"
             launchctl print-disabled "gui/$(id -u)" 2>&1 | grep -i all-smi || true
-            echo "--- $LOG ---"
-            cat "$LOG" 2>&1 || echo "(absent)"
+            for file in "$LOG_DIR"/*; do
+              echo "--- $file ---"
+              cat "$file" 2>&1 || echo "(absent)"
+            done
             echo "--- service status ---"
             "$BIN" service status --user 2>&1 || true
             echo "::endgroup::"
@@ -1154,7 +1241,9 @@ jobs:
           # And the degradation must stay honest: no fabricated GPU
           # utilization on a host that cannot measure it.
           ! curl -sf --max-time 10 localhost:9090/metrics | grep -q '^all_smi_gpu_utilization'
-          grep -q "API server listening" "$LOG"
+          ls -l "$LOG_DIR"
+          ls "$LOG_DIR" | grep -E '^all-smi\.[0-9]{4}-[0-9]{2}-[0-9]{2}\.log$'
+          logged "API server listening"
 
           "$BIN" service restart --user
           ready
@@ -1167,9 +1256,9 @@ jobs:
           # place that would notice it getting slower.
           "$BIN" service stop --user
           for _ in $(seq 1 30); do
-            grep -q "energy WAL: shutdown requested" "$LOG" && break || sleep 1
+            logged "energy WAL: shutdown requested" && break || sleep 1
           done
-          grep -q "energy WAL: shutdown requested" "$LOG"
+          logged "energy WAL: shutdown requested"
           "$BIN" service status --user && rc=0 || rc=$?
           test "$rc" -eq 3
           "$BIN" service status --user --json | grep -q '"installed": true'
@@ -1221,6 +1310,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -1228,7 +1322,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -1236,7 +1330,12 @@ jobs:
         run: cargo build --release --bin all-smi
 
       - name: Build AMD runtime plugin
+        env:
+          CARGO_PROFILE_RELEASE_PANIC: unwind
         run: cargo build --release --locked -p all-smi-amd-plugin
+
+      - name: Test AMD runtime plugin
+        run: cargo test --locked -p all-smi-amd-plugin
 
       - name: Build library-only (no default features)
         run: cargo build --no-default-features --lib
@@ -1332,9 +1431,9 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
 
       - name: Setup clang
         uses: ./.github/actions/setup-clang-windows-arm64
@@ -1346,7 +1445,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-arm64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-arm64-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-arm64-cargo-
 

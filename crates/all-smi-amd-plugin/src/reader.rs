@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use all_smi::device::GpuReader;
+use all_smi::device::common::warn_throttled;
 use all_smi::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use all_smi::device::types::{GpuInfo, MAX_GPU_FAN_RPM, ProcessInfo};
 use all_smi::utils::get_hostname;
@@ -20,7 +21,8 @@ use libamdgpu_top::AMDGPU::{DeviceHandle, GPU_INFO, GpuMetrics, MetricsInfo};
 use libamdgpu_top::stat::{self, FdInfoStat, ProcInfo};
 use libamdgpu_top::{AppDeviceInfo, DevicePath, VramUsage};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 // GPU metric validation constants
 const MAX_GPU_UTILIZATION: f64 = 100.0; // Maximum utilization percentage
@@ -191,8 +193,8 @@ fn insert_sensor_details(
 /// We handle this by:
 /// 1. Detecting the poisoned state
 /// 2. Attempting to recover with fresh data from the driver
-/// 3. Using `catch_unwind` to handle potential panics during recovery
-/// 4. Skipping the device if recovery fails to maintain system stability
+/// 3. Clearing the poison, so that the recovery runs once per panic
+/// 4. Skipping the device for this reading if no fresh data is available
 ///
 /// ## Performance Considerations
 /// - Mutex contention is minimal as updates are quick (microseconds)
@@ -209,6 +211,48 @@ pub struct AmdGpuReader {
     devices: Vec<AmdGpuDevice>,
     /// Cached ROCm version (fetched only once, shared across all devices)
     rocm_version: OnceLock<Option<String>>,
+}
+
+fn open_read_write(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+}
+
+/// Run `read` for every card and keep the results. A card on which it panics
+/// is left out with a warning, so that one failing card does not hide the
+/// others.
+fn for_each_card<C, T>(
+    cards: impl IntoIterator<Item = C>,
+    name: impl Fn(&C) -> String,
+    read: impl Fn(C) -> Option<T>,
+) -> Vec<T> {
+    cards
+        .into_iter()
+        .filter_map(|card| {
+            let name = name(&card);
+            catch_unwind(AssertUnwindSafe(|| read(card))).unwrap_or_else(|_| {
+                warn_throttled("amd.card_panic", || {
+                    format!("Warning: Skipping AMD GPU {name}: reading it panicked")
+                });
+                None
+            })
+        })
+        .collect()
+}
+
+/// Replace the value of a poisoned mutex, and clear the poison so that the
+/// next lock is an ordinary one.
+fn replace_poisoned<'a, T>(
+    mutex: &'a Mutex<T>,
+    poisoned: PoisonError<MutexGuard<'a, T>>,
+    fresh: T,
+) -> MutexGuard<'a, T> {
+    let mut guard = poisoned.into_inner();
+    *guard = fresh;
+    mutex.clear_poison();
+    guard
 }
 
 impl Default for AmdGpuReader {
@@ -231,48 +275,53 @@ impl AmdGpuReader {
         }
 
         let device_path_list = DevicePath::get_device_path_list();
-        let mut devices = Vec::new();
 
         // Add device count validation to prevent unbounded growth
         const MAX_DEVICES: usize = 256;
         let device_paths_to_process: Vec<_> =
             device_path_list.into_iter().take(MAX_DEVICES).collect();
 
-        for device_path in device_paths_to_process {
-            match device_path.init() {
-                Ok(amdgpu_dev) => {
-                    // Get initial memory_info to create VramUsage
-                    match amdgpu_dev.memory_info() {
-                        Ok(memory_info) => {
-                            let vram_usage = VramUsage::new(&memory_info);
-                            devices.push(AmdGpuDevice {
-                                device_path: device_path.clone(),
-                                device_handle: amdgpu_dev,
-                                vram_usage: Mutex::new(vram_usage),
-                                static_info: OnceLock::new(),
-                            });
-                        }
-                        Err(e) => {
-                            eprintln!(
-                                "Warning: Failed to get memory info for AMD GPU {}: {e}",
-                                device_path.pci
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    eprintln!(
-                        "Warning: Failed to initialize AMD GPU {}: {e}",
-                        device_path.pci
-                    );
-                }
-            }
-        }
+        let devices = for_each_card(
+            device_paths_to_process,
+            |device_path| device_path.pci.to_string(),
+            Self::open_card,
+        );
 
         Self {
             devices,
             rocm_version: OnceLock::new(),
         }
+    }
+
+    /// Open one card. `None`, with a warning, when that is not possible.
+    fn open_card(device_path: DevicePath) -> Option<AmdGpuDevice> {
+        let pci = device_path.pci;
+        // `init` panics when it cannot open the render node, for example in a
+        // container that was given only some of them.
+        if let Err(e) = open_read_write(&device_path.render) {
+            eprintln!(
+                "Warning: Skipping AMD GPU {pci}: cannot open {}: {e}",
+                device_path.render.display()
+            );
+            return None;
+        }
+        let device_handle = device_path
+            .init()
+            .inspect_err(|e| eprintln!("Warning: Failed to initialize AMD GPU {pci}: {e}"))
+            .ok()?;
+        // Initial memory_info to create VramUsage
+        let memory_info = device_handle
+            .memory_info()
+            .inspect_err(|e| {
+                eprintln!("Warning: Failed to get memory info for AMD GPU {pci}: {e}");
+            })
+            .ok()?;
+        Some(AmdGpuDevice {
+            device_path,
+            device_handle,
+            vram_usage: Mutex::new(VramUsage::new(&memory_info)),
+            static_info: OnceLock::new(),
+        })
     }
 
     /// Get cached ROCm version, initializing if needed

@@ -12,9 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+
+use crate::common::config::INTERVAL_SECS_RANGE;
+use crate::common::config_file::Settings;
+use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
 
 use crate::common::paths;
 
@@ -116,17 +121,25 @@ pub enum Commands {
 
 #[derive(Parser, Clone)]
 pub struct ApiArgs {
+    /// The IPv4 or IPv6 address to listen on for the API server.
+    ///
+    /// `127.0.0.1` or `::1` accepts connections from this host only,
+    /// `0.0.0.0` on every IPv4 interface, and `::` on every IPv6
+    /// interface. When omitted, value is taken from the config file, the
+    /// `ALL_SMI_API_BIND` env var, or the compiled default (0.0.0.0).
+    #[arg(long, value_name = "ADDR")]
+    pub bind: Option<IpAddr>,
     /// The port to listen on for the API server. Use 0 to disable TCP listener.
     ///
     /// When omitted, value is taken from the config file, the
     /// `ALL_SMI_API_PORT` env var, or the compiled default (9090).
     #[arg(short, long)]
     pub port: Option<u16>,
-    /// The interval in seconds at which to update the GPU information.
+    /// The interval in seconds at which to update the GPU information (1 to 3600).
     ///
     /// When omitted, value is taken from the config file, the
     /// `ALL_SMI_API_INTERVAL_SECS` env var, or the compiled default (3).
-    #[arg(short, long)]
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Include the process list in the API output.
     ///
@@ -137,19 +150,89 @@ pub struct ApiArgs {
     /// turning off a value enabled by the config file.
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     pub processes: Option<bool>,
+    /// Which processes to export when the process list is on.
+    ///
+    /// `gpu` exports processes that use an accelerator. `all` also
+    /// exports every other process on the host, with its user and
+    /// command line, on NVIDIA, Jetson, Tenstorrent, and Windows AMD
+    /// and Intel hosts. When omitted, value is taken from the config
+    /// file, the `ALL_SMI_API_PROCESS_SCOPE` env var, or the compiled
+    /// default (gpu).
+    #[arg(long, value_enum)]
+    pub process_scope: Option<ProcessScope>,
+    /// How much of each process's command line to export.
+    ///
+    /// `full` exports the command line, `argv0` only the text up to the
+    /// first whitespace, `omit` an empty string. When omitted, value is
+    /// taken from the config file, the `ALL_SMI_API_PROCESS_COMMAND`
+    /// env var, or the compiled default (full).
+    #[arg(long, value_enum)]
+    pub process_command: Option<CommandPolicy>,
     /// Unix domain socket path for local IPC (Unix only).
-    /// When specified without a value, uses platform default:
-    /// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
-    /// - macOS: /tmp/all-smi.sock
+    ///
+    /// Without a value, uses `all-smi.sock` in the first usable of: the
+    /// systemd `$RUNTIME_DIRECTORY`; `/var/run` as root;
+    /// `$XDG_RUNTIME_DIR`; and `all-smi-<uid>` in the temporary
+    /// directory, which only the user can access. The log names the path.
     #[cfg(unix)]
     #[arg(short, long, num_args = 0..=1, default_missing_value = "")]
     pub socket: Option<String>,
 }
 
+impl ApiArgs {
+    /// No option given, for call sites without a command line: the
+    /// `default_mode` redispatch in `main.rs` and the Windows service host.
+    pub fn empty() -> Self {
+        Self {
+            bind: None,
+            port: None,
+            interval: None,
+            processes: None,
+            process_scope: None,
+            process_command: None,
+            #[cfg(unix)]
+            socket: None,
+        }
+    }
+
+    /// Fill every option the command line left out from the merged config
+    /// file and environment, so an explicit option wins over both.
+    pub fn merge_settings(&mut self, settings: &Settings) {
+        let api = &settings.api;
+        self.bind.get_or_insert(api.bind);
+        self.port.get_or_insert(api.port);
+        self.interval.get_or_insert(api.interval_secs);
+        // `Some(false)` is an explicit `--processes=false` and stays.
+        self.processes.get_or_insert(api.processes);
+        self.process_scope.get_or_insert(api.process_scope);
+        self.process_command.get_or_insert(api.process_command);
+        #[cfg(unix)]
+        if self.socket.is_none() {
+            use crate::common::config_file::SocketSetting;
+            self.socket = match &api.socket {
+                SocketSetting::Unset | SocketSetting::Bool(false) => None,
+                SocketSetting::Bool(true) => Some(String::new()),
+                SocketSetting::Path(p) => Some(p.clone()),
+            };
+        }
+    }
+
+    /// The process settings these arguments resolve to. Options left unset
+    /// take the compiled default, so callers merge the config file and the
+    /// environment first.
+    pub fn process_policy(&self) -> ProcessPolicy {
+        ProcessPolicy {
+            enabled: self.processes.unwrap_or(false),
+            scope: self.process_scope.unwrap_or_default(),
+            command: self.process_command.unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Parser, Clone)]
 pub struct LocalArgs {
-    /// The interval in seconds at which to update the GPU information.
-    #[arg(short, long)]
+    /// The interval in seconds at which to update the GPU information (1 to 3600).
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Hide storage rows in the TUI while continuing to collect storage data.
     #[arg(long)]
@@ -177,8 +260,8 @@ pub struct ViewArgs {
     /// A file containing a list of host addresses to connect to for remote monitoring.
     #[arg(long)]
     pub hostfile: Option<String>,
-    /// The interval in seconds at which to update the GPU information. If not specified, uses adaptive interval based on node count.
-    #[arg(short, long)]
+    /// The interval in seconds at which to update the GPU information (1 to 3600). If not specified, uses adaptive interval based on node count.
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Hide storage rows in the TUI while continuing to collect storage data.
     #[arg(long)]
@@ -244,12 +327,13 @@ pub struct ViewArgs {
     pub ssh_config: Option<PathBuf>,
 
     /// Host-key policy: `yes` (default, refuse unknown), `accept-new`
-    /// (TOFU), `no` (accept any — TUI warning shown).
+    /// (TOFU), `no` (accept any key without verification).
     #[arg(long = "ssh-strict-host-key", default_value = "yes")]
     pub ssh_strict_host_key: String,
 
-    /// Per-target SSH connect timeout in seconds. Remote commands have a
-    /// separate fixed 15-second execution timeout.
+    /// Per-target limit in seconds for the TCP connect, SSH handshake, and
+    /// authentication together. Remote commands have a separate fixed
+    /// 15-second execution timeout.
     #[arg(long = "ssh-timeout-secs", default_value_t = 10)]
     pub ssh_timeout_secs: u64,
 
@@ -527,7 +611,8 @@ pub struct RecordArgs {
     pub max_size: String,
 
     /// Maximum number of rotated segments to keep (including the active
-    /// one). Oldest segment is evicted when the limit is reached.
+    /// one). Oldest segment is evicted when the limit is reached. With 1,
+    /// the active file starts over at each rollover.
     #[arg(long, default_value_t = 10)]
     pub max_files: u32,
 
@@ -622,9 +707,9 @@ pub struct DoctorArgs {
 /// Configuration file:
 ///   Optional TOML file. Precedence: CLI flags > env vars > config file > built-in defaults.
 ///   Active path (this platform):
-///     <resolved-path>   (active | not found)
+///     <resolved-path>   (active | not found | ignored: <reason>)
 ///   Also searched:
-///     <other-candidate>   (active | not found)
+///     <other-candidate>   (active | not found | ignored: <reason>)
 ///   Inspect:  all-smi config path   Init:  all-smi config init   Print merged:  all-smi config print
 ///   Override path with --config <PATH>.
 /// ```
@@ -637,12 +722,12 @@ pub struct DoctorArgs {
 /// candidate.
 pub fn config_help_block() -> String {
     let resolved = paths::active_config_path();
-    let line = paths::format_path_with_existence(resolved.as_deref());
+    let line = paths::format_discovered_path(resolved.as_deref());
 
     let others: String = paths::candidate_config_paths()
         .iter()
         .filter(|p| Some(p.as_path()) != resolved.as_deref())
-        .map(|p| format!("\n    {}", paths::format_path_with_existence(Some(p))))
+        .map(|p| format!("\n    {}", paths::format_discovered_path(Some(p))))
         .collect();
     let also = if others.is_empty() {
         String::new()
@@ -705,6 +790,24 @@ mod tests {
             panic!("expected view command");
         };
         assert!(view.hide_storage);
+    }
+
+    /// Issue #572: an interval the collection loop cannot keep is a usage
+    /// error, not a busy loop or a monitor that never updates.
+    #[test]
+    fn an_interval_outside_the_range_is_a_usage_error() {
+        for mode in ["api", "local", "view"] {
+            for bad in ["0", "3601", "18446744073709551615"] {
+                let err = Cli::try_parse_from(["all-smi", mode, "--interval", bad])
+                    .err()
+                    .unwrap_or_else(|| panic!("{mode} --interval {bad} must be refused"));
+                assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+                assert_eq!(err.exit_code(), 2);
+            }
+            for good in ["1", "3600"] {
+                assert!(Cli::try_parse_from(["all-smi", mode, "--interval", good]).is_ok());
+            }
+        }
     }
 
     #[test]
@@ -946,7 +1049,13 @@ mod tests {
                 .collect()
         };
 
-        for expected in ["user", "service-user", "now", "force"] {
+        for expected in [
+            "user",
+            "service-user",
+            "now",
+            "force",
+            "allow-untrusted-path",
+        ] {
             assert!(
                 flags("install").iter().any(|f| f == expected),
                 "`service install` must accept --{expected}, got: {:?}",

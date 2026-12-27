@@ -51,7 +51,9 @@
 //!   poll is bridged like a missed one whatever the poll interval. Collectors
 //!   report this through
 //!   [`PowerIntegrator::record_absence`] for CPU and chassis power; a GPU
-//!   without a reading is still bridged like a missed poll.
+//!   without a reading is still bridged like a missed poll. The API loop
+//!   applies the same rule to every device of a section that failed
+//!   ([`PowerIntegrator::record_scope_absence`]), GPUs included.
 //! - Either power reading is `NaN`, infinite, or negative: that
 //!   endpoint is replaced with `0.0` before the trapezoidal rule is
 //!   applied. The window therefore contributes `0.5 * p_other * dt`
@@ -69,8 +71,9 @@
 //! - No historical store; Prometheus + the WAL are the memory.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
+
+use super::stable_hash::wal_key_hash;
 
 /// Conversion factor `J → kWh`. One kilowatt-hour is 3 600 000 Joules.
 pub const JOULES_PER_KWH: f64 = 3_600_000.0;
@@ -161,15 +164,12 @@ impl EnergyKey {
 
     /// Stable 64-bit hash of the host label for WAL records.
     ///
-    /// Uses the standard library's default hasher. The WAL only needs
-    /// *stability within a single binary build*: we replay records into
-    /// a map keyed on the same hash at startup and match them against
-    /// the live counter keys computed the same way. That is enough for
-    /// Prometheus counter continuity across restarts.
+    /// SipHash-1-3 with a zero key over the host's UTF-8 bytes and a
+    /// `0xFF` byte. The algorithm is pinned in-tree
+    /// (`metrics::stable_hash`) because the WAL outlives the binary: a
+    /// build that hashed differently could not find the recorded totals.
     pub fn host_hash(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.host.hash(&mut hasher);
-        hasher.finish()
+        wal_key_hash(&[&self.host])
     }
 
     /// Stable 64-bit hash of the `(scope, device)` pair for WAL records.
@@ -177,11 +177,11 @@ impl EnergyKey {
     /// The scope is included so `chassis` and `cpu` records for the
     /// same host do not collide with each other or with any hypothetical
     /// GPU whose UUID happens to hash to zero.
+    ///
+    /// The pinned algorithm of [`Self::host_hash`], over the scope name and
+    /// the device, each followed by a `0xFF` byte.
     pub fn device_hash(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.scope.as_str().hash(&mut hasher);
-        self.device.hash(&mut hasher);
-        hasher.finish()
+        wal_key_hash(&[self.scope.as_str(), &self.device])
     }
 }
 
@@ -199,6 +199,8 @@ impl EnergyKey {
 #[derive(Clone, Copy, Debug)]
 struct DeviceState {
     last_sample: Option<Sample>,
+    /// Last poll that included the device, with or without a reading.
+    last_seen: Option<Instant>,
     /// First poll without a reading since `last_sample`.
     absent_since: Option<Instant>,
     /// Polls have gone without a reading for longer than the gap threshold
@@ -211,6 +213,14 @@ struct DeviceState {
     wal_pending_joules: f64,
 }
 
+impl DeviceState {
+    fn note_absence(&mut self, t: Instant, gap_interpolate: Duration) {
+        self.last_seen = Some(t);
+        let since = *self.absent_since.get_or_insert(t);
+        self.unread |= t.saturating_duration_since(since) > gap_interpolate;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     t: Instant,
@@ -221,6 +231,7 @@ impl Default for DeviceState {
     fn default() -> Self {
         Self {
             last_sample: None,
+            last_seen: None,
             absent_since: None,
             unread: false,
             session_joules: 0.0,
@@ -238,9 +249,17 @@ impl Default for DeviceState {
 /// `HashMap` without bound, which in turn inflates the Prometheus
 /// exporter and eats RSS until OOM. 10 000 entries covers a realistic
 /// cluster ceiling (1 000 hosts × ~10 devices each) with room to spare,
-/// and additional unique keys beyond that are silently dropped rather
-/// than allowed to accumulate.
+/// and additional unique keys beyond that are dropped, with one warning,
+/// rather than allowed to accumulate. [`PowerIntegrator::evict_idle`] makes
+/// room again.
 pub const MAX_DEVICES: usize = 10_000;
+
+/// Entries idle for this long may be evicted.
+pub const IDLE_EVICT_AFTER: Duration = Duration::from_secs(3600);
+
+/// Eviction runs only at or above this many entries. Below it, a host that
+/// is down for maintenance keeps its totals however long it is away.
+pub const EVICT_PRESSURE: usize = MAX_DEVICES / 2;
 
 /// Trapezoidal energy integrator.
 ///
@@ -252,6 +271,14 @@ pub struct PowerIntegrator {
     /// Gap threshold above which we switch from trapezoidal to
     /// hold-last integration.
     gap_interpolate: Duration,
+    /// A device was refused at [`MAX_DEVICES`], and the map has been full
+    /// since.
+    cap_reached: bool,
+    /// When that was last logged. Steady churn can reach the cap again right
+    /// after every eviction.
+    cap_warned_at: Option<Instant>,
+    /// The last warning has not been shown yet, see [`Self::take_cap_notice`].
+    cap_notice: bool,
 }
 
 impl Default for PowerIntegrator {
@@ -265,7 +292,64 @@ impl PowerIntegrator {
         Self {
             devices: HashMap::new(),
             gap_interpolate,
+            cap_reached: false,
+            cap_warned_at: None,
+            cap_notice: false,
         }
+    }
+
+    /// Whether devices were refused at [`MAX_DEVICES`] since the last call,
+    /// at most once per logged warning. The TUI has no log output, so it
+    /// shows a notification instead.
+    pub(crate) fn take_cap_notice(&mut self) -> bool {
+        std::mem::take(&mut self.cap_notice)
+    }
+
+    /// Note that a device was polled at `t`, so that it does not count as
+    /// idle. Does not touch the energy totals or how a gap is charged.
+    pub(crate) fn note_seen(&mut self, key: &EnergyKey, t: Instant) {
+        if let Some(state) = self.devices.get_mut(key) {
+            state.last_seen = Some(t);
+        }
+    }
+
+    /// Whether `key` has an entry or there is room for one.
+    pub fn can_track(&self, key: &EnergyKey) -> bool {
+        self.devices.len() < MAX_DEVICES || self.devices.contains_key(key)
+    }
+
+    /// Remove the entries that have not been seen for [`IDLE_EVICT_AFTER`],
+    /// if there are at least [`EVICT_PRESSURE`] entries. Returns the number
+    /// removed.
+    ///
+    /// `park` receives the key and the lifetime total of each candidate and
+    /// returns whether it took the total. An entry it refuses is kept. With
+    /// `only_flushed`, so is an entry with energy that is not in the WAL yet.
+    pub fn evict_idle(
+        &mut self,
+        now: Instant,
+        only_flushed: bool,
+        mut park: impl FnMut(&EnergyKey, f64) -> bool,
+    ) -> usize {
+        let before = self.devices.len();
+        if before < EVICT_PRESSURE {
+            return 0;
+        }
+        self.devices.retain(|key, state| {
+            let idle = state
+                .last_seen
+                .is_some_and(|seen| now.saturating_duration_since(seen) >= IDLE_EVICT_AFTER);
+            let pending = only_flushed && state.wal_pending_joules > 0.0;
+            !idle || pending || !park(key, state.lifetime_joules)
+        });
+        if self.devices.len() < MAX_DEVICES {
+            self.cap_reached = false;
+        }
+        let evicted = before - self.devices.len();
+        if evicted > 0 {
+            tracing::debug!("energy: evicted {evicted} idle devices of {before}");
+        }
+        evicted
     }
 
     /// Feed a single `(t, watts)` sample for a device.
@@ -278,19 +362,29 @@ impl PowerIntegrator {
     ///
     /// If the integrator is already tracking [`MAX_DEVICES`] distinct
     /// keys and the incoming sample is for a new key, the sample is
-    /// silently dropped (returns 0.0) to protect against unbounded
-    /// memory growth from hostname/UUID churn.
+    /// dropped (returns 0.0) to protect against unbounded memory growth
+    /// from hostname/UUID churn. That is logged once until
+    /// [`Self::evict_idle`] has made room, and at most once an hour.
     pub fn record_sample(&mut self, key: EnergyKey, t: Instant, watts: f64) -> f64 {
         let gap = self.gap_interpolate;
-        if self.devices.len() >= MAX_DEVICES && !self.devices.contains_key(&key) {
+        if !self.can_track(&key) {
             // Cardinality cap: refuse to open a new bucket. Existing
-            // buckets keep accumulating normally; a later bounded-rate
-            // key eviction policy can be layered in via the WAL replay
-            // compaction, but for now a hard ceiling is the only
-            // protection we need against UUID-churn attacks.
+            // buckets keep accumulating normally.
+            let recent = self
+                .cap_warned_at
+                .is_some_and(|at| t.saturating_duration_since(at) < IDLE_EVICT_AFTER);
+            if !std::mem::replace(&mut self.cap_reached, true) && !recent {
+                self.cap_warned_at = Some(t);
+                self.cap_notice = true;
+                tracing::warn!(
+                    "energy: tracking {MAX_DEVICES} devices, the maximum; devices that appear \
+                     now are not accounted until idle ones are evicted"
+                );
+            }
             return 0.0;
         }
         let state = self.devices.entry(key).or_default();
+        state.last_seen = Some(t);
 
         // Filter invalid readings up front — a NaN / negative sample
         // still advances the clock (so the *next* sample gets a sane
@@ -359,8 +453,18 @@ impl PowerIntegrator {
     /// would discard two whole intervals for a single failed read.
     pub fn record_absence(&mut self, key: &EnergyKey, t: Instant) {
         if let Some(state) = self.devices.get_mut(key) {
-            let since = *state.absent_since.get_or_insert(t);
-            state.unread |= t.saturating_duration_since(since) > self.gap_interpolate;
+            state.note_absence(t, self.gap_interpolate);
+        }
+    }
+
+    /// [`Self::record_absence`] for every device of `scope`: the poll that
+    /// reads them returned nothing at all, for example because the driver
+    /// hangs (issue #572). They are neither charged for the outage nor idle.
+    pub fn record_scope_absence(&mut self, scope: EnergyScope, t: Instant) {
+        for (key, state) in &mut self.devices {
+            if key.scope == scope {
+                state.note_absence(t, self.gap_interpolate);
+            }
         }
     }
 
@@ -409,12 +513,12 @@ impl PowerIntegrator {
     ///
     /// Respects the [`MAX_DEVICES`] cardinality cap: once the map
     /// already contains that many keys, additional seeds for *new*
-    /// keys are silently dropped.
+    /// keys are dropped. Check [`Self::can_track`] first to keep the total.
     pub fn seed_lifetime(&mut self, key: EnergyKey, joules: f64) {
         if !joules.is_finite() || joules <= 0.0 {
             return;
         }
-        if self.devices.len() >= MAX_DEVICES && !self.devices.contains_key(&key) {
+        if !self.can_track(&key) {
             return;
         }
         let state = self.devices.entry(key).or_default();
@@ -442,7 +546,9 @@ impl PowerIntegrator {
     /// them and do not change.
     pub(crate) fn restore_wal_deltas(&mut self, deltas: Vec<(EnergyKey, f64)>) {
         for (key, joules) in deltas {
-            // Devices are never removed, so a drained key is still there.
+            // While a flush task runs, only it evicts, and only after it has
+            // put back what a cycle drained and could not write. So a drained
+            // key is still there.
             if let Some(state) = self.devices.get_mut(&key) {
                 state.wal_pending_joules += joules;
             }
@@ -964,5 +1070,128 @@ mod tests {
         let existing = EnergyKey::gpu("host", "uuid-0");
         integ.record_sample(existing.clone(), origin + Duration::from_secs(1), 100.0);
         assert!(integ.has_samples(&existing));
+    }
+
+    /// An integrator with `count` devices, all last seen at `t`.
+    fn filled(count: usize, t: Instant) -> PowerIntegrator {
+        let mut integ = PowerIntegrator::default();
+        for i in 0..count {
+            integ.record_sample(EnergyKey::gpu("host", format!("uuid-{i}")), t, 100.0);
+        }
+        integ
+    }
+
+    #[test]
+    fn idle_entries_are_evicted_under_pressure_and_fresh_ones_kept() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE, t0);
+        for i in 0..EVICT_PRESSURE {
+            integ.seed_lifetime(EnergyKey::gpu("host", format!("uuid-{i}")), i as f64);
+        }
+        let later = t0 + IDLE_EVICT_AFTER;
+        let fresh = EnergyKey::gpu("host", "uuid-0");
+        integ.record_sample(fresh.clone(), later, 100.0);
+
+        let mut parked = HashMap::new();
+        let evicted = integ.evict_idle(later, false, |key, joules| {
+            parked.insert(key.clone(), joules);
+            true
+        });
+
+        assert_eq!(evicted, EVICT_PRESSURE - 1);
+        assert_eq!(integ.devices.len(), 1);
+        assert!(integ.has_samples(&fresh));
+        assert_eq!(parked.len(), EVICT_PRESSURE - 1);
+        for i in 1..EVICT_PRESSURE {
+            let key = EnergyKey::gpu("host", format!("uuid-{i}"));
+            assert_eq!(parked.get(&key), Some(&(i as f64)));
+        }
+    }
+
+    #[test]
+    fn nothing_is_evicted_below_the_pressure_threshold() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE - 1, t0);
+        let evicted = integ.evict_idle(t0 + 2 * IDLE_EVICT_AFTER, false, |_, _| true);
+        assert_eq!(evicted, 0);
+        assert_eq!(integ.devices.len(), EVICT_PRESSURE - 1);
+    }
+
+    #[test]
+    fn a_device_polled_without_a_reading_is_not_idle() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE, t0);
+        let present = EnergyKey::gpu("host", "uuid-7");
+        integ.record_absence(&present, t0 + IDLE_EVICT_AFTER);
+        integ.evict_idle(t0 + IDLE_EVICT_AFTER, false, |_, _| true);
+        assert_eq!(integ.devices.len(), 1);
+        assert!(integ.has_samples(&present));
+    }
+
+    #[test]
+    fn a_device_noted_as_seen_is_not_idle_and_keeps_its_gap_rule() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE, t0);
+        let present = EnergyKey::gpu("host", "uuid-7");
+        integ.note_seen(&present, t0 + IDLE_EVICT_AFTER);
+        integ.evict_idle(t0 + IDLE_EVICT_AFTER, false, |_, _| true);
+        assert_eq!(integ.devices.len(), 1);
+        // The last reading is held across the gap, as without the note.
+        let delta = integ.record_sample(present, t0 + IDLE_EVICT_AFTER, 100.0);
+        assert_eq!(delta, 100.0 * IDLE_EVICT_AFTER.as_secs_f64());
+    }
+
+    #[test]
+    fn a_scope_without_an_answer_is_neither_idle_nor_charged() {
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut integ = PowerIntegrator::default();
+        let (gpu, cpu) = (EnergyKey::gpu("host", "uuid"), EnergyKey::cpu("host"));
+        integ.record_sample(gpu.clone(), t0, 100.0);
+        integ.record_sample(cpu.clone(), t0, 100.0);
+        for t in [t0 + second, t0 + 20 * second] {
+            integ.record_scope_absence(EnergyScope::Gpu, t);
+        }
+        let back = t0 + 21 * second;
+        assert_eq!(integ.record_sample(gpu.clone(), back, 100.0), 0.0);
+        // The other scope keeps the ordinary gap rule.
+        assert_eq!(integ.record_sample(cpu, back, 100.0), 2_100.0);
+
+        // One missed answer is bridged like a missed poll.
+        integ.record_scope_absence(EnergyScope::Gpu, back + second);
+        assert_eq!(integ.record_sample(gpu, back + 2 * second, 100.0), 200.0);
+    }
+
+    #[test]
+    fn a_new_device_is_accounted_after_idle_ones_are_evicted() {
+        let t0 = Instant::now();
+        let mut integ = filled(MAX_DEVICES, t0);
+        let later = t0 + IDLE_EVICT_AFTER;
+        let new = EnergyKey::gpu("host", "uuid-new");
+        assert!(!integ.can_track(&new));
+        integ.record_sample(new.clone(), later, 100.0);
+        assert!(!integ.has_samples(&new));
+
+        assert_eq!(integ.evict_idle(later, false, |_, _| true), MAX_DEVICES);
+        assert!(integ.can_track(&new));
+        integ.record_sample(new.clone(), later, 100.0);
+        let delta = integ.record_sample(new, later + Duration::from_secs(1), 100.0);
+        assert_eq!(delta, 100.0);
+    }
+
+    #[test]
+    fn an_entry_with_pending_joules_or_a_refused_park_is_kept() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE, t0);
+        let pending = EnergyKey::gpu("host", "uuid-1");
+        integ.record_sample(pending.clone(), t0 + Duration::from_secs(1), 100.0);
+        let refused = EnergyKey::gpu("host", "uuid-2");
+
+        let later = t0 + 2 * IDLE_EVICT_AFTER;
+        let evicted = integ.evict_idle(later, true, |key, _| *key != refused);
+        assert_eq!(evicted, EVICT_PRESSURE - 2);
+        assert!(integ.has_samples(&pending));
+        assert!(integ.has_samples(&refused));
+        assert_eq!(integ.drain_wal_deltas(), vec![(pending, 100.0)]);
     }
 }

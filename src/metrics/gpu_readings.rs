@@ -114,6 +114,12 @@ pub fn fill_chassis_power(chassis: &mut ChassisInfo, total_gpu_watts: f64) {
     }
 }
 
+/// Whether no row has a total power. While the GPUs give no answer, that
+/// includes every chassis whose total [`fill_chassis_power`] would supply.
+pub fn no_chassis_power(chassis: &[ChassisInfo]) -> bool {
+    chassis.iter().all(|row| row.total_power_watts.is_none())
+}
+
 /// Mean power in watts across the GPUs that reported a power reading, or
 /// `None` when none did.
 ///

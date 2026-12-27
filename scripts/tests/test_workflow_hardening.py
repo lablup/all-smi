@@ -1,5 +1,6 @@
 """The structural checker passes on this repository and fails on each fixture."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -67,3 +68,17 @@ def test_signed_targets_match_the_build_matrix() -> None:
         t: a for t, a in built.items() if t.endswith("-pc-windows-msvc")
     }
     assert release["jobs"]["sign-macos"]["env"]["ASSET"] == f"{built['aarch64-apple-darwin']}.zip"
+
+
+def test_release_builds_of_the_amd_plugin_unwind() -> None:
+    """The crate refuses to compile with the release profile's panic = "abort"."""
+    builds = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+            for step in job.get("steps") or []:
+                env = (step.get("env") or {}).get("CARGO_PROFILE_RELEASE_PANIC")
+                for line in (step.get("run") or "").splitlines():
+                    if re.search(r"\bcargo build\b.*--release\b.*all-smi-amd-plugin", line):
+                        unwinds = env == "unwind" or "CARGO_PROFILE_RELEASE_PANIC=unwind " in line
+                        builds.append((path.name, unwinds))
+    assert sorted(builds) == [("ci.yml", True), ("release.yml", True)]

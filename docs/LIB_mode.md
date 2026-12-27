@@ -84,13 +84,16 @@ all-smi = { version = "0.31", default-features = false }
 all-smi = { version = "0.31", default-features = false, features = ["cli"] }
 ```
 
-To activate AMD monitoring, deploy a companion from the same all-smi version in one of these locations, in order: the absolute path named by `ALL_SMI_AMD_PLUGIN`, beside the current executable, `../lib/all-smi` relative to the executable, `/usr/local/lib/all-smi`, or `/usr/lib/all-smi`. The override must be absolute. The loader canonicalizes candidates and refuses a plugin file or ancestor directory that is world-writable; it never searches the current working directory or passes an unqualified name to `dlopen`. A missing native dependency, missing entry point, ABI mismatch, or wire-format mismatch yields an empty AMD reader and a precise `all-smi doctor --only amd` message.
+To activate AMD monitoring, deploy a companion from the same all-smi version in one of these locations, in order: the absolute path named by `ALL_SMI_AMD_PLUGIN`, beside the current executable, `../lib/all-smi` relative to the executable, `/usr/local/lib/all-smi`, or `/usr/lib/all-smi`. The override must be absolute. The loader canonicalizes candidates and refuses a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0, except that a copy installed with the program may be controlled by whoever can already replace the program ([details](installation.md#amd-companion-library-location)); it never searches the current working directory or passes an unqualified name to `dlopen`. A missing native dependency, missing entry point, ABI mismatch, or wire-format mismatch yields an empty AMD reader and a precise `all-smi doctor --only amd` message.
 
 The repository workspace builds both artifacts with:
 
 ```bash
-cargo build --release -p all-smi -p all-smi-amd-plugin
+cargo build --release -p all-smi
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin
 ```
+
+The two builds are separate because the companion has to unwind on a panic. The release profile sets `panic = "abort"`, which disables the `catch_unwind` guards that keep a panic in the AMD driver library from ending the process, and Cargo has no per-package panic setting. A release build of the companion without `CARGO_PROFILE_RELEASE_PANIC=unwind` therefore stops with an error, and so does `cargo build --release --workspace`.
 
 Copy `target/release/liball_smi_amd.so` beside the embedding executable or into one of the fixed library directories above. Release archives, Homebrew, and Debian/PPA packages already do this. `cargo install all-smi` cannot install a `cdylib`, so it intentionally degrades without Linux AMD support unless you install the companion separately.
 

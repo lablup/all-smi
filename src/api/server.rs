@@ -13,118 +13,105 @@
 // limitations under the License.
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use axum::serve::Listener;
-use axum::{Router, routing::get};
-use std::fmt::Debug;
+use axum::{Router, middleware, routing::get};
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnFailure, TraceLayer};
+use tracing::Level;
+use tracing::subscriber::NoSubscriber;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::api::latch::Latch;
-use crate::api::shutdown::{mark_serving, serve_until, shutdown_signal};
-
-#[cfg(unix)]
-use std::path::PathBuf;
-#[cfg(unix)]
-use tokio::net::UnixListener;
-
 use crate::api::FrameBus;
-use crate::api::collection_loop::run_collection_loop;
+use crate::api::admission::{Admission, admit};
+use crate::api::collection_health::CollectionHealth;
+use crate::api::collection_loop::{
+    run_collection_loop, section_timeout, supervise_collection_loop,
+};
+use crate::api::file_log;
 use crate::api::handlers::events::events_handler;
 use crate::api::handlers::snapshot::snapshot_handler;
 use crate::api::handlers::{SharedState, metrics_handler, ready_handler};
+use crate::api::listen::{self, Bound, ConnLimits, Endpoints};
 use crate::api::server_state::ApiState;
+use crate::api::shutdown::{request_fatal_shutdown, shutdown_signal};
 use crate::app_state::AppState;
 use crate::cli::ApiArgs;
-use crate::common::config_file::Settings;
+use crate::common::config_file::{Settings, UnreadableFile};
+use crate::common::secure_write::create_trusted_dir;
 
-/// Get the default Unix domain socket path for the current platform.
-/// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
-/// - macOS: /tmp/all-smi.sock
-#[cfg(unix)]
-fn get_default_socket_path() -> PathBuf {
-    #[cfg(target_os = "linux")]
-    {
-        let var_run_path = PathBuf::from("/var/run/all-smi.sock");
-        // Check if we can write to /var/run
-        if let Ok(metadata) = std::fs::metadata("/var/run")
-            && metadata.is_dir()
-        {
-            // Try to create a test file to check write permission
-            let test_path = PathBuf::from("/var/run/.all-smi-test");
-            if std::fs::write(&test_path, b"").is_ok() {
-                let _ = std::fs::remove_file(&test_path);
-                return var_run_path;
-            }
+/// Log to daily files in `ALL_SMI_LOG_DIR` when that is set and usable, and
+/// to standard output otherwise.
+fn init_logging() {
+    // A host may have installed a subscriber already. The Windows service
+    // host does, because stdout is void under the Service Control Manager
+    // and its logs have to reach a file under %PROGRAMDATA% instead (issue
+    // #311). Do not create a log file next to it that would stay empty.
+    let has_subscriber = tracing::dispatcher::get_default(|current| !current.is::<NoSubscriber>());
+    if !has_subscriber && let Some(dir) = file_log::dir_from_env() {
+        // Root must not write through a directory another user controls.
+        let opened = create_trusted_dir(&dir)
+            .map_err(|e| format!("could not use the log directory {}: {e}", dir.display()))
+            .and_then(|dir| file_log::init(&dir));
+        match opened {
+            Ok(_) => return,
+            Err(e) => eprintln!(
+                "warning: {e} (from {}); logging to standard output instead",
+                file_log::LOG_DIR_ENV
+            ),
         }
-        // Fallback to /tmp
-        PathBuf::from("/tmp/all-smi.sock")
     }
-
-    #[cfg(target_os = "macos")]
-    {
-        PathBuf::from("/tmp/all-smi.sock")
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        PathBuf::from("/tmp/all-smi.sock")
-    }
-}
-
-/// Remove stale socket file if it exists.
-/// This is necessary because Unix sockets leave files on disk that prevent rebinding.
-/// Uses atomic remove to avoid TOCTOU race conditions.
-#[cfg(unix)]
-fn remove_stale_socket(path: &std::path::Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            tracing::info!("Removed stale socket file: {}", path.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // File doesn't exist, that's fine
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Set restrictive permissions (0o600) on the socket file.
-/// This ensures only the owner can connect to the socket.
-#[cfg(unix)]
-fn set_socket_permissions(path: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let permissions = std::fs::Permissions::from_mode(0o600);
-    std::fs::set_permissions(path, permissions)
-}
-
-/// Run the API server with TCP and optionally Unix Domain Socket listeners.
-pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
-    // `try_init` rather than `init`: a host may have installed a
-    // subscriber already, and `init` panics in that case. The Windows
-    // service host does exactly that, because stdout is void under the
-    // Service Control Manager and its logs have to reach a file under
-    // %PROGRAMDATA% instead (issue #311). On every other entry point
-    // nothing has registered a subscriber yet, so this still installs
-    // the stdout layer as before.
+    // `try_init` rather than `init`, which panics when there already is one.
     if tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "all_smi=debug,tower_http=debug".into()),
-        )
+        .with(super::log_filter())
         .with(tracing_subscriber::fmt::layer())
         .try_init()
         .is_err()
     {
         tracing::debug!("a tracing subscriber is already installed; keeping the host's");
     }
+}
+
+/// Run the API server with TCP and optionally Unix Domain Socket listeners.
+///
+/// When it cannot serve at all, because of an unusable security setting or
+/// because no listener could be bound, it returns with the fatal shutdown
+/// latch raised, so that the process exits with a failure status.
+pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
+    init_logging();
 
     println!("Starting API mode...");
+    let limits = ConnLimits::from_env();
+    limits.fit_open_files();
+    // First, so that an unusable token or allowlist stops the server before
+    // anything else happens.
+    let admission = match Admission::load(settings.api.auth_token_file.as_deref()) {
+        Ok(admission) => admission,
+        Err(e) => {
+            listen::report(&e);
+            request_fatal_shutdown();
+            return;
+        }
+    };
+    let endpoints = endpoints(args);
+    if let Some(problem) =
+        unread_restrictions(settings.unreadable_file.as_ref(), &endpoints, &admission)
+    {
+        listen::report(&problem);
+        request_fatal_shutdown();
+        return;
+    }
+    if !admission.requires_token()
+        && std::env::var_os("ALL_SMI_AUTH_TOKEN").is_some_and(|token| !token.is_empty())
+    {
+        tracing::warn!(
+            "ALL_SMI_AUTH_TOKEN is the token that `all-smi view` sends and has no effect here. \
+             Set ALL_SMI_API_AUTH_TOKEN_FILE or ALL_SMI_API_AUTH_TOKEN to require a token."
+        );
+    }
     // Build the state with the merged energy config so the integrator's
     // `gap_interpolate_seconds` honours the TOML value. Without this
     // constructor, later assignments to `energy_config` would not
@@ -142,15 +129,24 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     //
     // Path resolution flows through `resolve_wal_path` (issue #229) so
     // the same precedence rules — operator override → platform cache
-    // dir → in-memory only — apply both here and at the flush task
-    // below.
+    // dir → in-memory only — apply everywhere.
+    //
+    // `wal_to_persist` is the file the flush task below writes. It stays
+    // `None` when another instance holds the WAL lock; this one then only
+    // starts from the recorded totals (issue #568).
+    let mut wal_to_persist = None;
+    let mut wal_lock = None;
     if initial_state.energy_config.wal_enabled {
+        use crate::metrics::energy_wal::LOCK_WAIT;
         match crate::metrics::energy_wal::resolve_wal_path(
             initial_state.energy_config.wal_path.as_deref(),
         ) {
             Some(wal_path) => {
-                initial_state.energy_wal_replay =
-                    crate::metrics::energy_wal::replay_at_startup(wal_path).await;
+                let startup = crate::metrics::energy_wal::start(&wal_path, LOCK_WAIT).await;
+                initial_state.energy_wal_replay = startup.replay;
+                initial_state.energy_wal_persisting = startup.persist;
+                wal_lock = startup.lock;
+                wal_to_persist = startup.persist.then_some(wal_path);
             }
             None => {
                 tracing::warn!(
@@ -166,334 +162,178 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // first tick reports them as it always has.
     crate::api::handlers::refresh_metrics_body(&mut initial_state);
     let state = SharedState::new(RwLock::new(initial_state));
-    let state_clone = state.clone();
     // `args.processes` is now `Option<bool>` so the CLI can force
     // `--processes=false` against a config file that sets it to true.
     // `main.rs` always resolves the option before reaching here; the
     // `unwrap_or(false)` is a defensive fallback so a direct
-    // library-level caller cannot crash by passing `None` through.
-    let processes = args.processes.unwrap_or(false);
+    // library-level caller cannot crash by passing `None` through. The
+    // scope and command options resolve the same way.
+    let process_policy = args.process_policy();
     // args.interval was resolved against settings in main.rs; fall back
     // defensively to 3 (compiled default) when the caller somehow
     // passed `None`.
-    let interval = args.interval.unwrap_or(3);
+    let interval = Duration::from_secs(args.interval.unwrap_or(3));
 
-    // Spawn the WAL flush task if enabled. The returned handle owns a
-    // oneshot sender used by the Ctrl+C / SIGTERM path so the task can
+    // Spawn the WAL flush task if this instance persists. The returned
+    // handle owns a oneshot sender used by the Ctrl+C / SIGTERM path so the task can
     // perform a final `flush_and_fsync` before the process exits
     // (issue #191).
-    let wal_flush_handle = {
-        let state = state.clone();
-        let state_read = state.read().await;
-        let cfg = state_read.energy_config.clone();
-        drop(state_read);
-        if cfg.wal_enabled {
-            match crate::metrics::energy_wal::resolve_wal_path(cfg.wal_path.as_deref()) {
-                Some(path) => Some(crate::metrics::energy_wal::spawn_wal_flush_task(
-                    state,
-                    path,
-                    crate::metrics::energy_wal::DEFAULT_FLUSH_INTERVAL,
-                )),
-                None => {
-                    tracing::warn!(
-                        "energy WAL: no cache directory available in environment; \
-                         skipping flush task (counters remain in-memory only)"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
+    let wal_flush_handle = wal_to_persist.map(|path| {
+        crate::metrics::energy_wal::spawn_wal_flush_task(
+            state.clone(),
+            path,
+            crate::metrics::energy_wal::DEFAULT_FLUSH_INTERVAL,
+        )
+    });
+
+    match listen::bind(endpoints).await {
+        Some(bound) => {
+            bound.warn_about_exposure(admission.requires_token());
+            // The collectors start after the listeners are bound: binding the
+            // Unix socket changes the umask of the process for a moment.
+
+            // Publish one frame per collection cycle onto a shared broadcast
+            // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
+            // handlers subscribe to this bus so they never need to run their
+            // own reader loop: see `api::frame_bus` and `api::collection_loop`.
+            let bus = FrameBus::new(interval, process_policy);
+
+            // Spawn the background collection task. It owns the reader factories
+            // and is the only place that calls them on the live server. The
+            // supervisor shuts the server down should the task ever end, so that it
+            // does not keep answering without collecting (issue #572).
+            let section_timeout = section_timeout(interval);
+            let health = Arc::new(CollectionHealth::new(
+                interval,
+                section_timeout,
+                process_policy.enabled,
+            ));
+            let collection = tokio::spawn(run_collection_loop(
+                state.clone(),
+                bus.clone(),
+                health.clone(),
+                interval,
+                section_timeout,
+                process_policy,
+            ));
+            tokio::spawn(supervise_collection_loop(
+                collection,
+                health.clone(),
+                request_fatal_shutdown,
+            ));
+            let state = ApiState::new(state, bus, health);
+            serve(bound, state, &admission, limits, shutdown_signal()).await;
         }
-    };
-
-    // Publish one frame per collection cycle onto a shared broadcast
-    // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
-    // handlers subscribe to this bus so they never need to run their
-    // own reader loop — see `api::frame_bus` and `api::collection_loop`.
-    let bus = FrameBus::new(Duration::from_secs(interval));
-
-    // Spawn the background collection task. It owns the reader factories
-    // and is the only place that calls them on the live server.
-    tokio::spawn(run_collection_loop(
-        state_clone.clone(),
-        bus.clone(),
-        interval,
-        processes,
-    ));
-
-    // Compose the router state so each handler extracts only the
-    // sub-state it needs (see `server_state::ApiState`).
-    let api_state = ApiState::new(state, bus);
-
-    // Create the router with shared state.
-    //
-    // `/-/ready` (issue #324) is the readiness gate: 503 until the
-    // collection loop spawned above has written its first cycle into
-    // `AppState`, 200 after. `/metrics` never joins that gate, it answers
-    // 200 throughout and reports the same transition in-band through
-    // `all_smi_up`, so existing scrapers are unaffected.
-    let app = Router::new()
-        .route("/metrics", get(metrics_handler))
-        .route("/-/ready", get(ready_handler))
-        .route("/events", get(events_handler))
-        .route("/snapshot", get(snapshot_handler))
-        .with_state(api_state)
-        .layer(build_cors_layer())
-        .layer(TraceLayer::new_for_http());
-
-    // Determine which listeners to start
-    #[cfg(unix)]
-    {
-        let socket_path = args.socket.as_ref().map(|s| {
-            if s.is_empty() {
-                get_default_socket_path()
-            } else {
-                PathBuf::from(s)
-            }
-        });
-
-        let port = args.port.unwrap_or(9090);
-        match (port, socket_path) {
-            // Both TCP and UDS (port > 0 with socket)
-            (1..=u16::MAX, Some(path)) => {
-                run_dual_listeners(app, port, path).await;
-            }
-            // UDS only (port == 0 with socket)
-            (0, Some(path)) => {
-                run_unix_listener(app, path).await;
-            }
-            // TCP only (port > 0, no socket)
-            (1..=u16::MAX, None) => {
-                run_tcp_listener(app, port).await;
-            }
-            // No listeners - error (port == 0, no socket)
-            (0, None) => {
-                tracing::error!(
-                    "No listeners configured. Use --port or --socket to specify a listener."
-                );
-                eprintln!(
-                    "Error: No listeners configured. Use --port or --socket to specify a listener."
-                );
-            }
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        run_tcp_listener(app, args.port.unwrap_or(9090)).await;
+        // The reasons are reported already.
+        None => request_fatal_shutdown(),
     }
 
     // Signal the WAL flush task to perform a final flush and fsync
     // before we exit, so the last batch of pending Joule deltas is not
     // lost (issue #191). Has to run AFTER the listeners return because
-    // that is the moment Ctrl+C / SIGTERM has propagated through axum.
+    // that is the moment Ctrl+C / SIGTERM has propagated to them.
     // They return at most `DRAIN_LIMIT` after it, even with an `/events`
     // client connected.
     if let Some(handle) = wal_flush_handle {
         handle.shutdown().await;
     }
+    // Only now may another instance write the file.
+    drop(wal_lock);
 }
 
-/// Run only the TCP listener
-async fn run_tcp_listener(app: Router, port: u16) {
-    let listener = match TcpListener::bind(&format!("0.0.0.0:{port}")).await {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::error!("Failed to bind TCP listener on port {port}: {e}");
-            eprintln!("Error: Failed to bind TCP listener on port {port}: {e}");
-            return;
-        }
-    };
-    tracing::info!(
-        "API server listening on {}",
-        listener
-            .local_addr()
-            .unwrap_or_else(|_| "unknown".parse().unwrap())
-    );
-    mark_serving();
-    serve_one("TCP", listener, app, shutdown_signal()).await;
-}
-
-/// Serve one listener until `shutdown`, with a bounded drain.
-async fn serve_one<L>(name: &str, listener: L, app: Router, shutdown: impl Future<Output = ()>)
-where
-    L: Listener,
-    L::Addr: Debug,
-{
-    serve_until(shutdown, |stop| serve(name, listener, app, stop)).await;
-}
-
-/// Serve two listeners until `shutdown`. Both drain, within one limit.
-#[cfg(unix)]
-async fn serve_both(
-    tcp: TcpListener,
-    unix: UnixListener,
-    app: Router,
+/// Serve the API on `bound` until `shutdown`, with `admission` on TCP only:
+/// the mode of the Unix socket is the authentication there.
+async fn serve(
+    bound: Bound,
+    state: ApiState,
+    admission: &Admission,
+    limits: ConnLimits,
     shutdown: impl Future<Output = ()>,
 ) {
-    serve_until(shutdown, |stop| async move {
-        tokio::join!(
-            serve("TCP", tcp, app.clone(), stop.clone()),
-            serve("Unix socket", unix, app, stop),
-        );
-    })
-    .await;
+    // One layer for both routers, because building it can log a warning.
+    let cors = build_cors_layer(admission.requires_token());
+    #[cfg(unix)]
+    let unix_app = router(state.clone(), &Admission::open(), cors.clone());
+    let tcp_app = router(state, admission, cors);
+    bound
+        .serve(
+            tcp_app,
+            #[cfg(unix)]
+            unix_app,
+            limits,
+            shutdown,
+        )
+        .await;
 }
 
-/// Serve `listener` until `stop` is raised and the open requests are done.
-async fn serve<L>(name: &str, listener: L, app: Router, stop: Latch)
-where
-    L: Listener,
-    L::Addr: Debug,
-{
-    let stopped = async move { stop.wait().await };
-    if let Err(e) = axum::serve(listener, app)
-        .with_graceful_shutdown(stopped)
-        .await
-    {
-        tracing::error!("{name} server error: {e}");
+/// The router with the given checks, the same one that [`run_api_mode`] builds
+/// for each of its listeners. Each handler extracts only the sub-state it
+/// needs from `state`.
+///
+/// `/-/ready` (issue #324) is the readiness gate: 200 while the collection
+/// loop completes cycles, 503 before the first one and once they stop.
+/// `/metrics` never joins that gate, it answers 200 throughout and reports the
+/// same verdict in-band through `all_smi_up`, so existing scrapers are
+/// unaffected.
+///
+/// `admission` guards the three endpoints with data. The readiness probe is
+/// exempt, and so are preflight requests, which the outer CORS layer answers.
+pub fn build_router(state: ApiState, admission: &Admission) -> Router {
+    let cors = build_cors_layer(admission.requires_token());
+    router(state, admission, cors)
+}
+
+fn router(state: ApiState, admission: &Admission, cors: CorsLayer) -> Router {
+    Router::new()
+        .route("/metrics", get(metrics_handler))
+        .route("/events", get(events_handler))
+        .route("/snapshot", get(snapshot_handler))
+        .route_layer(middleware::from_fn_with_state(admission.clone(), admit))
+        .route("/-/ready", get(ready_handler))
+        .with_state(state)
+        .layer(cors)
+        // Not at `ERROR`, the default, because a 503 is an expected answer
+        // of `/-/ready` and of `/events` at the subscriber cap. Handlers log
+        // the failures that matter themselves (issue #578).
+        .layer(TraceLayer::new_for_http().on_failure(DefaultOnFailure::new().level(Level::DEBUG)))
+}
+
+/// The listeners that `args` ask for.
+fn endpoints(args: &ApiArgs) -> Endpoints {
+    let port = args.port.unwrap_or(9090);
+    let bind = args.bind.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    Endpoints {
+        // Without Unix sockets there is nothing to serve instead, so port 0
+        // means a port that the system chooses.
+        tcp: (port > 0 || cfg!(not(unix))).then(|| SocketAddr::new(bind, port)),
+        #[cfg(unix)]
+        socket: args.socket.clone(),
     }
 }
 
-/// Run only the Unix Domain Socket listener
-#[cfg(unix)]
-async fn run_unix_listener(app: Router, path: PathBuf) {
-    // Remove stale socket file if it exists
-    if let Err(e) = remove_stale_socket(&path) {
-        tracing::warn!("Failed to remove stale socket file: {e}");
+/// Why the server must not start with these settings: a config file exists but
+/// could not be read, and without its settings everyone on the network would
+/// get an answer. The operator may have restricted that in the file.
+fn unread_restrictions(
+    unreadable: Option<&UnreadableFile>,
+    endpoints: &Endpoints,
+    admission: &Admission,
+) -> Option<String> {
+    let file = unreadable?;
+    let address = endpoints
+        .tcp
+        .filter(|address| !address.ip().to_canonical().is_loopback())?;
+    if admission.requires_token() {
+        return None;
     }
-
-    // Create parent directory if it doesn't exist
-    if let Some(parent) = path.parent()
-        && !parent.exists()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        tracing::error!(
-            "Failed to create socket directory {}: {e}",
-            parent.display()
-        );
-        eprintln!(
-            "Error: Failed to create socket directory {}: {e}",
-            parent.display()
-        );
-        return;
-    }
-
-    let listener = match UnixListener::bind(&path) {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::error!("Failed to bind Unix socket at {}: {e}", path.display());
-            eprintln!(
-                "Error: Failed to bind Unix socket at {}: {e}",
-                path.display()
-            );
-            return;
-        }
-    };
-
-    // Set restrictive permissions (0o600) on the socket file
-    if let Err(e) = set_socket_permissions(&path) {
-        tracing::warn!("Failed to set socket permissions: {e}");
-    }
-
-    tracing::info!("API server listening on Unix socket: {}", path.display());
-    mark_serving();
-
-    // Serve the application with graceful shutdown so the caller can
-    // run post-serve cleanup (WAL flush, socket cleanup) once we see a
-    // SIGTERM / Ctrl+C.
-    serve_one("Unix socket", listener, app, shutdown_signal()).await;
-
-    cleanup_socket(&path);
-}
-
-/// Run both TCP and Unix Domain Socket listeners simultaneously
-#[cfg(unix)]
-async fn run_dual_listeners(app: Router, port: u16, socket_path: PathBuf) {
-    // Remove stale socket file if it exists
-    if let Err(e) = remove_stale_socket(&socket_path) {
-        tracing::warn!("Failed to remove stale socket file: {e}");
-    }
-
-    // Create parent directory if it doesn't exist
-    if let Some(parent) = socket_path.parent()
-        && !parent.exists()
-        && let Err(e) = std::fs::create_dir_all(parent)
-    {
-        tracing::error!(
-            "Failed to create socket directory {}: {e}",
-            parent.display()
-        );
-        eprintln!(
-            "Error: Failed to create socket directory {}: {e}",
-            parent.display()
-        );
-        return;
-    }
-
-    // Create TCP listener
-    let tcp_listener = match TcpListener::bind(&format!("0.0.0.0:{port}")).await {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::error!("Failed to bind TCP listener on port {port}: {e}");
-            eprintln!("Error: Failed to bind TCP listener on port {port}: {e}");
-            return;
-        }
-    };
-
-    // Create Unix listener
-    let unix_listener = match UnixListener::bind(&socket_path) {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::error!(
-                "Failed to bind Unix socket at {}: {e}",
-                socket_path.display()
-            );
-            eprintln!(
-                "Error: Failed to bind Unix socket at {}: {e}",
-                socket_path.display()
-            );
-            return;
-        }
-    };
-
-    // Set restrictive permissions (0o600) on the socket file
-    if let Err(e) = set_socket_permissions(&socket_path) {
-        tracing::warn!("Failed to set socket permissions: {e}");
-    }
-
-    tracing::info!(
-        "API server listening on TCP {} and Unix socket {}",
-        tcp_listener
-            .local_addr()
-            .unwrap_or_else(|_| "unknown".parse().unwrap()),
-        socket_path.display()
-    );
-    mark_serving();
-
-    // Returns after SIGTERM / Ctrl+C, so the caller can run post-serve
-    // cleanup.
-    serve_both(tcp_listener, unix_listener, app, shutdown_signal()).await;
-
-    cleanup_socket(&socket_path);
-}
-
-/// Clean up the Unix domain socket file.
-/// Uses atomic remove to avoid TOCTOU race conditions.
-#[cfg(unix)]
-fn cleanup_socket(path: &std::path::Path) {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            tracing::info!("Cleaned up socket file: {}", path.display());
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // File already removed, that's fine
-        }
-        Err(e) => {
-            tracing::warn!("Failed to remove socket file on shutdown: {e}");
-        }
-    }
+    Some(format!(
+        "the config file {} exists but could not be read: {}. It may restrict who can use the API, \
+         so all-smi does not serve {address} without it. Fix or remove the file, listen on a \
+         loopback address (--bind 127.0.0.1 or ALL_SMI_API_BIND), or require a token \
+         (ALL_SMI_API_AUTH_TOKEN_FILE or ALL_SMI_API_AUTH_TOKEN).",
+        file.path.display(),
+        file.reason
+    ))
 }
 
 /// Build the CORS layer for the API router.
@@ -520,7 +360,17 @@ fn cleanup_socket(path: &std::path::Path) {
 ///   understand the exposure (public read-only dashboards on a
 ///   network-isolated host). A warning is logged so the risk is
 ///   discoverable in the operator logs.
-fn build_cors_layer() -> CorsLayer {
+///
+/// `accepts_token` allows permitted origins to send an `Authorization` header.
+fn build_cors_layer(accepts_token: bool) -> CorsLayer {
+    let mut allowed_headers = vec![
+        header::ACCEPT,
+        header::CONTENT_TYPE,
+        HeaderName::from_static("last-event-id"),
+    ];
+    if accepts_token {
+        allowed_headers.push(header::AUTHORIZATION);
+    }
     let raw = std::env::var("ALL_SMI_API_CORS_ALLOWED_ORIGINS").ok();
     let trimmed = raw.as_deref().map(str::trim).unwrap_or("");
 
@@ -530,11 +380,7 @@ fn build_cors_layer() -> CorsLayer {
     if trimmed.is_empty() {
         return CorsLayer::new()
             .allow_methods([Method::GET, Method::OPTIONS])
-            .allow_headers([
-                header::ACCEPT,
-                header::CONTENT_TYPE,
-                HeaderName::from_static("last-event-id"),
-            ]);
+            .allow_headers(allowed_headers);
     }
 
     // Explicit opt-in to a wildcard. Noisy warning so operators running
@@ -546,11 +392,7 @@ fn build_cors_layer() -> CorsLayer {
         return CorsLayer::new()
             .allow_origin(AllowOrigin::any())
             .allow_methods([Method::GET, Method::OPTIONS])
-            .allow_headers([
-                header::ACCEPT,
-                header::CONTENT_TYPE,
-                HeaderName::from_static("last-event-id"),
-            ]);
+            .allow_headers(allowed_headers);
     }
 
     // Parse a comma-separated allowlist. Entries that cannot be parsed
@@ -576,11 +418,7 @@ fn build_cors_layer() -> CorsLayer {
         );
         return CorsLayer::new()
             .allow_methods([Method::GET, Method::OPTIONS])
-            .allow_headers([
-                header::ACCEPT,
-                header::CONTENT_TYPE,
-                HeaderName::from_static("last-event-id"),
-            ]);
+            .allow_headers(allowed_headers);
     }
 
     tracing::info!(
@@ -590,12 +428,16 @@ fn build_cors_layer() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
         .allow_methods([Method::GET, Method::OPTIONS])
-        .allow_headers([
-            header::ACCEPT,
-            header::CONTENT_TYPE,
-            HeaderName::from_static("last-event-id"),
-        ])
+        .allow_headers(allowed_headers)
 }
+
+#[cfg(test)]
+#[path = "server_log_tests.rs"]
+mod log_tests;
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "server_drain_tests.rs"]
@@ -652,18 +494,18 @@ mod cors_tests {
         // We don't have a direct accessor into CorsLayer; the contract
         // this test pins is "constructing the default posture must
         // succeed without panic or env reads escaping the helper".
-        let _layer = build_cors_layer();
+        let _layer = build_cors_layer(false);
     }
 
     #[test]
     fn wildcard_allowed_when_explicitly_requested() {
         let _g = EnvGuard::set("ALL_SMI_API_CORS_ALLOWED_ORIGINS", "*");
-        let _layer = build_cors_layer();
+        let _layer = build_cors_layer(false);
     }
 
     #[test]
     fn invalid_origins_drop_to_default() {
         let _g = EnvGuard::set("ALL_SMI_API_CORS_ALLOWED_ORIGINS", "\n\tnot a url");
-        let _layer = build_cors_layer();
+        let _layer = build_cors_layer(false);
     }
 }

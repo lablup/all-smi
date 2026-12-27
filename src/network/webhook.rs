@@ -39,6 +39,7 @@ use std::time::Duration;
 use reqwest::{Client, redirect::Policy};
 use tokio::sync::mpsc;
 
+use crate::common::http_hosts::redact_url_userinfo;
 use crate::ui::alerts::WebhookPayload;
 
 /// Bounded capacity of the webhook queue. Bigger than any realistic burst
@@ -111,37 +112,6 @@ pub fn spawn_webhook_worker(url: String) -> mpsc::Sender<WebhookPayload> {
     tx
 }
 
-/// Strip any `userinfo` component (credentials of the form
-/// `scheme://user:pass@host/...`) from a URL for logging.
-///
-/// Only the textual prefix is inspected, so this works for any scheme
-/// regardless of whether reqwest accepted the URL. When no userinfo is
-/// present the input is returned verbatim.
-fn redact_url_userinfo(url: &str) -> String {
-    // Find the `://` boundary; anything before that is the scheme.
-    let Some(scheme_end) = url.find("://") else {
-        return url.to_string();
-    };
-    let after_scheme = &url[scheme_end + 3..];
-    // Userinfo ends at the first `@` that appears *before* the first path
-    // separator (`/`, `?`, `#`), so we can't be fooled by `@` characters
-    // inside query strings.
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..authority_end];
-    if let Some(at_pos) = authority.find('@') {
-        let redacted_authority = format!("***@{host}", host = &authority[at_pos + 1..]);
-        let mut out = String::with_capacity(url.len());
-        out.push_str(&url[..scheme_end + 3]);
-        out.push_str(&redacted_authority);
-        out.push_str(&after_scheme[authority_end..]);
-        out
-    } else {
-        url.to_string()
-    }
-}
-
 /// Enqueue a payload on the worker channel using `try_send`.
 ///
 /// Non-blocking: new alerts are dropped if the worker queue is saturated
@@ -207,54 +177,5 @@ mod tests {
             threshold: 80.0,
         };
         assert!(enqueue(&tx, p));
-    }
-
-    #[test]
-    fn redact_url_userinfo_strips_basic_auth() {
-        assert_eq!(
-            redact_url_userinfo("https://user:pass@hook.example.com/alerts"),
-            "https://***@hook.example.com/alerts"
-        );
-    }
-
-    #[test]
-    fn redact_url_userinfo_strips_user_only() {
-        assert_eq!(
-            redact_url_userinfo("https://token@hook.example.com/"),
-            "https://***@hook.example.com/"
-        );
-    }
-
-    #[test]
-    fn redact_url_userinfo_preserves_plain_url() {
-        assert_eq!(
-            redact_url_userinfo("https://hook.example.com/alerts"),
-            "https://hook.example.com/alerts"
-        );
-    }
-
-    #[test]
-    fn redact_url_userinfo_ignores_at_in_path() {
-        // `@` that appears only in the path must not be treated as
-        // userinfo; the URL should be returned verbatim.
-        assert_eq!(
-            redact_url_userinfo("https://hook.example.com/path/with@symbol"),
-            "https://hook.example.com/path/with@symbol"
-        );
-    }
-
-    #[test]
-    fn redact_url_userinfo_ignores_at_in_query() {
-        assert_eq!(
-            redact_url_userinfo("https://hook.example.com/alerts?email=a@b"),
-            "https://hook.example.com/alerts?email=a@b"
-        );
-    }
-
-    #[test]
-    fn redact_url_userinfo_handles_missing_scheme() {
-        // Malformed inputs are passed through verbatim rather than
-        // panicking.
-        assert_eq!(redact_url_userinfo("hook.example.com"), "hook.example.com");
     }
 }

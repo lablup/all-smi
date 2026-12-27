@@ -17,9 +17,10 @@
 
 use std::time::Duration;
 
+use crate::device::common::tool_path::NVIDIA_SMI;
 use crate::device::platform_detection::has_nvidia;
 use crate::device::readers::nvml_handle::probe_shared_nvml;
-use crate::doctor::exec::{try_exec, which};
+use crate::doctor::exec::{ExecOutput, try_exec};
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[
@@ -109,32 +110,43 @@ fn check_nvml_loadable(_ctx: &CheckCtx) -> CheckResult {
         Ok(_) => CheckResult::Pass("NVML initialised".to_string()),
         Err(e) => {
             let msg = e.to_string();
-            let fix = if msg.to_lowercase().contains("driver") {
-                Some(
-                    "install or update the NVIDIA driver (nvidia-driver-580+ recommended)"
-                        .to_string(),
-                )
-            } else if msg.to_lowercase().contains("library") || msg.to_lowercase().contains("load")
-            {
-                Some(
-                    "set LD_LIBRARY_PATH to include the directory containing libnvidia-ml.so.1"
-                        .to_string(),
-                )
-            } else {
-                Some("re-run `nvidia-smi` manually for a more detailed driver error".to_string())
-            };
+            let fix = Some(nvml_init_fix(&msg, cfg!(windows)).to_string());
             CheckResult::Fail(msg, fix)
         }
     }
 }
 
+/// What to do about a failed NVML init, judged by the text of the error.
+fn nvml_init_fix(message: &str, windows: bool) -> &'static str {
+    let message = message.to_lowercase();
+    if message.contains("driver") {
+        "install or update the NVIDIA driver (nvidia-driver-580+ recommended)"
+    } else if message.contains("library") || message.contains("load") {
+        if windows {
+            "install the NVIDIA driver, which puts nvml.dll in System32 (older ones in \
+             %ProgramFiles%\\NVIDIA Corporation\\NVSMI). It is not loaded from anywhere else"
+        } else {
+            "set LD_LIBRARY_PATH to include the directory containing libnvidia-ml.so.1"
+        }
+    } else {
+        "re-run `nvidia-smi` manually for a more detailed driver error"
+    }
+}
+
+/// Run the `nvidia-smi` the readers use; `None` when there is none.
+fn run_nvidia_smi(args: &[&str]) -> Option<ExecOutput> {
+    try_exec(
+        &NVIDIA_SMI.resolve_str()?,
+        args,
+        Duration::from_millis(2_000),
+    )
+}
+
 fn check_smi(_ctx: &CheckCtx) -> CheckResult {
-    let path = match which("nvidia-smi") {
+    let path = match NVIDIA_SMI.resolve_str() {
         Some(p) => p,
         None => {
-            return CheckResult::Skip(
-                "nvidia-smi not found on PATH (may not be a GPU host)".to_string(),
-            );
+            return CheckResult::Skip("nvidia-smi not found (may not be a GPU host)".to_string());
         }
     };
 
@@ -150,7 +162,7 @@ fn check_smi(_ctx: &CheckCtx) -> CheckResult {
         ));
     }
 
-    match try_exec("nvidia-smi", &["--version"], Duration::from_millis(2_000)) {
+    match try_exec(&path, &["--version"], Duration::from_millis(2_000)) {
         Some(out) if out.success() => {
             let first = out
                 .stdout
@@ -193,14 +205,10 @@ fn check_driver_version(_ctx: &CheckCtx) -> CheckResult {
     }
 
     // Fallback: ask nvidia-smi.
-    match try_exec(
-        "nvidia-smi",
-        &[
-            "--query-gpu=driver_version",
-            "--format=csv,noheader,nounits",
-        ],
-        Duration::from_millis(2_000),
-    ) {
+    match run_nvidia_smi(&[
+        "--query-gpu=driver_version",
+        "--format=csv,noheader,nounits",
+    ]) {
         Some(out) if out.success() => {
             let v = out.stdout.lines().next().unwrap_or("").trim();
             if v.is_empty() {
@@ -247,11 +255,7 @@ fn check_visible_env(_ctx: &CheckCtx) -> CheckResult {
 
 fn check_mig(_ctx: &CheckCtx) -> CheckResult {
     // Ask nvidia-smi directly so we don't need NVML's MIG support paths.
-    match try_exec(
-        "nvidia-smi",
-        &["--query-gpu=mig.mode.current", "--format=csv,noheader"],
-        Duration::from_millis(2_000),
-    ) {
+    match run_nvidia_smi(&["--query-gpu=mig.mode.current", "--format=csv,noheader"]) {
         Some(out) if out.success() => {
             let modes: Vec<&str> = out.stdout.lines().map(|l| l.trim()).collect();
             if modes.is_empty() {
@@ -276,5 +280,19 @@ fn check_mig(_ctx: &CheckCtx) -> CheckResult {
             Some("driver may be hung".to_string()),
         ),
         _ => CheckResult::Skip("nvidia-smi not available for MIG query".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nvml_init_fix;
+
+    #[test]
+    fn a_missing_nvml_gets_the_advice_for_the_platform() {
+        let missing = nvml_wrapper::error::NvmlError::LibraryNotFound.to_string();
+        assert!(nvml_init_fix(&missing, false).contains("LD_LIBRARY_PATH"));
+        let windows = nvml_init_fix(&missing, true);
+        assert!(windows.contains("System32") && windows.contains("NVSMI"));
+        assert!(!windows.contains("LD_LIBRARY_PATH"));
     }
 }

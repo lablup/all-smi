@@ -20,10 +20,6 @@ use api::run_api_mode;
 use clap::FromArgMatches;
 use cli::{Cli, Commands, LocalArgs};
 use common::config_file::{self, Settings};
-// Only read inside the `#[cfg(unix)]` block that resolves the socket
-// setting, so importing it unconditionally leaves it unused on Windows.
-#[cfg(unix)]
-use common::config_file::SocketSetting;
 use tokio::signal;
 use utils::{RuntimeEnvironment, ensure_sudo_permissions_for_api};
 
@@ -183,6 +179,11 @@ fn main() {
     runtime.block_on(async move {
         run_command(cli, settings).await;
     });
+    // Dropping the runtime would wait for every blocking task, and one that
+    // hangs in a driver never ends (issue #572). A read that is merely in
+    // progress gets time to finish. Everything that has to be written was
+    // written before `run_command` returned.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
 }
 
 async fn run_command(cli: Cli, settings: Settings) {
@@ -200,8 +201,9 @@ async fn run_command(cli: Cli, settings: Settings) {
     //   `Record` so the cooperative path wins.
     //
     // * `Api` owns its shutdown for the same reason. `run_api_mode`
-    //   waits for axum's graceful shutdown, then performs the final
-    //   energy-WAL flush and fsync and removes the Unix socket file.
+    //   waits until the listeners have stopped, which also removes the
+    //   Unix socket file, then performs the final energy-WAL flush and
+    //   fsync.
     //   The unconditional exit below won that race, so every SIGTERM
     //   dropped the last batch of accumulated Joules and left a stale
     //   socket behind. That is not an edge case for a service: SIGTERM
@@ -281,32 +283,8 @@ async fn run_command(cli: Cli, settings: Settings) {
             #[cfg(not(target_os = "macos"))]
             let _has_sudo = ensure_sudo_permissions_for_api();
 
-            // Resolve every CLI field via the precedence chain (CLI >
-            // env > file > default). Fields that were `None` on the CLI
-            // take their value from the merged `Settings`.
-            if args.port.is_none() {
-                args.port = Some(settings.api.port);
-            }
-            if args.interval.is_none() {
-                args.interval = Some(settings.api.interval_secs);
-            }
-            // `Option<bool>` encodes three states: explicit true /
-            // explicit false / not provided. Only fall back to the
-            // merged settings when the CLI left it as `None`; once
-            // resolved, downstream consumers always see a bare `bool`.
-            if args.processes.is_none() {
-                args.processes = Some(settings.api.processes);
-            }
-            #[cfg(unix)]
-            {
-                if args.socket.is_none() {
-                    args.socket = match &settings.api.socket {
-                        SocketSetting::Unset | SocketSetting::Bool(false) => None,
-                        SocketSetting::Bool(true) => Some(String::new()),
-                        SocketSetting::Path(p) => Some(p.clone()),
-                    };
-                }
-            }
+            // Precedence: CLI > env > file > default.
+            args.merge_settings(&settings);
 
             // Consumed only by the macOS and Linux initialisers below, both
             // cfg-gated, so on Windows this binding had no reader. Gating the
@@ -354,6 +332,13 @@ async fn run_command(cli: Cli, settings: Settings) {
             #[cfg(target_os = "linux")]
             {
                 shutdown_hlsmi_manager();
+            }
+
+            // A failure status makes the service manager restart the
+            // process. In here rather than in `main`, so that it also holds
+            // for `default_mode = "api"`, which comes through this arm.
+            if api::shutdown::fatal_shutdown_requested() {
+                std::process::exit(1);
             }
         }
         Some(Commands::Local(mut args)) => {
@@ -640,13 +625,7 @@ async fn run_command(cli: Cli, settings: Settings) {
                     .await;
                 }
                 "api" => {
-                    let api_args = cli::ApiArgs {
-                        port: None,
-                        interval: None,
-                        processes: None,
-                        #[cfg(unix)]
-                        socket: None,
-                    };
+                    let api_args = cli::ApiArgs::empty();
                     return Box::pin(run_command(
                         Cli {
                             config: cli.config,

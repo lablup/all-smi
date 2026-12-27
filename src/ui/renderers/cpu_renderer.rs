@@ -17,7 +17,8 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::{CoreUtilization, CpuInfo};
-use crate::ui::text::print_colored_text;
+use crate::ui::renderers::utils::{DEVICE_NAME_WIDTH, HOSTNAME_WIDTH};
+use crate::ui::text::{marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
 
 use super::widgets::gauges::get_utilization_block;
@@ -46,23 +47,6 @@ fn get_cached_cpuset() -> &'static (bool, Option<String>) {
 
         (is_container, cpuset)
     })
-}
-
-/// Helper function to format hostname with scrolling
-fn format_hostname_with_scroll(hostname: &str, scroll_offset: usize) -> String {
-    if hostname.len() > 9 {
-        let scroll_len = hostname.len() + 3;
-        let start_pos = scroll_offset % scroll_len;
-        let extended_hostname = format!("{hostname}   {hostname}");
-        extended_hostname
-            .chars()
-            .skip(start_pos)
-            .take(9)
-            .collect::<String>()
-    } else {
-        // Always return 9 characters, left-aligned with space padding
-        format!("{hostname:<9}")
-    }
 }
 
 /// Render fancy CPU visualization with utilization
@@ -223,26 +207,15 @@ pub fn print_cpu_info<W: Write>(
     hostname_scroll_offset: usize,
     show_hostname: bool,
 ) {
-    // Format CPU name with scrolling if needed (same as GPU: 15 chars)
-    let cpu_name = if info.cpu_model.len() > 15 {
-        let scroll_len = info.cpu_model.len() + 3;
-        let start_pos = cpu_name_scroll_offset % scroll_len;
-        let extended_name = format!("{0}   {0}", info.cpu_model);
-
-        extended_name
-            .chars()
-            .skip(start_pos)
-            .take(15)
-            .collect::<String>()
-    } else {
-        format!("{:<15}", info.cpu_model)
-    };
+    // Format CPU name with scrolling if needed (same width as a GPU name)
+    let cpu_name = marquee_window(&info.cpu_model, cpu_name_scroll_offset, DEVICE_NAME_WIDTH);
 
     // Print CPU info line
     print_colored_text(stdout, "CPU  ", Color::Cyan, None, None);
     print_colored_text(stdout, &cpu_name, Color::White, None, None);
     if show_hostname {
-        let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+        let hostname_display =
+            marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
         print_colored_text(stdout, " @ ", Color::DarkGreen, None, None);
         print_colored_text(stdout, &hostname_display, Color::White, None, None);
     }
@@ -819,28 +792,28 @@ mod tests {
     }
 
     #[test]
-    fn test_format_hostname_with_scroll_short() {
-        assert_eq!(format_hostname_with_scroll("host", 0), "host     ");
-        assert_eq!(format_hostname_with_scroll("host", 99), "host     ");
+    fn test_hostname_marquee_short() {
+        assert_eq!(marquee_window("host", 0, HOSTNAME_WIDTH), "host     ");
+        assert_eq!(marquee_window("host", 99, HOSTNAME_WIDTH), "host     ");
     }
 
     #[test]
-    fn test_format_hostname_with_scroll_exact_nine() {
-        assert_eq!(format_hostname_with_scroll("localhost", 0), "localhost");
+    fn test_hostname_marquee_exact_nine() {
+        assert_eq!(marquee_window("localhost", 0, HOSTNAME_WIDTH), "localhost");
     }
 
     #[test]
-    fn test_format_hostname_with_scroll_long() {
+    fn test_hostname_marquee_long() {
         let long = "very-long-hostname";
-        let result = format_hostname_with_scroll(long, 0);
+        let result = marquee_window(long, 0, HOSTNAME_WIDTH);
         assert_eq!(result.len(), 9);
         assert_eq!(result, "very-long");
 
         // After scrolling by the full cycle length, it wraps back
         let scroll_len = long.len() + 3;
         assert_eq!(
-            format_hostname_with_scroll(long, scroll_len),
-            format_hostname_with_scroll(long, 0)
+            marquee_window(long, scroll_len, HOSTNAME_WIDTH),
+            marquee_window(long, 0, HOSTNAME_WIDTH)
         );
     }
     // --- N-tier CPU topology (issue #473) ---

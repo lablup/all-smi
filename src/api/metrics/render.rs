@@ -32,10 +32,12 @@
 //! granularity while the body stays valid for strict text-format parsers
 //! on multi-device hosts (issue #503).
 
+use crate::api::collection_health::CollectionStats;
 use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
-use crate::metrics::energy::PowerIntegrator;
+use crate::metrics::energy::{EnergyScope, PowerIntegrator};
+use crate::metrics::gpu_readings::no_chassis_power;
 use crate::storage::info::StorageInfo;
 use crate::utils::RuntimeEnvironment;
 
@@ -87,6 +89,9 @@ pub struct MetricsRenderInputs<'a> {
     /// parity between the two paths therefore still holds for the same
     /// data *and* the same readiness.
     pub ready: bool,
+    /// State of the collection loop (issue #572). `None` outside the live
+    /// server; the collection families are then omitted.
+    pub collection: Option<&'a CollectionStats>,
 }
 
 /// Render the Prometheus exposition string for the given inputs.
@@ -109,7 +114,7 @@ pub fn render_prometheus_exposition(inputs: &MetricsRenderInputs<'_>) -> String 
     // of the response, or scrapes before the first collection cycle has
     // landed, still learns whether this exporter is up and which build it
     // is. Everything below this line self-filters; this block does not.
-    let status_exporter = ExporterStatusMetricExporter::new(inputs.ready);
+    let status_exporter = ExporterStatusMetricExporter::new(inputs.ready, inputs.collection);
     status_exporter.export_into(&mut builder);
 
     // Export GPU/NPU metrics
@@ -185,10 +190,37 @@ pub fn render_prometheus_exposition(inputs: &MetricsRenderInputs<'_>) -> String 
     // integrators, so hosts that never reported power (no EnergyKey
     // recorded yet) contribute no output.
     if let Some(integrator) = inputs.energy_integrator {
-        let energy_exporter = EnergyMetricExporter::new(integrator, inputs.gpu_info);
+        // A counter that stands still because its section failed would read
+        // as "no power drawn", so it goes with the section's other series.
+        // Chassis power that is the GPU total goes with the GPUs.
+        let failed = |section| inputs.collection.is_some_and(|c| c.section_failed(section));
+        let failed = [
+            (EnergyScope::Gpu, failed("gpu")),
+            (EnergyScope::Cpu, failed("cpu")),
+            (
+                EnergyScope::Chassis,
+                failed("chassis") || (failed("gpu") && no_chassis_power(inputs.chassis_info)),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(scope, failed)| failed.then_some(scope))
+        .collect();
+        let energy_exporter =
+            EnergyMetricExporter::new(integrator, inputs.gpu_info).without_scopes(failed);
         energy_exporter.export_into(&mut builder);
     }
 
+    builder.build()
+}
+
+/// The `/metrics` body once collection has stalled or ended (issue #572).
+///
+/// It has no device series: Prometheus then marks them stale instead of
+/// extending readings that nothing updates any more. The collection families
+/// stay, so an alert on the age of the last cycle keeps working.
+pub fn render_stale_body(stats: &CollectionStats) -> String {
+    let mut builder = MetricBuilder::new();
+    ExporterStatusMetricExporter::new(false, Some(stats)).export_into(&mut builder);
     builder.build()
 }
 
@@ -209,6 +241,7 @@ mod tests {
             mig_info: &[],
             energy_integrator: None,
             ready,
+            collection: None,
         }
     }
 

@@ -64,7 +64,7 @@ fn snapshots() -> usize {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_small_wal_never_collects_lifetime_totals() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let wal_path = dir.path().join("small.bin");
     let state: Shared = Arc::new(RwLock::new(AppState::new()));
     let origin = Instant::now();
@@ -90,7 +90,7 @@ async fn a_small_wal_never_collects_lifetime_totals() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_wal_above_the_threshold_snapshots_once_and_compacts_exactly() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let wal_path = dir.path().join("large.bin");
     // A sparse file just past the threshold. Its zeroed records carry no
     // energy, so the device total is what this test integrates.
@@ -128,7 +128,7 @@ async fn a_wal_above_the_threshold_snapshots_once_and_compacts_exactly() {
 /// total, and must not count it twice once it is claimed.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_keeps_the_totals_nobody_has_claimed_yet() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let wal_path = dir.path().join("unclaimed.bin");
     let cpu = EnergyKey::cpu("test-host");
     let mut writer = WalWriter::open(&wal_path).unwrap();

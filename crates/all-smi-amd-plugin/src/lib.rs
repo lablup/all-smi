@@ -14,6 +14,14 @@
 
 #![cfg(all(target_os = "linux", not(target_env = "musl")))]
 
+// The workspace release profile aborts on panic, and Cargo has no per-package
+// panic setting. Without unwinding every `catch_unwind` below is inert and a
+// panic in `libamdgpu_top` ends the process that loaded this library.
+#[cfg(all(not(debug_assertions), panic = "abort"))]
+compile_error!(
+    "build all-smi-amd-plugin with CARGO_PROFILE_RELEASE_PANIC=unwind; its catch_unwind guards are inert under panic=abort"
+);
+
 mod reader;
 
 use std::ffi::c_void;
@@ -151,7 +159,10 @@ pub extern "C" fn all_smi_amd_plugin_entry_v1() -> *const AmdPluginApiV1 {
 
 #[cfg(test)]
 mod tests {
-    use super::{LIBAMDGPU_TOP_VERSION, PluginMetadata};
+    use super::{
+        AmdPluginBuffer, LIBAMDGPU_TOP_VERSION, PluginMetadata, STATUS_FAILED, create_reader,
+        destroy_reader, read_gpu_info_json, read_with,
+    };
 
     const MANIFEST: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
 
@@ -169,5 +180,25 @@ mod tests {
         };
         let json = serde_json::to_string(&metadata).expect("metadata serializes");
         assert!(json.contains(LIBAMDGPU_TOP_VERSION));
+    }
+
+    /// A panic below the C boundary is a failed read, and the handle stays
+    /// usable for the next one.
+    #[test]
+    fn a_panicking_read_reports_failure() {
+        let handle = create_reader();
+        assert!(!handle.is_null());
+        let mut out = AmdPluginBuffer::default();
+
+        let status = read_with(handle, &mut out, |_, _| panic!("simulated driver panic"));
+        assert_eq!(status, STATUS_FAILED);
+        assert!(
+            out.ptr.is_null(),
+            "a failed read must not hand out a buffer"
+        );
+
+        assert_eq!(read_gpu_info_json(handle, &mut out), super::STATUS_OK);
+        super::free_buffer(&mut out);
+        destroy_reader(handle);
     }
 }

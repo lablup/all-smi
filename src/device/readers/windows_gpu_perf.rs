@@ -72,6 +72,7 @@ mod dxgi;
 #[cfg(target_os = "windows")]
 mod pdh;
 
+use crate::device::readers::common_cache::CoalescedSlot;
 use crate::device::readers::detail_keys::{
     VARIANT_DETAIL_KEY, VARIANT_DISCRETE, VARIANT_INTEGRATED, VRAM_BUDGET_PROCESS_DETAIL_KEY,
     VRAM_USAGE_PROCESS_DETAIL_KEY,
@@ -178,19 +179,31 @@ impl Snapshot {
 /// local monitoring) so consecutive polls still each get a fresh
 /// collection, and comfortably above the time it takes to walk a
 /// handful of readers.
-#[cfg(target_os = "windows")]
 const SNAPSHOT_COALESCE_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Take a sample, reusing the cached one when it is younger than
 /// [`SNAPSHOT_COALESCE_WINDOW`].
 ///
-/// Safe to call from every registered reader in the same poll: only the
-/// first call collects, and the rest share its result.
+/// Safe to call from every registered reader in the same poll, also
+/// concurrently, as the API server's GPU and process sections do (issue
+/// #572): the first call collects, and the rest wait for its result.
 #[cfg(target_os = "windows")]
 pub fn snapshot() -> Snapshot {
-    if let Some(cached) = cached_snapshot(SNAPSHOT_COALESCE_WINDOW) {
-        return cached;
-    }
+    static LAST_SNAPSHOT: CoalescedSlot<Snapshot> = CoalescedSlot::new();
+    shared_snapshot(&LAST_SNAPSHOT, collect_snapshot)
+}
+
+/// [`snapshot`] with the cache and the collection injected, so that the
+/// sharing is testable without Windows.
+fn shared_snapshot(slot: &CoalescedSlot<Snapshot>, collect: impl FnOnce() -> Snapshot) -> Snapshot {
+    slot.get_or_fetch(SNAPSHOT_COALESCE_WINDOW, || Some(collect()))
+        .map(|snapshot| (*snapshot).clone())
+        .unwrap_or_default()
+}
+
+/// Read DXGI and PDH once. Only [`snapshot`] may call this.
+#[cfg(target_os = "windows")]
+fn collect_snapshot() -> Snapshot {
     // DXGI runs first, and its answer decides whether the shared-aperture
     // PDH counters are worth sampling at all. A machine with only discrete
     // cards never adds them to the query.
@@ -239,12 +252,10 @@ pub fn snapshot() -> Snapshot {
         &shared_luids,
     );
 
-    let snapshot = Snapshot {
+    Snapshot {
         adapters,
         processes,
-    };
-    store_snapshot(&snapshot);
-    snapshot
+    }
 }
 
 /// Non-Windows builds have nothing to sample. The readers that call this
@@ -252,61 +263,6 @@ pub fn snapshot() -> Snapshot {
 /// logic and its tests compile on every platform.
 #[cfg(not(target_os = "windows"))]
 pub fn snapshot() -> Snapshot {
-    Snapshot::default()
-}
-
-#[cfg(target_os = "windows")]
-type SnapshotCache = std::sync::Mutex<Option<(std::time::Instant, Snapshot)>>;
-
-#[cfg(target_os = "windows")]
-static LAST_SNAPSHOT: once_cell::sync::OnceCell<SnapshotCache> = once_cell::sync::OnceCell::new();
-
-#[cfg(target_os = "windows")]
-fn snapshot_cache() -> &'static SnapshotCache {
-    LAST_SNAPSHOT.get_or_init(|| std::sync::Mutex::new(None))
-}
-
-/// The cached snapshot, if it is younger than `max_age`.
-#[cfg(target_os = "windows")]
-fn cached_snapshot(max_age: std::time::Duration) -> Option<Snapshot> {
-    let guard = match snapshot_cache().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    guard
-        .as_ref()
-        .and_then(|(taken_at, snapshot)| (taken_at.elapsed() < max_age).then(|| snapshot.clone()))
-}
-
-#[cfg(target_os = "windows")]
-fn store_snapshot(snapshot: &Snapshot) {
-    let mut guard = match snapshot_cache().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    *guard = Some((std::time::Instant::now(), snapshot.clone()));
-}
-
-/// The most recent [`snapshot`], without consuming a PDH collection.
-///
-/// `get_process_info` uses this so a poll that already sampled from
-/// `get_gpu_info` does not disturb the utilization rate. Unlike
-/// [`snapshot`] this never collects, and returns an empty snapshot when
-/// nothing has been sampled yet.
-#[cfg(target_os = "windows")]
-pub fn latest() -> Snapshot {
-    let guard = match snapshot_cache().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    guard
-        .as_ref()
-        .map(|(_, snapshot)| snapshot.clone())
-        .unwrap_or_default()
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn latest() -> Snapshot {
     Snapshot::default()
 }
 
@@ -644,9 +600,25 @@ fn with_pids(rows: Vec<ProcessInfo>) -> (Vec<ProcessInfo>, std::collections::Has
     (rows, pids)
 }
 
-/// The GPU rows of the latest snapshot, populating the adapter index through
-/// `refresh` first when nothing has paired adapters yet.
+/// The GPU rows of the current [`snapshot`], populating the adapter index
+/// through `refresh` first when nothing has paired adapters yet.
 fn gpu_rows_with<F>(adapter_index: &AdapterIndex, refresh: F) -> Vec<ProcessInfo>
+where
+    F: FnOnce() -> AdapterIndex,
+{
+    gpu_rows_of(adapter_index, refresh, snapshot)
+}
+
+/// [`gpu_rows_with`] over an injected snapshot source.
+///
+/// The source has to be one that ages. Reading whatever the GPU section
+/// sampled last would repeat the same rows for as long as that section hangs
+/// (issue #572).
+fn gpu_rows_of<F>(
+    adapter_index: &AdapterIndex,
+    refresh: F,
+    snapshot: impl FnOnce() -> Snapshot,
+) -> Vec<ProcessInfo>
 where
     F: FnOnce() -> AdapterIndex,
 {
@@ -660,7 +632,7 @@ where
     if adapter_index.is_empty() {
         return Vec::new();
     }
-    process_rows_from(&latest(), adapter_index)
+    process_rows_from(&snapshot(), adapter_index)
 }
 
 /// Attribute each per-process sample to the card its LUID names.
@@ -1131,6 +1103,60 @@ mod tests {
         assert!(!gpu.detail.contains_key("Source: Memory Used"));
     }
 
+    /// Issue #572: the GPU and process sections run at the same time. Two
+    /// PDH collections milliseconds apart would give a meaningless rate.
+    #[test]
+    fn concurrent_callers_share_one_collection() {
+        let slot = CoalescedSlot::new();
+        // The window must not end while the threads are starting.
+        slot.set_test_now(std::time::Instant::now());
+        let collections = std::sync::atomic::AtomicUsize::new(0);
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    let shared = shared_snapshot(&slot, || {
+                        collections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        one_process(1)
+                    });
+                    assert_eq!(shared.processes.len(), 1);
+                });
+            }
+        });
+        assert_eq!(collections.into_inner(), 1);
+    }
+
+    fn one_process(pid: u32) -> Snapshot {
+        Snapshot {
+            adapters: Vec::new(),
+            processes: vec![ProcessGpuMemory {
+                pid,
+                luid: AdapterLuid { high: 0, low: 1 },
+                used_bytes: MIB,
+            }],
+        }
+    }
+
+    /// Issue #572: process rows are collected again when nothing else
+    /// sampled in this poll, as while the GPU section hangs.
+    #[test]
+    fn process_rows_do_not_outlive_the_window() {
+        let slot = CoalescedSlot::new();
+        let index = AdapterIndex::from([(AdapterLuid { high: 0, low: 1 }, (0, "GPU".to_string()))]);
+        let start = std::time::Instant::now();
+        let pid_at = |after: std::time::Duration, live: u32| {
+            slot.set_test_now(start + after);
+            let sample = || shared_snapshot(&slot, || one_process(live));
+            gpu_rows_of(&index, AdapterIndex::new, sample)[0].pid
+        };
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(pid_at(ms(0), 1), 1);
+        assert_eq!(pid_at(ms(499), 2), 1, "the same poll");
+        assert_eq!(pid_at(ms(1000), 3), 3, "the next poll");
+    }
+
     #[test]
     fn the_platform_entry_points_never_panic() {
         // The readers that call these are Windows-gated, but the entry
@@ -1141,12 +1167,10 @@ mod tests {
         let index = augment_gpus(&mut gpus);
         let _ = process_rows_with(&index, AdapterIndex::new);
         let _ = pdh_query_available();
-        let _ = latest();
 
         #[cfg(not(target_os = "windows"))]
         {
             assert!(snapshot().is_empty());
-            assert!(latest().is_empty());
             assert!(!pdh_query_available());
             assert!(index.is_empty());
             // An empty index triggers the refresh closure; when that

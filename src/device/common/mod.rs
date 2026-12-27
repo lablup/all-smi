@@ -18,11 +18,14 @@ pub mod command_executor;
 pub mod constants;
 pub mod error_handling;
 pub mod json_parser;
+pub mod log_throttle;
 pub mod parsers;
+pub(crate) mod tool_path;
 pub mod validation;
 
 /* Re-exports for convenience (keep minimal to avoid unused-imports clippy errors) */
 pub use command_executor::execute_command_default;
 pub use error_handling::{DeviceError, DeviceResult};
 pub use json_parser::parse_csv_line;
+pub use log_throttle::warn_throttled;
 pub use validation::{validate_args, validate_command};

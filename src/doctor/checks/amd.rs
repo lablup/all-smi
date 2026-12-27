@@ -516,17 +516,24 @@ fn check_rocm(_ctx: &CheckCtx) -> CheckResult {
     {
         // librocm-core's getROCmVersion() (what `amd-smi version` reports),
         // then the legacy and ROCm 7.x `core-*` version files.
-        if let Some(rocm) = crate::device::readers::amd_rocm::detect_rocm_version() {
-            return CheckResult::Pass(format!("ROCm {} ({})", rocm.version, rocm.source));
+        use crate::device::readers::amd_rocm::{detect_rocm_version, refused_rocm_core};
+        let refused: String = refused_rocm_core()
+            .iter()
+            .map(|reason| format!("; {reason}"))
+            .collect();
+        if let Some(rocm) = detect_rocm_version() {
+            return CheckResult::Pass(format!("ROCm {} ({}){refused}", rocm.version, rocm.source));
         }
         // Fall back to `rocminfo`.
         if let Some(out) = try_exec("rocminfo", &[], Duration::from_millis(2_500))
             && out.success()
             && let Some(line) = out.stdout.lines().find(|l| l.contains("ROCm"))
         {
-            return CheckResult::Pass(line.trim().to_string());
+            return CheckResult::Pass(format!("{}{refused}", line.trim()));
         }
-        CheckResult::Skip("ROCm not detected (neither /opt/rocm nor rocminfo)".to_string())
+        CheckResult::Skip(format!(
+            "ROCm not detected (neither /opt/rocm nor rocminfo){refused}"
+        ))
     }
     #[cfg(not(target_os = "linux"))]
     {

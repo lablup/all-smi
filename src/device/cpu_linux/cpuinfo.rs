@@ -27,11 +27,12 @@ use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::device::CpuPlatformType;
+use crate::device::common::command_executor::{CommandOptions, execute_command};
 use crate::device::container_info::ContainerInfo;
 use crate::device::cpu_topology::parse_cpumask_list;
-use crate::utils::command::new_command;
 use crate::utils::{hz_to_mhz, khz_to_mhz};
 
 use super::{MAX_TRACKED_CPU_ID, enumerate_cpu_ids};
@@ -80,16 +81,20 @@ pub(super) fn machine_string() -> String {
     std::env::consts::ARCH.to_string()
 }
 
-/// `lscpu` output, run at most once per process. `lscpu` describes static
-/// hardware, so neither a success nor a failure is worth repeating.
+/// `lscpu` output, run at most once per process because it describes static
+/// hardware. A timeout is as final as an answer, so the limit is well above
+/// the usual few milliseconds, for hosts with many CPUs or under load.
 pub(super) fn lscpu_output() -> Option<&'static str> {
     static LSCPU: OnceLock<Option<String>> = OnceLock::new();
     LSCPU
         .get_or_init(|| {
-            new_command("lscpu")
-                .output()
+            let options = CommandOptions {
+                timeout: Some(Duration::from_secs(5)),
+                check_status: false,
+            };
+            execute_command("lscpu", &[], &options)
                 .ok()
-                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .map(|output| output.stdout)
         })
         .as_deref()
 }

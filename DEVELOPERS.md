@@ -21,7 +21,7 @@ This guide provides comprehensive information for developers and contributors wo
 ### Prerequisites
 
 #### Required Tools
-- **Rust**: 1.97 or later (the minimum is declared in `Cargo.toml`) (install via [rustup](https://rustup.rs/))
+- **Rust**: 1.97 or later (the minimum is declared in `Cargo.toml`), installed via [rustup](https://rustup.rs/), which downloads the exact version in `rust-toolchain.toml` on the first `cargo` command. To use another installed version, set `RUSTUP_TOOLCHAIN` (for example `RUSTUP_TOOLCHAIN=1.97.1`)
 - **Cargo**: Comes with Rust installation
 - **Git**: For version control
 - **protoc**: Protocol buffer compiler (only required for Linux builds, which compile the Google TPU gRPC client)
@@ -148,8 +148,11 @@ Linux AMD support is runtime-loaded. The main `all-smi` package contains AMD PCI
 
 ```bash
 # Main binary plus the AMD companion (the plugin needs libdrm-dev, see Prerequisites)
-cargo build --release -p all-smi -p all-smi-amd-plugin
+cargo build --release -p all-smi
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin
 ```
+
+The two builds are separate because the companion has to unwind on a panic. The release profile sets `panic = "abort"`, which disables the `catch_unwind` guards that keep a panic in the AMD driver library from ending the process, and Cargo has no per-package panic setting. A release build of the companion without `CARGO_PROFILE_RELEASE_PANIC=unwind` therefore stops with an error, and so does `cargo build --release --workspace`.
 
 Cargo places `target/release/liball_smi_amd.so` beside `target/release/all-smi`, which is one of the loader's search locations, so a local build finds its companion without further steps. The full search order, the `ALL_SMI_AMD_PLUGIN` override, and the loader's safety checks are documented in [docs/LIB_mode.md](docs/LIB_mode.md#cargo-features).
 
@@ -280,7 +283,7 @@ scripts/bench-local-interval.sh -h                 # full usage and flag list
 
 It requires `tmux` (macOS and Linux only) so the TUI runs detached at a fixed 200x50 size; terminal size affects render cost, so fixing it is what makes results from different machines comparable. CPU is computed from the process CPU-time delta rather than `ps -o %cpu`, because that column is a decaying recent average on macOS and a lifetime average on Linux. Results are percent of one core.
 
-On a Linux host with an AMD GPU, also build the companion (`cargo build --release -p all-smi-amd-plugin`) so `liball_smi_amd.so` sits beside the binary being measured. Without it the AMD reader is empty and the run under-measures collection cost. The companion build needs the libdrm development files listed under [Platform-Specific Requirements](#platform-specific-requirements); the main binary does not.
+On a Linux host with an AMD GPU, also build the companion (`CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin`) so `liball_smi_amd.so` sits beside the binary being measured. Without it the AMD reader is empty and the run under-measures collection cost. The companion build needs the libdrm development files listed under [Platform-Specific Requirements](#platform-specific-requirements); the main binary does not.
 
 The script prints an environment block (all-smi version, OS, CPU model and core topology, affinity, GPU, process count, terminal size, window length) above the numbers. Include it whenever you report results: collection cost depends heavily on which device readers are active, so numbers without that context cannot be compared.
 
@@ -450,7 +453,7 @@ make docker-test-container-view
 1. **Cache Management**: The Makefile creates `.cargo-cache` for faster rebuilds
 2. **Resource Limits**: Containers are limited to 2-4GB RAM and 1.5-2.5 CPUs
 3. **Volume Mounts**: Source code is mounted for live development
-4. **Base Image**: Uses `rust:1.97` for consistency
+4. **Base Image**: Uses `rust:1.97`; `rustup` in the container then installs the version in `rust-toolchain.toml` for builds of the mounted source
 
 ## CI/CD Process
 
@@ -460,7 +463,7 @@ The project uses GitHub Actions for CI:
 
 CI (`ci.yml`) runs on every pull request to `main` and on pushes to `main` and `develop`:
 
-1. **Test Suite** (Linux): unit and integration tests, Level Zero loader checks, `cargo fmt --check`, and `cargo clippy --all-targets`
+1. **Test Suite** (Linux): unit and integration tests, the mock server tests, Level Zero loader checks, `cargo fmt --check`, and `cargo clippy --all-targets`
 2. **Build Check** (Linux): release build, the AMD companion plugin, and the library-only configuration
 3. **macOS Unit Tests**: clippy, plus the unit tests of the macOS-only modules the Linux suite cannot compile. The runner is a VM without IOReport or a reachable SMC, so tests that need real hardware detect that and skip
 4. **Windows ARM64**: clippy, library tests, and a release build
@@ -470,7 +473,17 @@ CI (`ci.yml`) runs on every pull request to `main` and on pushes to `main` and `
 
 `windows-selfhosted.yml` runs fmt, clippy, library tests, and a service smoke test on a Windows x86_64 machine. `docs.yml` checks documentation links.
 
-Most jobs use the latest stable Rust, so a new Rust release can bring new clippy lints. The PPA build uses the minimum version declared in `Cargo.toml`.
+`supply-chain.yml` runs `cargo deny check advisories sources` weekly and on every change to the dependencies. An advisory that cannot be fixed by an upgrade goes into the `ignore` list in `deny.toml`, with a `reason` that says why the affected code is not reached and which upstream change removes the entry.
+
+CI and release builds use the exact Rust version in `rust-toolchain.toml`. The PPA build uses the minimum version declared in `Cargo.toml`.
+
+#### Updating the Rust toolchain
+
+Dependabot proposes new stable versions, or do it by hand:
+
+1. Set `channel` in `rust-toolchain.toml` to the new exact version, never below `rust-version` in `Cargo.toml`
+2. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and fix new lints in the same pull request
+3. Leave `rust-version` and the PPA toolchain alone; they are the minimum supported version and are raised separately (see the [PPA guide](debian/README_PPA.md))
 
 ### Release Process
 
@@ -520,10 +533,10 @@ Intel Macs are supported at runtime but have no release binary; install with Car
 ### NPU Support
 
 **Intel Gaudi NPUs (Linux only):**
-- Uses `hl-smi` command running as a background process
+- Uses `hl-smi` command running as a background process, restarted with a back-off when it exits, hangs, or is missing
 - Supports Gaudi 1, Gaudi 2, and Gaudi 3 generations
 - Supports PCIe, OAM, UBB, and HLS form factors
-- Located in `src/device/hlsmi/` (manager, parser, config, store, process)
+- Located in `src/device/hlsmi/` (manager, parser, config, store, process, stream)
 - Reader implementation in `src/device/readers/gaudi.rs`
 - Automatic device name mapping (e.g., HL-325L → Intel Gaudi 3 PCIe LP)
 - Follows the same singleton manager pattern as the macOS native metrics manager
@@ -649,7 +662,7 @@ export SUPPRESS_LOCALHOST_WARNING=1
 
 ### Debug Logging
 
-API mode and the Windows service log through `tracing` and honor `RUST_LOG`:
+API mode and the Windows service log through `tracing` and honor `RUST_LOG`. The default is `all_smi=info,tower_http=warn`; `tower_http=debug` adds two lines per request:
 
 ```bash
 RUST_LOG=debug cargo run --bin all-smi -- api --port 9090

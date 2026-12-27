@@ -25,12 +25,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::common::http_hosts::{http_host_identifier, parse_http_host_url};
+use crate::common::http_hosts::{MAX_REMOTE_HOSTS, http_host_identifier, parse_http_host_url};
 
 /// Largest hostfile accepted, in bytes.
 pub(crate) const MAX_HOSTFILE_BYTES: u64 = 10 * 1024 * 1024;
-/// Most host entries taken from one hostfile; later entries are dropped.
-pub(crate) const MAX_HOSTFILE_HOSTS: usize = 1000;
 
 /// Hosts parsed from a hostfile plus the warnings parsing produced, so each
 /// caller can report them on the channel it owns (stderr before the TUI
@@ -120,7 +118,7 @@ async fn read_bounded_async(path: &Path, max: u64) -> io::Result<String> {
 
 /// Parse hostfile text: one endpoint per line, blank lines and `#` comments
 /// skipped, every entry validated with the same URL contract as `--hosts`,
-/// and at most [`MAX_HOSTFILE_HOSTS`] entries kept.
+/// and at most [`MAX_REMOTE_HOSTS`] entries kept.
 pub(crate) fn parse_hostfile_content(content: &str) -> HostfileContents {
     let mut out = HostfileContents::default();
     let mut truncated = false;
@@ -129,7 +127,7 @@ pub(crate) fn parse_hostfile_content(content: &str) -> HostfileContents {
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
-        if out.hosts.len() >= MAX_HOSTFILE_HOSTS {
+        if out.hosts.len() >= MAX_REMOTE_HOSTS {
             truncated = true;
             break;
         }
@@ -142,7 +140,7 @@ pub(crate) fn parse_hostfile_content(content: &str) -> HostfileContents {
     }
     if truncated {
         out.warnings.push(format!(
-            "Hostfile contains more than {MAX_HOSTFILE_HOSTS} hosts, truncating"
+            "Hostfile contains more than {MAX_REMOTE_HOSTS} hosts, truncating"
         ));
     }
     out
@@ -161,14 +159,24 @@ pub(crate) fn read_hostfile(path: &Path) -> io::Result<HostfileContents> {
 
 /// Merge `--hosts` with hostfile hosts, keeping the first occurrence of each
 /// endpoint identity (`host:port`) and the order the operator wrote them in.
-pub(crate) fn merge_hosts(cli_hosts: &[String], file_hosts: &[String]) -> Vec<String> {
+/// At most [`MAX_REMOTE_HOSTS`] are kept, with a warning about the rest.
+pub(crate) fn merge_hosts(cli_hosts: &[String], file_hosts: &[String]) -> HostfileContents {
     let mut seen: HashSet<String> = HashSet::with_capacity(cli_hosts.len() + file_hosts.len());
-    cli_hosts
+    let mut hosts: Vec<String> = cli_hosts
         .iter()
         .chain(file_hosts)
         .filter(|host| seen.insert(http_host_identifier(host)))
         .cloned()
-        .collect()
+        .collect();
+    let mut warnings = Vec::new();
+    if hosts.len() > MAX_REMOTE_HOSTS {
+        warnings.push(format!(
+            "--hosts and the hostfile name {} hosts together, using the first {MAX_REMOTE_HOSTS}",
+            hosts.len()
+        ));
+        hosts.truncate(MAX_REMOTE_HOSTS);
+    }
+    HostfileContents { hosts, warnings }
 }
 
 /// Resolve the host list once: `--hosts` merged with the hostfile's hosts.
@@ -178,14 +186,13 @@ pub(crate) fn resolve_hosts(
     hostfile: Option<&str>,
 ) -> io::Result<HostfileContents> {
     let Some(file) = hostfile else {
-        return Ok(HostfileContents {
-            hosts: merge_hosts(cli_hosts, &[]),
-            warnings: Vec::new(),
-        });
+        return Ok(merge_hosts(cli_hosts, &[]));
     };
-    let contents = read_hostfile(Path::new(file))?;
+    let mut contents = read_hostfile(Path::new(file))?;
+    let merged = merge_hosts(cli_hosts, &contents.hosts);
+    contents.warnings.extend(merged.warnings);
     Ok(HostfileContents {
-        hosts: merge_hosts(cli_hosts, &contents.hosts),
+        hosts: merged.hosts,
         warnings: contents.warnings,
     })
 }

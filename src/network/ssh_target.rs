@@ -18,7 +18,10 @@
 //! parsing rules without pulling the entire SSH stack into scope.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
+
+use crate::parsing::sanitize::is_terminal_unsafe;
 
 /// Default SSH port applied when the operator omits an explicit `:port`
 /// suffix in `--ssh user@host` or the hostfile.
@@ -34,18 +37,25 @@ pub const MAX_HOSTFILE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_HOSTFILE_ENTRIES: usize = 1000;
 
 /// Errors emitted by [`parse_ssh_target`] and [`parse_hostfile`].
+///
+/// Parts of the input are printed with `{:?}` so that a message never repeats
+/// a control character it is complaining about.
 #[derive(Debug, thiserror::Error)]
 pub enum SshTargetError {
-    #[error("invalid SSH target `{0}`: missing `user@`")]
+    #[error("invalid SSH target {0:?}: missing `user@`")]
     MissingUser(String),
-    #[error("invalid SSH target `{0}`: missing host after `user@`")]
+    #[error("invalid SSH target {0:?}: missing host after `user@`")]
     MissingHost(String),
     #[error(
-        "invalid SSH target `{input}`: host `{host}` contains unsupported characters \
+        "invalid SSH target {input:?}: host {host:?} contains unsupported characters \
          (allowed: letters, digits, `-`, `.`, `:`, `_`)"
     )]
     InvalidHostChars { input: String, host: String },
-    #[error("invalid SSH target `{input}`: port `{port}` is not a valid u16")]
+    #[error(
+        "invalid SSH target {input:?}: user {user:?} contains whitespace or control characters"
+    )]
+    InvalidUserChars { input: String, user: String },
+    #[error("invalid SSH target {input:?}: port {port:?} is not a valid u16")]
     InvalidPort { input: String, port: String },
     #[error("hostfile I/O error at {path}: {source}")]
     Io {
@@ -120,6 +130,16 @@ pub fn parse_ssh_target(raw: &str) -> Result<SshTarget, SshTargetError> {
     let user = input[..at].to_string();
     if user.is_empty() {
         return Err(SshTargetError::MissingUser(input.to_string()));
+    }
+    // The user becomes part of the tab label through `host_id()`.
+    if user
+        .chars()
+        .any(|c| c.is_whitespace() || is_terminal_unsafe(c))
+    {
+        return Err(SshTargetError::InvalidUserChars {
+            input: input.to_string(),
+            user,
+        });
     }
     let rest = &input[at + 1..];
     if rest.is_empty() {
@@ -217,10 +237,12 @@ pub fn parse_hostfile(path: impl AsRef<Path>) -> Result<Vec<SshTarget>, SshTarge
     let path = path.as_ref();
     let path_str = path.display().to_string();
 
-    let metadata = fs::metadata(path).map_err(|source| SshTargetError::Io {
+    let io_error = |source| SshTargetError::Io {
         path: path_str.clone(),
         source,
-    })?;
+    };
+
+    let metadata = fs::metadata(path).map_err(io_error)?;
     if metadata.len() > MAX_HOSTFILE_BYTES {
         return Err(SshTargetError::FileTooLarge {
             path: path_str,
@@ -229,10 +251,22 @@ pub fn parse_hostfile(path: impl AsRef<Path>) -> Result<Vec<SshTarget>, SshTarge
         });
     }
 
-    let content = fs::read_to_string(path).map_err(|source| SshTargetError::Io {
-        path: path_str,
-        source,
-    })?;
+    // The metadata check does not bound the read: the file may grow, and a
+    // device or FIFO reports a length of 0. Read one byte past the limit at
+    // most, and reject when that byte is there.
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_HOSTFILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(io_error)?;
+    if bytes.len() as u64 > MAX_HOSTFILE_BYTES {
+        return Err(SshTargetError::FileTooLarge {
+            path: path_str,
+            actual: bytes.len() as u64,
+            limit: MAX_HOSTFILE_BYTES,
+        });
+    }
+    let content = String::from_utf8(bytes)
+        .map_err(|e| io_error(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
     parse_hostfile_content(&content)
 }
 
@@ -425,5 +459,81 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[0].user, "alice");
         assert_eq!(t[1].port, 2200);
+    }
+
+    #[test]
+    fn parse_hostfile_rejects_oversized_file() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(MAX_HOSTFILE_BYTES + 1).unwrap();
+        let err = parse_hostfile(file.path()).unwrap_err();
+        assert!(matches!(err, SshTargetError::FileTooLarge { .. }), "{err}");
+    }
+
+    /// `/dev/zero` reports a length of 0 and never ends.
+    #[cfg(unix)]
+    #[test]
+    fn parse_hostfile_rejects_non_regular_growth() {
+        let err = parse_hostfile("/dev/zero").unwrap_err();
+        assert!(
+            matches!(err, SshTargetError::FileTooLarge { actual, .. } if actual == MAX_HOSTFILE_BYTES + 1),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn parse_hostfile_reports_invalid_utf8() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"admin@dgx-01\n\xff\xfe\n").unwrap();
+        match parse_hostfile(file.path()).unwrap_err() {
+            SshTargetError::Io { source, .. } => {
+                assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+            }
+            other => panic!("expected Io, got {other}"),
+        }
+    }
+
+    #[test]
+    fn parse_hostfile_reads_targets() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "# fleet\nadmin@dgx-01\nadmin@dgx-02:2222\n").unwrap();
+        let ids: Vec<String> = parse_hostfile(file.path())
+            .unwrap()
+            .iter()
+            .map(SshTarget::host_id)
+            .collect();
+        assert_eq!(ids, ["admin@dgx-01:22", "admin@dgx-02:2222"]);
+    }
+
+    #[test]
+    fn rejects_user_with_control_characters_or_whitespace() {
+        for user in ["a\u{1b}b", "a\u{7}", "a\u{202e}b", "a b", "a\tb"] {
+            let e = parse_ssh_target(&format!("{user}@host")).unwrap_err();
+            assert!(
+                matches!(&e, SshTargetError::InvalidUserChars { user: u, .. } if u == user),
+                "{user:?}: {e:?}"
+            );
+        }
+        assert_eq!(
+            parse_ssh_target("svc.gpu_1-x@host").unwrap().user,
+            "svc.gpu_1-x"
+        );
+        assert_eq!(parse_ssh_target("관리자@host").unwrap().user, "관리자");
+    }
+
+    #[test]
+    fn error_messages_do_not_repeat_control_characters() {
+        for input in [
+            "no-user\u{1b}",
+            "@host\u{1b}",
+            "a\u{1b}b@host",
+            "user@ho\u{1b}st",
+            "user@[::1\u{1b}",
+            "user@[::1\u{1b}]",
+            "user@host:2\u{1b}2",
+            "user@[::1]:2\u{1b}2",
+        ] {
+            let message = parse_ssh_target(input).unwrap_err().to_string();
+            assert!(!message.chars().any(is_terminal_unsafe), "{message:?}");
+        }
     }
 }

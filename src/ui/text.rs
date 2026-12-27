@@ -19,15 +19,12 @@ use crossterm::{
     queue,
     style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
 };
+use unicode_width::UnicodeWidthChar;
 
-// Helper function to get display width of a single character
+/// Terminal cells taken by a single character: 2 for CJK and most emoji, 0 for
+/// combining marks and control characters, 1 for the rest.
 pub fn char_display_width(c: char) -> usize {
-    match c {
-        // Arrow characters that display as 1 character width
-        '←' | '→' | '↑' | '↓' => 1,
-        // Most other characters display as their char count
-        _ => 1,
-    }
+    c.width().unwrap_or(0)
 }
 
 // Helper function to calculate display width of a string, accounting for Unicode characters
@@ -151,7 +148,7 @@ fn copy_ansi_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, outp
 //
 // Returns `Cow::Borrowed` when the string already fits, avoiding allocation.
 pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
-    // Fast path: ASCII-only strings where byte length == display width
+    // Fast path: byte length is never smaller than display width
     if s.len() <= max_width {
         return Cow::Borrowed(s);
     }
@@ -177,6 +174,75 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> Cow<'_, str> {
     Cow::Borrowed(&s[..byte_end])
 }
 
+/// Drop `cols` display columns from the front of `s` without splitting a
+/// character.
+///
+/// When a wide character straddles the boundary it is dropped whole and the
+/// second value is the number of cells to fill: the caller emits that many
+/// spaces first so columns stay aligned. It is 1 for a double-width character
+/// and 0 when nothing straddles. Zero-width marks that belong to a dropped character
+/// are dropped with it.
+pub fn skip_display_columns(s: &str, cols: usize) -> (&str, usize) {
+    if cols == 0 {
+        return (s, 0);
+    }
+
+    let mut skipped = 0;
+    for (at, c) in s.char_indices() {
+        let char_width = char_display_width(c);
+        if skipped >= cols && char_width > 0 {
+            return (&s[at..], skipped - cols);
+        }
+        skipped += char_width;
+    }
+
+    ("", skipped.saturating_sub(cols))
+}
+
+/// Left-align `s` in `width` display columns (space padded, never truncating).
+///
+/// Use this instead of `{:<width$}`, which counts characters rather than cells.
+pub fn pad_to_width(s: &str, width: usize) -> Cow<'_, str> {
+    let padding = width.saturating_sub(display_width(s));
+    if padding == 0 {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(format!("{s}{:padding$}", ""))
+    }
+}
+
+/// Cut or pad `s` to exactly `width` display columns.
+pub fn fit_to_width(s: &str, width: usize) -> String {
+    pad_to_width(&truncate_to_width(s, width), width).into_owned()
+}
+
+/// The `width` display columns of `line` that start at column `offset`, padded
+/// with spaces so that they overwrite the previous frame.
+pub fn visible_columns(line: &str, offset: usize, width: usize) -> String {
+    let (rest, pad) = skip_display_columns(line, offset);
+    let pad = pad.min(width);
+    let mut visible = " ".repeat(pad);
+    visible.push_str(&fit_to_width(rest, width - pad));
+    visible
+}
+
+/// A scrolling name in a field of `width` display columns.
+///
+/// A name that fits is padded and does not move. A longer one is followed by a
+/// three-space gap and itself again, and the window starts at column `offset`
+/// of that text (see [`marquee_offset`]).
+pub fn marquee_window(text: &str, offset: usize, width: usize) -> String {
+    let text_width = display_width(text);
+    if text_width <= width {
+        return pad_to_width(text, width).into_owned();
+    }
+    visible_columns(
+        &format!("{text}   {text}"),
+        offset % (text_width + 3),
+        width,
+    )
+}
+
 // Helper function to format RAM values with appropriate units
 pub fn format_ram_value(gb_value: f64) -> String {
     if gb_value >= 1024.0 {
@@ -193,7 +259,7 @@ pub fn format_ram_value(gb_value: f64) -> String {
 ///
 /// When `width` is `None` (the common hot-path case), the text is printed
 /// directly without any intermediate `String` allocation. When `width` is
-/// `Some(w)`, the text is padded or truncated to exactly `w` characters.
+/// `Some(w)`, the text is padded or truncated to exactly `w` terminal cells.
 pub fn print_colored_text<W: Write>(
     stdout: &mut W,
     text: &str,
@@ -204,13 +270,8 @@ pub fn print_colored_text<W: Write>(
     match width {
         Some(w) => {
             // Width-adjusted path: only allocate when padding/truncation is needed
-            let adjusted: Cow<'_, str> = if text.len() > w {
-                truncate_to_width(text, w)
-            } else if text.len() < w {
-                Cow::Owned(format!("{text:<w$}"))
-            } else {
-                Cow::Borrowed(text)
-            };
+            let truncated = truncate_to_width(text, w);
+            let adjusted = pad_to_width(&truncated, w);
 
             if let Some(bg) = bg_color {
                 queue!(
@@ -255,23 +316,104 @@ pub fn print_colored_text<W: Write>(
     }
 }
 
-/// Marquee start position for a name of `text_len` bytes on frame
+/// Marquee start position for a name of `text_width` cells on frame
 /// `frame_counter`.
 ///
-/// The marquee advances one character every
+/// The marquee advances one cell every
 /// [`AppConfig::SCROLL_UPDATE_FREQUENCY`] drawn frames and wraps after
-/// `text_len + 3` steps (the name, a three-space gap, then the name
+/// `text_width + 3` steps (the name, a three-space gap, then the name
 /// again). Every row derives its offset from the shared frame counter,
 /// so no per-host or per-GPU scroll state has to be stored or pruned.
 /// Renderers ignore the offset for names short enough to fit.
-pub fn marquee_offset(frame_counter: u64, text_len: usize) -> usize {
+pub fn marquee_offset(frame_counter: u64, text_width: usize) -> usize {
     let step = frame_counter / crate::common::config::AppConfig::SCROLL_UPDATE_FREQUENCY;
-    (step % (text_len as u64 + 3)) as usize
+    (step % (text_width as u64 + 3)) as usize
+}
+
+/// Assert that a rendered frame holds no control character or escape sequence
+/// other than the kinds the renderers emit themselves.
+///
+/// Allowed are CR, LF, and an ESC that starts a CSI sequence ending in a final
+/// byte crossterm uses for colour, cursor movement, or clearing. Everything
+/// else that [`is_terminal_unsafe`] covers fails. An injected sequence of an
+/// allowed kind looks the same as a renderer's own, so a test should inject
+/// something else (a bare ESC, BEL) to detect a leak.
+///
+/// [`is_terminal_unsafe`]: crate::parsing::sanitize::is_terminal_unsafe
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn assert_only_renderer_escapes(frame: &str) {
+    let mut rest = frame.char_indices();
+    while let Some((at, c)) = rest.next() {
+        if c == '\x1b' {
+            let body = &frame[at + 1..];
+            let is_final = |c: char| ('@'..='~').contains(&c);
+            let end = body
+                .strip_prefix('[')
+                .and_then(|params| params.find(|c: char| !matches!(c, '0'..='9' | ';' | '?')))
+                .map(|len| len + 1);
+            let final_byte = end.and_then(|end| body[end..].chars().next());
+            assert!(
+                final_byte.is_some_and(|c| is_final(c) && "mABCDEFGHJKdhl".contains(c)),
+                "escape at byte {at} was not emitted by a renderer: {:?}",
+                body.chars().take(16).collect::<String>()
+            );
+            // Skip the sequence, which is ASCII: `[`, parameters, final byte.
+            for _ in 0..=end.unwrap_or(0) {
+                rest.next();
+            }
+        } else if c != '\r' && c != '\n' {
+            assert!(
+                !crate::parsing::sanitize::is_terminal_unsafe(c),
+                "unsafe character {c:?} at byte {at}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // -----------------------------------------------------------------------
+    // assert_only_renderer_escapes: the helper itself
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn renderer_escape_check_accepts_renderer_output() {
+        let mut frame = Vec::new();
+        print_colored_text(&mut frame, "가 text", Color::Red, Some(Color::Blue), None);
+        queue!(
+            frame,
+            Print("\r\n"),
+            crossterm::cursor::MoveTo(3, 4),
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::UntilNewLine)
+        )
+        .unwrap();
+        assert_only_renderer_escapes(std::str::from_utf8(&frame).unwrap());
+    }
+
+    #[test]
+    fn renderer_escape_check_rejects_everything_else() {
+        for frame in [
+            "\x1b",
+            "\x1b[",
+            "\x1b[3",
+            "\x1b]x",
+            "\x1bc",
+            "\x1b[1q",
+            "\x1b[1\x1b[0m",
+            "a\x07",
+            "a\tb",
+            "a\u{9b}",
+            "a\u{202e}",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| assert_only_renderer_escapes(frame)).is_err(),
+                "{frame:?} was accepted"
+            );
+        }
+    }
 
     // -----------------------------------------------------------------------
     // truncate_to_width: correctness and allocation behavior
@@ -336,6 +478,105 @@ mod tests {
     #[test]
     fn test_display_width_arrows() {
         assert_eq!(display_width("↑↓"), 2);
+    }
+
+    #[test]
+    fn display_width_counts_terminal_cells() {
+        assert_eq!(display_width("한"), 2);
+        assert_eq!(display_width("🚀"), 2);
+        assert_eq!(display_width("e\u{301}"), 1);
+        assert_eq!(display_width("│─█⣿…"), 5);
+    }
+
+    #[test]
+    fn truncate_to_width_never_exceeds_the_width_with_wide_characters() {
+        assert_eq!(truncate_to_width("한국어", 3), "한");
+        assert_eq!(truncate_to_width("한국어", 4), "한국");
+    }
+
+    // -----------------------------------------------------------------------
+    // skip_display_columns and pad_to_width
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn skip_display_columns_keeps_every_remaining_column_in_place() {
+        for s in ["CPU% MEM%", "CPU%↓ ←→", "a한국b어🚀", "e\u{301}한x"] {
+            let width = display_width(s);
+            for cols in 0..=width + 2 {
+                let (rest, pad) = skip_display_columns(s, cols);
+                // `rest` is a `&str`, so it cannot start inside a character;
+                // it must also be a suffix that ends at the same column.
+                assert!(s.ends_with(rest), "{s:?} at {cols}");
+                assert_eq!(
+                    pad + display_width(rest),
+                    width.saturating_sub(cols),
+                    "{s:?} at {cols}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skip_display_columns_pads_for_a_straddling_wide_character() {
+        assert_eq!(skip_display_columns("한국", 0), ("한국", 0));
+        assert_eq!(skip_display_columns("한국", 1), ("국", 1));
+        assert_eq!(skip_display_columns("한국", 2), ("국", 0));
+        assert_eq!(skip_display_columns("한국", 3), ("", 1));
+        assert_eq!(skip_display_columns("한국", 4), ("", 0));
+        // A combining mark goes with the character it belongs to.
+        assert_eq!(skip_display_columns("e\u{301}x", 1), ("x", 0));
+    }
+
+    #[test]
+    fn pad_to_width_counts_cells_and_never_truncates() {
+        assert_eq!(pad_to_width("ab", 4), "ab  ");
+        assert_eq!(pad_to_width("한", 4), "한  ");
+        assert!(matches!(pad_to_width("한국", 4), Cow::Borrowed("한국")));
+        assert!(matches!(pad_to_width("한국어", 4), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn marquee_window_of_an_ascii_name_is_a_plain_slice() {
+        assert_eq!(marquee_window("host", 0, 9), "host     ");
+        assert_eq!(marquee_window("host", 99, 9), "host     ");
+        assert_eq!(marquee_window("localhost", 4, 9), "localhost");
+        for name in ["very-long-hostname", "ten-chars!"] {
+            let extended = format!("{name}   {name}");
+            let cycle = name.len() + 3;
+            for offset in 0..cycle * 2 {
+                let start = offset % cycle;
+                assert_eq!(
+                    marquee_window(name, offset, 9),
+                    extended[start..start + 9],
+                    "{name} at {offset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn marquee_window_of_a_wide_name_always_fills_the_field() {
+        for name in ["서울-서버-노드", "한국", "a한b국c어d", "モデル名モデル名"]
+        {
+            let cycle = display_width(name) + 3;
+            for offset in 0..cycle {
+                let window = marquee_window(name, offset, 9);
+                assert_eq!(display_width(&window), 9, "{name} at {offset}: {window:?}");
+                assert!(!window.trim().is_empty(), "{name} at {offset}");
+            }
+            assert_eq!(marquee_window(name, cycle, 9), marquee_window(name, 0, 9));
+        }
+        assert_eq!(marquee_window("서울-서버-노드", 1, 9), " 울-서버-");
+    }
+
+    #[test]
+    fn print_colored_text_fills_the_requested_cells() {
+        for text in ["ab", "abcdefgh", "한", "한국어", "↓↓"] {
+            let mut out = Vec::new();
+            print_colored_text(&mut out, text, Color::White, None, Some(5));
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(ansi_display_width(&out), 5, "{text:?}");
+        }
     }
 
     #[test]

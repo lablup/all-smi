@@ -40,18 +40,22 @@ schema_version = 1
 # locale = "en"
 
 [local]
-# interval_secs = 2           # 0 = adaptive default
+# interval_secs = 2           # 1 to 3600; omit for the adaptive default
 
 [view]
 # hostfile = "~/.config/all-smi/hosts.csv"
 # hosts = []
-# interval_secs = 0           # 0 = adaptive based on host count
+# interval_secs = 3           # 1 to 3600; omit to adapt to the host count
 
 [api]
+# bind = "0.0.0.0"            # e.g. "127.0.0.1" or "::1" for this host only
 # port = 9090
 # socket = false              # bool or path (e.g. "/var/run/all-smi.sock")
 # processes = false
-# interval_secs = 3
+# process_scope = "gpu"       # "gpu" | "all" (every process on the host)
+# process_command = "full"    # "full" | "argv0" | "omit"
+# interval_secs = 3           # 1 to 3600
+# auth_token_file = "/etc/all-smi/api-token"   # require this bearer token; mode 0600
 
 [alerts]
 # enabled = true

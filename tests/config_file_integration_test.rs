@@ -17,12 +17,13 @@
 //! malformed input, unknown-keys behaviour, and the backward-compat
 //! aliases.
 //!
-//! The tests avoid shelling out to the compiled binary so they can run
-//! under `cargo test --lib` (no extra build step needed).
+//! The tests call the loader directly. Only the exit status for an invalid
+//! listen address needs the compiled binary.
 
 #![cfg(feature = "cli")]
 
 use all_smi::common::config_file::{self, ConfigError};
+use all_smi::utils::command::new_command;
 
 /// Shared mutex to serialise env-var mutation across tests. Cargo runs
 /// test functions on multiple threads by default; without this lock,
@@ -39,10 +40,14 @@ fn clear_all_env() {
         "ALL_SMI_VIEW_HOSTFILE",
         "ALL_SMI_VIEW_HOSTS",
         "ALL_SMI_VIEW_INTERVAL_SECS",
+        "ALL_SMI_API_BIND",
         "ALL_SMI_API_PORT",
         "ALL_SMI_API_SOCKET",
         "ALL_SMI_API_PROCESSES",
+        "ALL_SMI_API_PROCESS_SCOPE",
+        "ALL_SMI_API_PROCESS_COMMAND",
         "ALL_SMI_API_INTERVAL_SECS",
+        "ALL_SMI_API_AUTH_TOKEN_FILE",
         "ALL_SMI_ALERTS_TEMP_WARN_C",
         "ALL_SMI_ALERTS_TEMP_CRIT_C",
         "ALL_SMI_ALERTS_UTIL_IDLE_PCT",
@@ -396,4 +401,392 @@ fn tilde_paths_stored_verbatim_by_loader() {
         Some("~/my-wal.bin"),
         "loader preserves leading tilde verbatim"
     );
+}
+
+/// The process scope and command settings resolve default < file < env < CLI
+/// (issue #566).
+#[test]
+fn process_settings_resolve_from_every_source() {
+    use all_smi::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    std::fs::write(&path, "[api]\nport = 9090\n").unwrap();
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::Gpu);
+    assert_eq!(api.process_command, CommandPolicy::Full);
+
+    std::fs::write(
+        &path,
+        "[api]\nprocess_scope = \"all\"\nprocess_command = \"omit\"\n",
+    )
+    .unwrap();
+    let settings = config_file::load(Some(&path)).unwrap().settings;
+    assert_eq!(settings.api.process_scope, ProcessScope::All);
+    assert_eq!(settings.api.process_command, CommandPolicy::Omit);
+    assert!(settings.unknown_keys.is_empty());
+    assert!(config_file::validate_file(&path, true).is_ok());
+
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "gpu");
+        std::env::set_var("ALL_SMI_API_PROCESS_COMMAND", "argv0");
+    }
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::Gpu);
+    assert_eq!(api.process_command, CommandPolicy::Argv0);
+
+    // An empty variable is not a value.
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "");
+        std::env::set_var("ALL_SMI_API_PROCESS_COMMAND", "");
+    }
+    let api = config_file::load(Some(&path)).unwrap().settings.api;
+    assert_eq!(api.process_scope, ProcessScope::All);
+    clear_all_env();
+
+    let cli = all_smi::cli::Cli::try_parse_from([
+        "all-smi",
+        "api",
+        "--processes",
+        "--process-scope",
+        "all",
+        "--process-command",
+        "argv0",
+    ])
+    .unwrap();
+    let Some(all_smi::cli::Commands::Api(args)) = cli.command else {
+        panic!("expected the api subcommand");
+    };
+    assert_eq!(
+        args.process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Argv0,
+        }
+    );
+}
+
+/// An unknown value is an error in every source rather than a silent return
+/// to a default that may export more.
+#[test]
+fn unknown_process_settings_are_rejected() {
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    for (key, var, flag) in [
+        (
+            "process_scope",
+            "ALL_SMI_API_PROCESS_SCOPE",
+            "--process-scope",
+        ),
+        (
+            "process_command",
+            "ALL_SMI_API_PROCESS_COMMAND",
+            "--process-command",
+        ),
+    ] {
+        std::fs::write(&path, format!("[api]\n{key} = \"bogus\"\n")).unwrap();
+        for result in [
+            config_file::load(Some(&path)).map(|_| ()),
+            config_file::validate_file(&path, false).map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(matches!(error, ConfigError::Semantic(_)), "{error}");
+            assert!(error.to_string().contains(key), "{error}");
+        }
+
+        std::fs::write(&path, "[api]\n").unwrap();
+        unsafe {
+            std::env::set_var(var, "bogus");
+        }
+        let error = config_file::load(Some(&path)).map(|_| ()).unwrap_err();
+        assert!(matches!(error, ConfigError::Env(_)), "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("environment variable {var} must be")),
+            "{error}"
+        );
+        clear_all_env();
+
+        assert!(all_smi::cli::Cli::try_parse_from(["all-smi", "api", flag, "bogus"]).is_err());
+    }
+}
+
+/// `ApiArgs::merge_settings` fills what the command line left out and keeps
+/// what it set, over both the environment and the file (issue #566).
+#[test]
+fn api_options_on_the_command_line_win_over_env_and_file() {
+    use all_smi::cli::{ApiArgs, Cli, Commands};
+    use all_smi::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+    use clap::Parser;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[api]\nport = 9100\ninterval_secs = 7\nprocesses = true\nprocess_command = \"omit\"\n",
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("ALL_SMI_API_PROCESS_SCOPE", "all");
+    }
+    let settings = config_file::load(Some(&path)).unwrap().settings;
+    clear_all_env();
+
+    let mut args = ApiArgs::empty();
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9100), Some(7)));
+    assert_eq!(
+        args.process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Omit,
+        }
+    );
+
+    let cli = Cli::try_parse_from([
+        "all-smi",
+        "api",
+        "--port",
+        "9200",
+        "--processes=false",
+        "--process-scope",
+        "gpu",
+        "--process-command",
+        "full",
+    ])
+    .unwrap();
+    let Some(Commands::Api(mut args)) = cli.command else {
+        panic!("expected the api subcommand");
+    };
+    args.merge_settings(&settings);
+    assert_eq!((args.port, args.interval), (Some(9200), Some(7)));
+    assert_eq!(args.process_policy(), ProcessPolicy::default());
+}
+
+/// The listen address resolves default < file < env < CLI (issue #563).
+#[test]
+fn the_bind_address_resolves_from_every_source() {
+    use all_smi::cli::{Cli, Commands};
+    use clap::Parser;
+    use std::net::IpAddr;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // What `all-smi api [--bind ADDR]` listens on.
+    let resolve = |bind: Option<&str>| -> IpAddr {
+        let arguments = ["all-smi", "api"].into_iter();
+        let bind = bind.into_iter().flat_map(|address| ["--bind", address]);
+        let cli = Cli::try_parse_from(arguments.chain(bind)).unwrap();
+        let Some(Commands::Api(mut args)) = cli.command else {
+            panic!("expected the api subcommand");
+        };
+        args.merge_settings(&config_file::load(Some(&path)).unwrap().settings);
+        args.bind.unwrap()
+    };
+    let address = |value: &str| value.parse::<IpAddr>().unwrap();
+
+    std::fs::write(&path, "[api]\n").unwrap();
+    assert_eq!(resolve(None), address("0.0.0.0"));
+    std::fs::write(&path, "[api]\nbind = \"127.0.0.2\"\n").unwrap();
+    assert_eq!(resolve(None), address("127.0.0.2"));
+    unsafe {
+        std::env::set_var("ALL_SMI_API_BIND", "::1");
+    }
+    assert_eq!(resolve(None), address("::1"));
+    assert_eq!(resolve(Some("127.0.0.1")), address("127.0.0.1"));
+    // An empty variable is not a value.
+    unsafe {
+        std::env::set_var("ALL_SMI_API_BIND", "");
+    }
+    assert_eq!(resolve(None), address("127.0.0.2"));
+    clear_all_env();
+    assert!(config_file::validate_file(&path, true).is_ok());
+}
+
+/// Falling back to the default would listen on more than was asked for.
+#[test]
+fn an_invalid_bind_address_stops_all_smi() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let run = |config: &str, variable: Option<&str>, arguments: &[&str]| {
+        std::fs::write(&path, config).unwrap();
+        let mut command = new_command(env!("CARGO_BIN_EXE_all-smi"));
+        command
+            .args(["--config", path.to_str().unwrap(), "api"])
+            .args(arguments)
+            // Nothing may touch the state of the user who runs the tests.
+            .env("HOME", dir.path())
+            .env("XDG_CACHE_HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path());
+        if let Some(value) = variable {
+            command.env("ALL_SMI_API_BIND", value);
+        }
+        command.output().unwrap()
+    };
+    for output in [
+        run("[api]\nbind = \"localhost\"\n", None, &[]),
+        run("", Some("localhost"), &[]),
+        run("", None, &["--bind", "localhost"]),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("localhost"), "{stderr}");
+    }
+}
+
+/// These keys look like settings. Ignoring them would leave the API open to
+/// everyone although the file seems to restrict it.
+#[test]
+fn a_token_or_host_list_in_the_config_file_is_an_error() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let token = ["auth_token_file", "ALL_SMI_API_AUTH_TOKEN"].as_slice();
+    let hosts = ["ALL_SMI_API_ALLOWED_HOSTS"].as_slice();
+    for (config, named) in [
+        ("[api]\nauth_token = \"example-value\"\n", token),
+        ("[api]\nauth_token = 12345\n", token),
+        ("[api]\nallowed_hosts = [\"example-value\"]\n", hosts),
+        // Not even TOML, and the parser quotes the line it stops at.
+        ("[api]\nauth_token = example-value\n", &["line 2"]),
+    ] {
+        std::fs::write(&path, config).unwrap();
+        let validated = new_command(env!("CARGO_BIN_EXE_all-smi"))
+            .args(["config", "validate", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(validated.status.code(), Some(2), "{config}");
+        for error in [
+            config_file::load(Some(&path)).unwrap_err().to_string(),
+            String::from_utf8_lossy(&validated.stderr).into_owned(),
+        ] {
+            for name in named {
+                assert!(error.contains(name), "{error}");
+            }
+            assert!(!error.contains("example-value"), "{error}");
+            assert!(!error.contains("12345"), "{error}");
+        }
+    }
+}
+
+/// An empty path from the environment has to reach the API server, which
+/// refuses it. Dropping it here would start the server without a token.
+#[test]
+fn the_token_file_resolves_from_file_and_env() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_env();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let resolve = || config_file::load(Some(&path)).unwrap().settings;
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(resolve().api.auth_token_file, None);
+    std::fs::write(&path, "[api]\nauth_token_file = \"/from/file\"\n").unwrap();
+    assert!(resolve().unknown_keys.is_empty());
+    assert_eq!(resolve().api.auth_token_file.as_deref(), Some("/from/file"));
+    for value in ["/from/env", ""] {
+        unsafe {
+            std::env::set_var("ALL_SMI_API_AUTH_TOKEN_FILE", value);
+        }
+        assert_eq!(resolve().api.auth_token_file.as_deref(), Some(value));
+    }
+    clear_all_env();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_socket_setting_fills_only_an_absent_option() {
+    use all_smi::cli::ApiArgs;
+    use all_smi::common::config_file::{Settings, SocketSetting};
+
+    for (setting, expected) in [
+        (SocketSetting::Unset, None),
+        (SocketSetting::Bool(false), None),
+        (SocketSetting::Bool(true), Some("")),
+        (
+            SocketSetting::Path("/run/x.sock".into()),
+            Some("/run/x.sock"),
+        ),
+    ] {
+        let mut settings = Settings::default();
+        settings.api.socket = setting;
+        let mut args = ApiArgs::empty();
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), expected);
+
+        args.socket = Some("/cli.sock".to_string());
+        args.merge_settings(&settings);
+        assert_eq!(args.socket.as_deref(), Some("/cli.sock"));
+    }
+}
+
+/// Issue #572: an interval of 0 or far above an hour is brought into range,
+/// with one warning that names where it came from.
+#[test]
+fn intervals_out_of_range_are_clamped_from_every_source() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let resolved = |settings: &config_file::Settings| {
+        [
+            settings.local.interval_secs,
+            settings.view.interval_secs,
+            Some(settings.api.interval_secs),
+        ]
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (value, expected) in [("0", 1), ("999999", 3600)] {
+        clear_all_env();
+        let sections = ["local", "view", "api"];
+        let toml: String = sections
+            .iter()
+            .map(|section| format!("[{section}]\ninterval_secs = {value}\n"))
+            .collect();
+        std::fs::write(&path, toml).unwrap();
+        let outcome = config_file::load(Some(&path)).expect("must load");
+        assert_eq!(resolved(&outcome.settings), [Some(expected); 3]);
+        for section in sections {
+            let named = format!("{section}.interval_secs: {value} ");
+            let count = outcome.warnings.iter().filter(|w| w.starts_with(&named));
+            assert_eq!(count.count(), 1, "{named}: {:?}", outcome.warnings);
+        }
+        let validated = config_file::validate_file_with_warnings(&path, true).unwrap();
+        assert_eq!(validated.warnings.len(), 3, "{:?}", validated.warnings);
+
+        std::fs::write(&path, "").unwrap();
+        for section in ["LOCAL", "VIEW", "API"] {
+            unsafe {
+                std::env::set_var(format!("ALL_SMI_{section}_INTERVAL_SECS"), value);
+            }
+        }
+        let outcome = config_file::load(Some(&path)).expect("must load");
+        clear_all_env();
+        assert_eq!(resolved(&outcome.settings), [Some(expected); 3]);
+        assert_eq!(outcome.warnings.len(), 3, "{:?}", outcome.warnings);
+        for section in ["LOCAL", "VIEW", "API"] {
+            let named = format!("env ALL_SMI_{section}_INTERVAL_SECS: {value} ");
+            assert!(
+                outcome.warnings.iter().any(|w| w.starts_with(&named)),
+                "{named}: {:?}",
+                outcome.warnings
+            );
+        }
+    }
 }

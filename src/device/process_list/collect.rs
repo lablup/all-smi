@@ -16,9 +16,11 @@
 
 use std::collections::HashSet;
 
-use sysinfo::ProcessesToUpdate;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use super::{get_all_processes, merge_gpu_processes, process_row_refresh_kind};
+use super::{
+    ProcessScope, get_all_processes, merge_gpu_processes, process_row_refresh_kind, rows_for_pids,
+};
 use crate::device::traits::GpuReader;
 use crate::device::types::ProcessInfo;
 use crate::utils::system::with_global_system;
@@ -32,38 +34,121 @@ use crate::utils::system::with_global_system;
 /// one reader reports [`GpuReader::includes_system_processes`]; otherwise the
 /// result is the deduplicated union of the readers' GPU rows.
 pub fn collect_process_rows(readers: &[Box<dyn GpuReader>]) -> Vec<ProcessInfo> {
-    collect_process_rows_with(readers, |gpu_pids| {
+    collect_process_rows_scoped(readers, ProcessScope::All)
+}
+
+/// [`collect_process_rows`] limited to `scope`.
+///
+/// [`ProcessScope::All`] is [`collect_process_rows`]. [`ProcessScope::Gpu`]
+/// returns accelerator rows only: metadata is read for the readers' GPU PIDs
+/// and for no other process, so another process's user and command line are
+/// never collected. Reader sets that list no system processes return the same
+/// rows for both scopes.
+///
+/// `R` is a `Box` or an `Arc` of a reader.
+pub fn collect_process_rows_scoped<R: AsRef<dyn GpuReader>>(
+    readers: &[R],
+    scope: ProcessScope,
+) -> Vec<ProcessInfo> {
+    // Such a reader matches process names in the shared table, which the
+    // whole-system pass keeps filled. Nothing else fills it under `Gpu`, so
+    // read the names. CPU usage has to come from this pass as well: every
+    // sysinfo refresh of a process restarts its CPU measurement, so one taken
+    // by the PID pass below would cover only the moment between the two.
+    let names_read = scope == ProcessScope::Gpu
+        && readers
+            .iter()
+            .any(|r| r.as_ref().gpu_processes_need_process_names());
+    if names_read {
         with_global_system(|system| {
             system.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                process_row_refresh_kind(),
+                ProcessRefreshKind::nothing().with_cpu().without_tasks(),
             );
-            system.refresh_memory();
-            get_all_processes(system, gpu_pids)
-        })
-    })
+        });
+    }
+
+    collect_process_rows_scoped_with(
+        readers,
+        scope,
+        |gpu_pids| {
+            with_global_system(|system| {
+                system.refresh_processes_specifics(
+                    ProcessesToUpdate::All,
+                    true,
+                    process_row_refresh_kind(),
+                );
+                system.refresh_memory();
+                get_all_processes(system, gpu_pids)
+            })
+        },
+        |gpu_pids| {
+            with_global_system(|system| {
+                if !names_read {
+                    drop_exited_processes(system, gpu_pids);
+                }
+                let pids: Vec<Pid> = gpu_pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
+                let kind = if names_read {
+                    process_row_refresh_kind().without_cpu()
+                } else {
+                    process_row_refresh_kind()
+                };
+                system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
+                system.refresh_memory();
+                rows_for_pids(system, gpu_pids)
+            })
+        },
+    )
 }
 
-/// [`collect_process_rows`] with the system process pass injected.
+/// Drop processes that exited since they last used a GPU.
 ///
-/// Same guarantees as [`collect_process_rows`]. `baseline` runs at most once,
-/// and only when some reader reports
-/// [`GpuReader::includes_system_processes`].
-pub(crate) fn collect_process_rows_with<F>(
-    readers: &[Box<dyn GpuReader>],
-    baseline: F,
+/// A refresh limited to some PIDs only removes dead entries among those PIDs,
+/// so without this every GPU process that ever ran would stay in the shared
+/// table (on Windows together with an open process handle).
+fn drop_exited_processes(system: &mut System, gpu_pids: &HashSet<u32>) {
+    let others: Vec<Pid> = system
+        .processes()
+        .keys()
+        .filter(|pid| !gpu_pids.contains(&pid.as_u32()))
+        .copied()
+        .collect();
+    if !others.is_empty() {
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&others),
+            true,
+            ProcessRefreshKind::nothing().without_tasks(),
+        );
+    }
+}
+
+/// [`collect_process_rows_scoped`] with both process passes injected.
+///
+/// `all_rows` is the whole-system pass and `rows_for` the pass limited to the
+/// given PIDs. At most one of them runs, at most once, and only when some
+/// reader reports [`GpuReader::includes_system_processes`].
+pub(super) fn collect_process_rows_scoped_with<R, A, S>(
+    readers: &[R],
+    scope: ProcessScope,
+    all_rows: A,
+    rows_for: S,
 ) -> Vec<ProcessInfo>
 where
-    F: FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
+    R: AsRef<dyn GpuReader>,
+    A: FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
+    S: FnOnce(&HashSet<u32>) -> Vec<ProcessInfo>,
 {
-    if !readers.iter().any(|r| r.includes_system_processes()) {
+    if !readers
+        .iter()
+        .any(|r| r.as_ref().includes_system_processes())
+    {
         // GPU-only readers return GPU rows from `get_process_info`. Use it
         // rather than `get_gpu_processes`, which on Intel Linux yields bare
         // fdinfo rows with no name, user, CPU, or RSS.
         let mut gpu_rows = Vec::new();
         for reader in readers {
-            gpu_rows.extend(reader.get_process_info());
+            gpu_rows.extend(reader.as_ref().get_process_info());
         }
         return merge_gpu_processes(Vec::new(), gpu_rows);
     }
@@ -71,9 +156,13 @@ where
     let mut gpu_rows = Vec::new();
     let mut gpu_pids = HashSet::new();
     for reader in readers {
-        let (rows, pids) = reader.get_gpu_processes();
+        let (rows, pids) = reader.as_ref().get_gpu_processes();
         gpu_rows.extend(rows);
         gpu_pids.extend(pids);
     }
-    merge_gpu_processes(baseline(&gpu_pids), gpu_rows)
+    let base_rows = match scope {
+        ProcessScope::All => all_rows(&gpu_pids),
+        ProcessScope::Gpu => rows_for(&gpu_pids),
+    };
+    merge_gpu_processes(base_rows, gpu_rows)
 }

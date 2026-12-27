@@ -20,6 +20,10 @@ jobs:
     name: Upload to PPA (${{ matrix.distro }})
     runs-on: ubuntu-latest
     environment: packaging
+    # Takes precedence over the rust-toolchain.toml of the checked-out tag, so
+    # vendoring keeps using the version the Launchpad build uses.
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.vendor_rust }}
     strategy:
       fail-fast: false
       matrix:
@@ -131,9 +135,7 @@ jobs:
 
     - name: Install Rust ${{ matrix.vendor_rust }} for vendoring
       if: steps.check_distro.outputs.should_run == 'true'
-      uses: dtolnay/rust-toolchain@master
-      with:
-        toolchain: ${{ matrix.vendor_rust }}
+      run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
     - name: Validate lockfile with Rust ${{ matrix.vendor_rust }}
       if: steps.check_distro.outputs.should_run == 'true'

@@ -22,22 +22,15 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::device::{CpuInfo, GpuInfo, MemoryInfo};
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, MAX_PROCESS_ROWS};
 use crate::storage::info::StorageInfo;
 
 use super::super::chassis_metrics_parser::ChassisParseState;
 use super::super::prometheus_labels::Labels;
 use super::{
     CpuTierParseState, MetricsParser, MigParseState, ParsedMetrics, ParsedProcessRow,
-    ParsedRemoteMetrics, VgpuParseState,
+    ParsedRemoteMetrics, RowContext, VgpuParseState,
 };
-
-/// Limit the maximum size of HashMaps to prevent memory exhaustion
-const MAX_DEVICES_PER_TYPE: usize = 256;
-
-/// Cap process rows to keep a pathological scrape from turning into an OOM:
-/// 50 k rows is two orders of magnitude beyond any realistic node (the
-/// issue #189 target is 100 nodes x 50 procs = 5 k).
-const MAX_PROCESS_ROWS: usize = 50_000;
 
 /// Longest metric name (without the `all_smi_` prefix) accepted, in bytes.
 pub(crate) const MAX_METRIC_NAME_BYTES: usize = 256;
@@ -117,6 +110,8 @@ pub(crate) struct ParseAccumulator {
     /// Tier series + per-core `cpu_tier` labels, resolved after the loop
     /// because Prometheus line order is not guaranteed (issue #473).
     cpu_tier_state: CpuTierParseState,
+    /// Timestamp of every device row, formatted once per scrape.
+    time: String,
 }
 
 impl ParseAccumulator {
@@ -132,6 +127,9 @@ impl ParseAccumulator {
             process_info_map: HashMap::with_capacity(32),
             host_instance_name: None,
             cpu_tier_state: CpuTierParseState::new(),
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
         }
     }
 
@@ -144,6 +142,11 @@ impl ParseAccumulator {
         value: f64,
         host: &str,
     ) {
+        let ctx = RowContext {
+            host,
+            time: &self.time,
+        };
+
         // Extract instance name from the first metric that has it
         if self.host_instance_name.is_none()
             && let Some(instance) = labels.get("instance")
@@ -173,13 +176,7 @@ impl ParseAccumulator {
             || metric_name == "furiosa_pe_utilization_percent"
         {
             if self.gpu_info_map.len() < MAX_DEVICES_PER_TYPE {
-                parser.process_gpu_metrics(
-                    &mut self.gpu_info_map,
-                    metric_name,
-                    labels,
-                    value,
-                    host,
-                );
+                parser.process_gpu_metrics(&mut self.gpu_info_map, metric_name, labels, value, ctx);
             }
         } else if metric_name.starts_with("cpu_") {
             if self.cpu_info_map.len() < MAX_DEVICES_PER_TYPE {
@@ -188,7 +185,7 @@ impl ParseAccumulator {
                     metric_name,
                     labels,
                     value,
-                    host,
+                    ctx,
                     &mut self.cpu_tier_state,
                 );
             }
@@ -203,7 +200,7 @@ impl ParseAccumulator {
                     metric_name,
                     labels,
                     value,
-                    host,
+                    ctx,
                 );
             }
         } else if (metric_name.starts_with("storage_") || metric_name.starts_with("disk_"))

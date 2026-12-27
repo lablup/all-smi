@@ -28,7 +28,8 @@
 //!   and a failed pin is retried at the next attempt, so a driver installed
 //!   after start is still pinned. On Windows the pin loads `nvml.dll` from
 //!   System32 or the NVSMI directory only, never by bare name, so the copy
-//!   `nvml-wrapper` resolves afterwards is the trusted one.
+//!   `nvml-wrapper` resolves afterwards is the trusted one. If neither place
+//!   has it, init fails there instead of searching further.
 //! - [`shared_nvml`] keeps one `Arc<Nvml>` for every reader in the process,
 //!   and after a failed init it refuses to try again until a back-off window
 //!   (30 seconds, doubling up to 5 minutes) has passed. During the window the
@@ -50,6 +51,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use nvml_wrapper::Nvml;
+use nvml_wrapper::error::NvmlError;
 
 use super::nvml_pin::pin_library;
 #[cfg(test)]
@@ -305,9 +307,30 @@ static SHARED_NVML: NvmlSlot<Nvml> = NvmlSlot::new();
 /// Pin the library, then initialise NVML. Only ever called from inside a real
 /// init attempt, so the pin is never tried during a back-off or while a
 /// handle is cached.
-fn init_nvml() -> Result<Nvml, nvml_wrapper::error::NvmlError> {
-    pin_library();
-    Nvml::init()
+///
+/// On Windows the pin is required. `Nvml::init()` loads `nvml.dll` by bare
+/// name, and only a pinned module keeps that from searching the application
+/// directory, the current directory, and `PATH`.
+fn init_nvml() -> Result<Nvml, NvmlError> {
+    init_after_pin(
+        pin_library(),
+        cfg!(target_os = "windows"),
+        || NvmlError::LibraryNotFound,
+        Nvml::init,
+    )
+}
+
+/// Run `init` unless the pin is required and failed.
+fn init_after_pin<T, E>(
+    pinned: bool,
+    require_pin: bool,
+    missing: impl FnOnce() -> E,
+    init: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    if require_pin && !pinned {
+        return Err(missing());
+    }
+    init()
 }
 
 fn nvml_is_live(nvml: &Nvml) -> bool {

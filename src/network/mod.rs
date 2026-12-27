@@ -15,6 +15,7 @@
 mod chassis_metrics_parser;
 pub mod client;
 pub(crate) mod host_backoff;
+pub(crate) mod known_hosts;
 pub mod metrics_parser;
 pub mod nvidia_smi_shim;
 mod prometheus_labels;
@@ -23,7 +24,11 @@ mod scrape_task;
 pub mod ssh_client;
 pub mod ssh_decision;
 pub mod ssh_host_key;
+mod ssh_identity;
+mod ssh_owned_stream;
 pub mod ssh_target;
+#[cfg(test)]
+pub(crate) mod ssh_test_server;
 pub mod ssh_transport;
 pub mod webhook;
 

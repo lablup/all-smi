@@ -18,74 +18,52 @@
 //! `println!` and the stdout `tracing` layer both write into a handle
 //! nobody will ever read. `service run` therefore installs a rolling
 //! file subscriber before it does anything else, so a service that fails
-//! to start still leaves an explanation behind.
-//!
-//! Writes are synchronous rather than going through
-//! `tracing_appender::non_blocking`. A metrics exporter logs a handful
-//! of lines a minute, so the throughput argument for a background writer
-//! does not apply, and the buffered variant can lose the last lines when
-//! the process exits, which are exactly the lines that matter: the
-//! energy WAL flush and the reason for a shutdown.
+//! to start still leaves an explanation behind. [`file_log`] owns the files;
+//! this module decides where they go and that nobody else can touch them.
 
 #![warn(dead_code)]
 
 use std::path::PathBuf;
 
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
-
 use super::scm;
+use super::win_acl::{self, DirRole};
+use crate::api::file_log;
 use crate::common::paths;
 
-/// Filter applied when `RUST_LOG` is unset.
-///
-/// `info` rather than the `debug` the foreground `all-smi api` defaults
-/// to: this stream lands on a system volume and is retained for two
-/// weeks, so it has to stay quiet by default. Set `RUST_LOG` in the
-/// service's `Environment` registry value to raise it.
-pub const DEFAULT_FILTER: &str = "all_smi=info,tower_http=warn";
+/// `%PROGRAMDATA%\all-smi`, which also holds the machine-wide config.
+pub fn app_dir() -> PathBuf {
+    paths::program_data_app_dir(&paths::program_data_root())
+}
 
 /// `%PROGRAMDATA%\all-smi\logs`.
 pub fn log_dir() -> PathBuf {
-    paths::program_data_app_dir(&paths::program_data_root()).join(scm::LOG_DIR_NAME)
+    app_dir().join(scm::LOG_DIR_NAME)
 }
 
 /// Install the rolling file subscriber.
 ///
 /// Returns the directory the logs were opened in, or a description of
-/// why they could not be. The caller reports the failure through the
-/// SCM rather than aborting: a service that cannot write logs is
-/// degraded, not broken, and refusing to export metrics because of it
-/// would be the worse outcome.
+/// why they could not be. The service goes on without a log file then: a
+/// service that cannot write logs is degraded, not broken, and refusing to
+/// export metrics because of it would be the worse outcome. The same
+/// applies to a directory that cannot be trusted: nothing is written to
+/// it. The caller can only send the reason to stderr, which the Service
+/// Control Manager discards, so an operator learns it from an elevated
+/// `all-smi service install`, which runs its own check and names the path.
 pub fn init() -> Result<PathBuf, String> {
     let dir = log_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create the log directory {}: {e}", dir.display()))?;
+    let refused = |e: String| format!("no log file will be written: {e}");
+    let own_sid = win_acl::process_account_sid()
+        .map_err(|e| refused(format!("could not determine the service account: {e}")))?;
+    let mut notes = Vec::new();
+    for (path, role) in [(&app_dir(), DirRole::AppData), (&dir, DirRole::Logs)] {
+        notes.extend(win_acl::prepare_dir_at_service_start(path, role, &own_sid).map_err(refused)?);
+    }
 
-    let appender = RollingFileAppender::builder()
-        .rotation(Rotation::DAILY)
-        .filename_prefix(scm::LOG_FILE_PREFIX)
-        .filename_suffix(scm::LOG_FILE_SUFFIX)
-        .max_log_files(scm::LOG_RETENTION_FILES)
-        .build(&dir)
-        .map_err(|e| format!("could not open a log file in {}: {e}", dir.display()))?;
-
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_FILTER));
-
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(
-            tracing_subscriber::fmt::layer()
-                // A log file is not a terminal; escape sequences in it
-                // would corrupt every downstream reader.
-                .with_ansi(false)
-                .with_writer(appender),
-        )
-        .try_init()
-        .map_err(|e| format!("could not install the file logging subscriber: {e}"))?;
-
+    let dir = file_log::init(&dir)?;
+    for note in notes {
+        tracing::warn!("{note}");
+    }
     Ok(dir)
 }
 
@@ -102,13 +80,5 @@ mod tests {
             "logs must live under %PROGRAMDATA%: {}",
             dir.display()
         );
-    }
-
-    #[test]
-    fn the_default_filter_is_quieter_than_the_foreground_default() {
-        // The foreground `all-smi api` default is `all_smi=debug`; two
-        // weeks of that on a system volume is not acceptable.
-        assert!(DEFAULT_FILTER.contains("all_smi=info"));
-        assert!(!DEFAULT_FILTER.contains("debug"));
     }
 }

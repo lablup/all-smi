@@ -13,10 +13,12 @@
 // limitations under the License.
 
 use crate::device::GpuReader;
-use crate::device::common::execute_command_default;
+use crate::device::common::command_executor::CommandOutput;
 use crate::device::common::parsers::{parse_power, parse_temperature, parse_utilization};
+use crate::device::common::tool_path::RBLN_STAT;
+use crate::device::common::warn_throttled;
 use crate::device::readers::common_cache::{
-    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
+    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo, RetryGate,
 };
 use crate::device::readers::detail_keys::CARD_POWER_WATTS_DETAIL_KEY;
 use crate::device::types::{GPU_METRIC_UNAVAILABLE, GpuInfo, ProcessInfo};
@@ -24,9 +26,7 @@ use crate::utils::get_hostname;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, Visitor};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
 
 /// Custom deserializer that accepts both string and integer for the `npu` field.
 /// This ensures backward compatibility across different SDK versions:
@@ -165,53 +165,13 @@ where
         .filter_map(|context| match serde_json::from_value(context) {
             Ok(context) => Some(context),
             Err(error) => {
-                eprintln!("Skipping malformed Rebellions process context: {error}");
+                warn_throttled("rebellions.context", || {
+                    format!("Skipping malformed Rebellions process context: {error}")
+                });
                 None
             }
         })
         .collect())
-}
-
-/// How long a failed CLI lookup is remembered. A host can carry the device
-/// without `rbln-stat` installed; the lookup spawns `which` twice, so it is
-/// not repeated on every call, and a CLI installed later is still found
-/// after this interval.
-const RBLN_COMMAND_RETRY_INTERVAL: Duration = Duration::from_secs(60);
-
-/// The outcome of locating `rbln-stat` / `rbln-smi`.
-#[derive(Debug, Clone)]
-enum CommandLookup {
-    /// Command name and absolute path. Final for the process lifetime.
-    Found((String, PathBuf)),
-    /// Not installed when last looked for; look again at `retry_at`.
-    Missing { retry_at: Instant },
-}
-
-/// Cache for the rebellions command path, shared by every reader.
-static RBLN_COMMAND_CACHE: Mutex<Option<CommandLookup>> = Mutex::new(None);
-
-/// Resolve the CLI through `cache`, calling `resolve` only when nothing is
-/// cached or a `Missing` entry has reached its retry time.
-fn cached_command_lookup(
-    cache: &Mutex<Option<CommandLookup>>,
-    now: Instant,
-    resolve: impl FnOnce() -> Option<(String, PathBuf)>,
-) -> Option<(String, PathBuf)> {
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    match guard.as_ref() {
-        Some(CommandLookup::Found(found)) => return Some(found.clone()),
-        Some(CommandLookup::Missing { retry_at }) if now < *retry_at => return None,
-        _ => {}
-    }
-    let resolved = resolve();
-    *guard = Some(match &resolved {
-        Some(found) => CommandLookup::Found(found.clone()),
-        None => CommandLookup::Missing {
-            // An unrepresentable deadline degrades to "look again next call".
-            retry_at: now.checked_add(RBLN_COMMAND_RETRY_INTERVAL).unwrap_or(now),
-        },
-    });
-    resolved
 }
 
 /// Produces the stdout of one `rbln-stat --json` run, or `None` when the CLI
@@ -229,6 +189,8 @@ pub struct RebellionsNpuReader {
     response: CoalescedSlot<RblnResponse>,
     /// Runs the CLI; replaced by a counting fake in tests.
     stat_runner: StatRunner,
+    /// Holds the CLI back after a failed run.
+    stat_gate: RetryGate,
 }
 
 impl Default for RebellionsNpuReader {
@@ -248,14 +210,16 @@ impl RebellionsNpuReader {
             device_static_info: OnceLock::new(),
             response: CoalescedSlot::new(),
             stat_runner,
+            stat_gate: RetryGate::new(),
         }
     }
 
     /// This tick's parsed `rbln-stat --json` response, shared by both entry
-    /// points. A failed run or an unparseable response is not cached.
+    /// points. A failed run or an unparseable response is not cached, and
+    /// after a failed run the CLI is backed off.
     fn fetch_response(&self) -> Option<Arc<RblnResponse>> {
         self.response.get_or_fetch(COALESCE_WINDOW, || {
-            let stdout = (self.stat_runner)()?;
+            let stdout = self.stat_gate.run_cli(&self.stat_runner)?;
             serde_json::from_str(&stdout).ok()
         })
     }
@@ -384,72 +348,16 @@ impl RebellionsNpuReader {
     }
 }
 
-/// Determine which command to use (rbln-stat or rbln-smi).
-///
-/// A successful lookup is cached for the process lifetime and a failed one
-/// for [`RBLN_COMMAND_RETRY_INTERVAL`], see [`cached_command_lookup`].
-fn get_rebellions_command() -> Option<(String, PathBuf)> {
-    cached_command_lookup(
-        &RBLN_COMMAND_CACHE,
-        Instant::now(),
-        locate_rebellions_command,
-    )
-}
-
-/// Look for the CLI at its usual install paths, then on `PATH`.
-fn locate_rebellions_command() -> Option<(String, PathBuf)> {
-    // Check specific paths first
-    const PATHS: &[&str] = &[
-        "/usr/local/bin/rbln-stat",
-        "/usr/bin/rbln-stat",
-        "/usr/local/bin/rbln-smi",
-        "/usr/bin/rbln-smi",
-    ];
-
-    for path in PATHS {
-        if Path::new(path).exists() {
-            let cmd_name = Path::new(path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("rbln-stat")
-                .to_string();
-            return Some((cmd_name, PathBuf::from(path)));
-        }
-    }
-
-    // Check if commands are available in PATH
-    for cmd in &["rbln-stat", "rbln-smi"] {
-        if let Ok(output) = execute_command_default("which", &[cmd])
-            && output.status == 0
-            && let Some(path) = absolute_command_path(&output.stdout)
-        {
-            return Some((cmd.to_string(), path));
-        }
-    }
-
-    None
-}
-
 /// Run `rbln-stat --json` (or `rbln-smi`) and return its stdout.
 fn run_rbln_stat() -> Option<String> {
-    let (_command, path) = get_rebellions_command()?;
+    stat_stdout(RBLN_STAT.execute(&["--json"]).ok()?)
+}
 
-    // Validate path before execution to prevent path traversal
-    let path_str = match path.to_str() {
-        Some(s) if path.is_absolute() && !s.contains("..") => s,
-        Some(s) => {
-            eprintln!("Suspicious path detected: {s}");
-            return None;
-        }
-        None => {
-            eprintln!("Invalid path for Rebellions command");
-            return None;
-        }
-    };
-
-    execute_command_default(path_str, &["--json"])
-        .ok()
-        .map(|output| output.stdout)
+/// The stdout of a finished run, or `None` when it failed. JSON is accepted
+/// whatever the exit status.
+fn stat_stdout(output: CommandOutput) -> Option<String> {
+    let is_json = output.stdout.trim_start().starts_with('{');
+    (output.status == 0 || is_json).then_some(output.stdout)
 }
 
 impl GpuReader for RebellionsNpuReader {
@@ -651,10 +559,12 @@ fn create_process_info_from_context(
     uuid_by_npu: &std::collections::HashMap<u32, String>,
 ) -> ProcessInfo {
     let used_memory = parse_rbln_memory_bytes(&ctx.memalloc).unwrap_or_else(|| {
-        eprintln!(
-            "Failed to parse memory for process {}: {}",
-            ctx.pid, ctx.memalloc
-        );
+        warn_throttled("rebellions.context_memory", || {
+            format!(
+                "Failed to parse memory for process {}: {}",
+                ctx.pid, ctx.memalloc
+            )
+        });
         0
     });
 
@@ -693,7 +603,9 @@ fn create_process_info_from_context(
 // Helper function to parse temperature with fallback
 fn parse_temp_safe(temp_str: &str) -> u32 {
     parse_temperature(temp_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse temperature: {temp_str}");
+        warn_throttled("rebellions.temperature", || {
+            format!("Failed to parse temperature: {temp_str}")
+        });
         0
     })
 }
@@ -701,7 +613,9 @@ fn parse_temp_safe(temp_str: &str) -> u32 {
 // Helper function to parse power with fallback
 fn parse_power_safe(power_str: &str) -> f64 {
     parse_power(power_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse power: {power_str}");
+        warn_throttled("rebellions.power", || {
+            format!("Failed to parse power: {power_str}")
+        });
         0.0
     })
 }
@@ -709,7 +623,9 @@ fn parse_power_safe(power_str: &str) -> f64 {
 // Helper function to parse utilization with fallback
 fn parse_util_safe(util_str: &str) -> f64 {
     parse_utilization(util_str).unwrap_or_else(|| {
-        eprintln!("Failed to parse utilization: {util_str}");
+        warn_throttled("rebellions.utilization", || {
+            format!("Failed to parse utilization: {util_str}")
+        });
         0.0
     })
 }
@@ -763,12 +679,16 @@ fn parse_rbln_memory_bytes(mem_str: &str) -> Option<u64> {
 
 fn parse_memory(mem: &RblnMemoryInfo) -> (u64, u64) {
     let used = parse_rbln_memory_bytes(&mem.used).unwrap_or_else(|| {
-        eprintln!("Failed to parse used memory: {}", mem.used);
+        warn_throttled("rebellions.used_memory", || {
+            format!("Failed to parse used memory: {}", mem.used)
+        });
         0
     });
 
     let total = parse_rbln_memory_bytes(&mem.total).unwrap_or_else(|| {
-        eprintln!("Failed to parse total memory: {}", mem.total);
+        warn_throttled("rebellions.total_memory", || {
+            format!("Failed to parse total memory: {}", mem.total)
+        });
         0
     });
 
@@ -781,17 +701,6 @@ fn extract_process_name(cmd: &str) -> String {
         .and_then(|path| path.split('/').next_back())
         .unwrap_or("unknown")
         .to_string()
-}
-
-fn absolute_command_path(which_stdout: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(
-        which_stdout
-            .lines()
-            .find(|line| !line.trim().is_empty())?
-            .trim(),
-    );
-    let path_str = path.to_str()?;
-    (path.is_absolute() && !path_str.contains("..")).then_some(path)
 }
 
 #[cfg(test)]
@@ -1094,20 +1003,6 @@ mod tests {
         assert_eq!(extract_process_name("/usr/bin/python3 train.py"), "python3");
         assert_eq!(extract_process_name("rbln-serve"), "rbln-serve");
     }
-
-    #[test]
-    fn command_discovery_keeps_only_safe_absolute_paths() {
-        // A rooted path without a drive letter is not absolute on Windows, so
-        // `which` output for the Linux-only rbln tools is only accepted on Unix.
-        #[cfg(unix)]
-        assert_eq!(
-            absolute_command_path("/opt/rebellions/bin/rbln-stat\n"),
-            Some(PathBuf::from("/opt/rebellions/bin/rbln-stat"))
-        );
-        assert_eq!(absolute_command_path("rbln-stat\n"), None);
-        assert_eq!(absolute_command_path("/opt/../tmp/rbln-stat\n"), None);
-        assert_eq!(absolute_command_path("\n"), None);
-    }
 }
 
 #[cfg(all(test, feature = "cli"))]
@@ -1117,7 +1012,9 @@ mod atom_max_tests;
 #[cfg(test)]
 mod spawn_caching_tests {
     use super::*;
+    use crate::device::readers::common_cache::CLI_INITIAL_BACKOFF;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     /// Smallest response the reader accepts: one device, one context.
     const RESPONSE: &str = r#"{
@@ -1175,39 +1072,45 @@ mod spawn_caching_tests {
     }
 
     #[test]
-    fn a_failed_run_is_not_cached() {
+    fn a_failing_cli_is_not_run_again_inside_the_back_off() {
         let (reader, calls) = counting_reader(None);
 
+        for _ in 0..5 {
+            assert!(reader.get_gpu_info().is_empty());
+            assert!(reader.get_process_info().is_empty());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        reader
+            .stat_gate
+            .set_test_now(Instant::now() + CLI_INITIAL_BACKOFF);
         assert!(reader.get_gpu_info().is_empty());
-        assert!(reader.get_process_info().is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
-    fn a_missing_cli_is_looked_up_once_per_retry_interval() {
-        let cache = Mutex::new(None);
-        let lookups = AtomicUsize::new(0);
-        let not_found = || {
-            lookups.fetch_add(1, Ordering::SeqCst);
-            None
-        };
-        let t0 = Instant::now();
+    fn a_working_cli_without_devices_is_not_backed_off() {
+        for stdout in [r#"{"KMD_version": "3.0.0", "devices": []}"#, ""] {
+            let (reader, calls) = counting_reader(Some(stdout));
+            let t0 = Instant::now();
+            for tick in 1..=3 {
+                reader.response.set_test_now(t0 + COALESCE_WINDOW * tick);
+                assert!(reader.get_gpu_info().is_empty());
+                assert_eq!(calls.load(Ordering::SeqCst), tick as usize, "{stdout:?}");
+            }
+        }
+    }
 
-        assert!(cached_command_lookup(&cache, t0, not_found).is_none());
-        assert!(cached_command_lookup(&cache, t0 + Duration::from_secs(59), not_found).is_none());
-        assert_eq!(lookups.load(Ordering::SeqCst), 1);
-
-        // After the interval a CLI installed in the meantime is found, and
-        // from then on the lookup is never repeated.
-        let installed = || {
-            lookups.fetch_add(1, Ordering::SeqCst);
-            Some(("rbln-stat".to_string(), PathBuf::from("/usr/bin/rbln-stat")))
+    #[test]
+    fn a_non_zero_status_is_a_failure_unless_it_comes_with_json() {
+        let output = |status, stdout: &str| CommandOutput {
+            status,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
         };
-        let later = t0 + RBLN_COMMAND_RETRY_INTERVAL;
-        let found = cached_command_lookup(&cache, later, installed);
-        assert_eq!(found.map(|(name, _)| name).as_deref(), Some("rbln-stat"));
-        assert!(cached_command_lookup(&cache, later, installed).is_some());
-        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+        assert_eq!(stat_stdout(output(1, "driver not loaded")), None);
+        assert_eq!(stat_stdout(output(1, " {}")).as_deref(), Some(" {}"));
+        assert_eq!(stat_stdout(output(0, "")).as_deref(), Some(""));
     }
 }
 

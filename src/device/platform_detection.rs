@@ -13,23 +13,76 @@
 // limitations under the License.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_os = "linux")]
 use crate::device::common::constants::google_tpu::is_libtpu_available;
+use crate::device::common::constants::macos_tools;
 use crate::device::common::execute_command_default;
+#[cfg(target_os = "linux")]
+use crate::device::common::tool_path::TT_SMI;
+use crate::device::common::tool_path::{HL_SMI, NVIDIA_SMI, RBLN_STAT};
 
 mod pci;
 pub(crate) use pci::{PciDevice, any_pci_device, vendor};
 
-// Platform detection results are immutable for the lifetime of the process:
-// hardware doesn't appear or disappear at runtime. Cache each detection call
+// Platform detection results are kept for the lifetime of the process:
+// hardware doesn't appear or disappear at runtime. The exception is an NVIDIA
+// GPU on Windows, which is detected through its driver, and the driver can
+// become ready after all-smi started (`recheck_nvidia`). Cache each detection call
 // in a process-global OnceLock so expensive probes (e.g. `system_profiler
 // SPPCIDataType` on macOS, `lspci` on Linux, `nvidia-smi -L` everywhere) run
 // at most once, instead of being re-executed on every view refresh cycle.
 
+/// A cached detection that may later turn from absent to present, once.
+struct Presence {
+    first: OnceLock<bool>,
+    /// A later probe found the device.
+    found_late: AtomicBool,
+}
+
+impl Presence {
+    const fn new() -> Self {
+        Self {
+            first: OnceLock::new(),
+            found_late: AtomicBool::new(false),
+        }
+    }
+
+    /// The cached answer, probing on the first call only.
+    fn get(&self, probe: impl FnOnce() -> bool) -> bool {
+        self.found_late.load(Ordering::Acquire) || *self.first.get_or_init(probe)
+    }
+
+    /// Probe again if the cached answer is absent. Present is final.
+    #[cfg(any(all(target_os = "windows", feature = "cli"), test))]
+    fn recheck(&self, probe: impl FnOnce() -> bool) -> bool {
+        if self.first.get().is_none() {
+            return self.get(probe);
+        }
+        if self.get(|| false) {
+            return true;
+        }
+        let present = probe();
+        if present {
+            self.found_late.store(true, Ordering::Release);
+        }
+        present
+    }
+}
+
+static NVIDIA: Presence = Presence::new();
+
 pub fn has_nvidia() -> bool {
-    static CACHE: OnceLock<bool> = OnceLock::new();
-    *CACHE.get_or_init(detect_nvidia)
+    NVIDIA.get(detect_nvidia)
+}
+
+/// Look for an NVIDIA GPU again after an earlier detection found none. Every
+/// [`has_nvidia`] caller sees a device found here. Runs `nvidia-smi -L`, so
+/// callers limit how often they ask.
+#[cfg(all(target_os = "windows", feature = "cli"))] // only the api loop asks
+pub(crate) fn recheck_nvidia() -> bool {
+    NVIDIA.recheck(detect_nvidia)
 }
 
 fn detect_nvidia() -> bool {
@@ -43,7 +96,8 @@ fn detect_nvidia() -> bool {
     // On Intel Macs, use system_profiler to check for NVIDIA devices
     if std::env::consts::OS == "macos" {
         // First check system_profiler for NVIDIA PCI devices
-        if let Ok(output) = execute_command_default("system_profiler", &["SPPCIDataType"])
+        if let Ok(output) =
+            execute_command_default(macos_tools::SYSTEM_PROFILER, &["SPPCIDataType"])
             && output.status == 0
         {
             // Look for NVIDIA in the output - could be in Type field or device name
@@ -53,7 +107,7 @@ fn detect_nvidia() -> bool {
         }
 
         // Fallback to nvidia-smi check
-        if let Ok(output) = execute_command_default("nvidia-smi", &["-L"])
+        if let Ok(output) = NVIDIA_SMI.execute(&["-L"])
             && output.status == 0
         {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -68,7 +122,7 @@ fn detect_nvidia() -> bool {
     // On Windows, check if nvidia-smi is available and can list GPUs
     if std::env::consts::OS == "windows" {
         // Try nvidia-smi first (most reliable on Windows)
-        if let Ok(output) = execute_command_default("nvidia-smi", &["-L"])
+        if let Ok(output) = NVIDIA_SMI.execute(&["-L"])
             && output.status == 0
         {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -92,7 +146,7 @@ fn detect_nvidia() -> bool {
     }
 
     // Fallback: Check if nvidia-smi can actually list GPUs
-    if let Ok(output) = execute_command_default("nvidia-smi", &["-L"]) {
+    if let Ok(output) = NVIDIA_SMI.execute(&["-L"]) {
         // Check both exit status and output content
         if output.status == 0 {
             // nvidia-smi -L outputs lines like "GPU 0: NVIDIA GeForce..."
@@ -231,7 +285,7 @@ fn detect_apple_silicon() -> bool {
     // Treat the failure as "not Apple Silicon" instead: every caller of this
     // function already has a working non-Apple-Silicon path, so degrading is
     // strictly better than panicking.
-    match execute_command_default("uname", &["-m"]) {
+    match execute_command_default(macos_tools::UNAME, &["-m"]) {
         Ok(output) => output.stdout.trim() == "arm64",
         Err(_) => false,
     }
@@ -245,7 +299,7 @@ fn detect_apple_silicon() -> bool {
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 fn is_translated_process() -> bool {
     matches!(
-        execute_command_default("sysctl", &["-n", "sysctl.proc_translated"]),
+        execute_command_default(macos_tools::SYSCTL, &["-n", "sysctl.proc_translated"]),
         Ok(output) if output.status == 0 && output.stdout.trim() == "1"
     )
 }
@@ -313,7 +367,7 @@ fn detect_tenstorrent() -> bool {
     }
 
     // Last resort: check if tt-smi can actually list devices
-    if let Ok(output) = execute_command_default("tt-smi", &["-s", "--snapshot_no_tty"])
+    if let Ok(output) = TT_SMI.execute(&["-s", "--snapshot_no_tty"])
         && output.status == 0
     {
         // Check if output contains device_info
@@ -387,23 +441,12 @@ fn detect_rebellions() -> bool {
         return true;
     }
 
-    // Last resort: check if rbln-stat or rbln-smi can actually list devices
-    for cmd in &[
-        "rbln-stat",
-        "/usr/local/bin/rbln-stat",
-        "/usr/bin/rbln-stat",
-        "rbln-smi",
-        "/usr/local/bin/rbln-smi",
-        "/usr/bin/rbln-smi",
-    ] {
-        if let Ok(output) = execute_command_default(cmd, &["-j"])
-            && output.status == 0
-        {
-            // Check if output contains device information
-            if output.stdout.contains("\"devices\"") && output.stdout.contains("\"uuid\"") {
-                return true;
-            }
-        }
+    // Last resort: check if rbln-stat (or rbln-smi) can actually list devices
+    if let Ok(output) = RBLN_STAT.execute(&["-j"])
+        && output.status == 0
+    {
+        // Check if output contains device information
+        return output.stdout.contains("\"devices\"") && output.stdout.contains("\"uuid\"");
     }
 
     false
@@ -551,7 +594,7 @@ fn detect_gaudi() -> bool {
     }
 
     // Last resort: check if hl-smi can actually list devices
-    if let Ok(output) = execute_command_default("hl-smi", &["-L"])
+    if let Ok(output) = HL_SMI.execute(&["-L"])
         && output.status == 0
     {
         // Check if output contains device listing
@@ -590,6 +633,36 @@ mod tests {
 
     /// Verbatim `lspci -nn` line from a live 8x RBLN-CA22 (ATOM Plus) node.
     const REBELLIONS_LSPCI_LINE: &str = "03:00.0 Processing accelerators [1200]: Rebellions Inc. RBLN-CA22 (PF) [1eff:1220] (rev 03)";
+
+    #[test]
+    fn a_device_that_appears_late_is_latched() {
+        let presence = Presence::new();
+        assert!(!presence.get(|| false));
+        assert!(!presence.get(|| true), "get probes only once");
+
+        assert!(!presence.recheck(|| false));
+        assert!(!presence.get(|| true));
+
+        assert!(presence.recheck(|| true));
+        assert!(presence.get(|| panic!("the answer is cached")));
+        assert!(presence.recheck(|| panic!("present is never probed again")));
+    }
+
+    #[test]
+    fn a_device_found_first_is_never_probed_again() {
+        let presence = Presence::new();
+        assert!(presence.get(|| true));
+        assert!(presence.recheck(|| panic!("present is never probed again")));
+
+        // A recheck before any detection is the first detection.
+        let probes = std::cell::Cell::new(0);
+        let unknown = Presence::new();
+        assert!(!unknown.recheck(|| {
+            probes.set(probes.get() + 1);
+            false
+        }));
+        assert_eq!(probes.get(), 1);
+    }
 
     /// Regression: any accel node that was not a Google TPU was taken for a
     /// Gaudi, so a REBEL100 host reported Intel Gaudi next to Rebellions.

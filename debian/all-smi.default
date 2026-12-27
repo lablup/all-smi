@@ -8,10 +8,18 @@
 # /etc/all-smi/config.toml, which beats the compiled default. Settings that
 # have no environment variable live in the TOML file only.
 #
+#ALL_SMI_API_BIND=127.0.0.1
 #ALL_SMI_API_PORT=9090
 #ALL_SMI_API_INTERVAL_SECS=3
+#ALL_SMI_API_SECTION_TIMEOUT_SECS=
 #ALL_SMI_API_PROCESSES=true
+#ALL_SMI_API_PROCESS_SCOPE=gpu
+#ALL_SMI_API_PROCESS_COMMAND=full
 #ALL_SMI_API_SOCKET=/run/all-smi/all-smi.sock
+# A file with mode 0600 that belongs to the service account.
+#ALL_SMI_API_AUTH_TOKEN_FILE=/etc/all-smi/api-token
+#ALL_SMI_API_ALLOWED_HOSTS=
+#ALL_SMI_API_MAX_CONNECTIONS=512
 #ALL_SMI_API_CORS_ALLOWED_ORIGINS=
 #ALL_SMI_API_MAX_SSE_SUBSCRIBERS=
 #RUST_LOG=info

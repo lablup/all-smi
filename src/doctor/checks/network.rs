@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
+use crate::common::http_hosts::redact_target_userinfo;
+
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&DNS, &TCP, &HTTP];
@@ -48,18 +50,32 @@ static HTTP: Check = Check {
     run: check_http,
 };
 
-fn parse_target(raw: &str) -> Option<(String, u16, Option<Url>)> {
-    if raw.contains("://") {
-        let url = Url::parse(raw).ok()?;
-        let host = url.host_str()?.to_string();
-        let port = url.port_or_known_default()?;
-        Some((host, port, Some(url)))
-    } else if let Some((host, port_str)) = raw.rsplit_once(':') {
-        let port: u16 = port_str.parse().ok()?;
-        Some((host.to_string(), port, None))
-    } else {
-        Some((raw.to_string(), 9090, None))
+/// Port of a target that names none and has no scheme to imply one.
+const DEFAULT_PORT: u16 = 9090;
+
+/// Host, port and URL of a target. The scheme may be left out.
+fn parse_target(raw: &str) -> Option<(String, u16, Url)> {
+    let has_scheme = raw.contains("://");
+    // `http:/host` would otherwise read as a host called `http`.
+    if !has_scheme && raw.contains(":/") {
+        return None;
     }
+    let mut url = if has_scheme {
+        Url::parse(raw).ok()?
+    } else {
+        Url::parse(&format!("http://{raw}")).ok()?
+    };
+    if !has_scheme && url.port().is_none() {
+        // `Url` drops a port that is the scheme's default, so `host:80` looks
+        // like a host without a port here.
+        let authority = raw.split(['/', '?', '#']).next().unwrap_or(raw);
+        if !authority.ends_with(":80") {
+            url.set_port(Some(DEFAULT_PORT)).ok()?;
+        }
+    }
+    let host = url.host_str().filter(|host| !host.is_empty())?.to_string();
+    let port = url.port_or_known_default()?;
+    Some((host, port, url))
 }
 
 fn check_dns(ctx: &CheckCtx) -> CheckResult {
@@ -69,16 +85,18 @@ fn check_dns(ctx: &CheckCtx) -> CheckResult {
     let mut failures: Vec<String> = Vec::new();
     let mut successes: Vec<String> = Vec::new();
     for raw in &ctx.remote_checks {
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
         let Some((host, port, _)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
         match format!("{host}:{port}").to_socket_addrs() {
             Ok(iter) => {
                 let count = iter.count();
-                successes.push(format!("{raw}: {count} addr"));
+                successes.push(format!("{shown}: {count} addr"));
             }
-            Err(e) => failures.push(format!("{raw}: {e}")),
+            Err(e) => failures.push(format!("{shown}: {e}")),
         }
     }
     if failures.is_empty() {
@@ -103,14 +121,16 @@ fn check_tcp(ctx: &CheckCtx) -> CheckResult {
     let per_target = Duration::from_millis(750);
 
     for raw in &ctx.remote_checks {
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
         let Some((host, port, _)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
         let addrs = match format!("{host}:{port}").to_socket_addrs() {
             Ok(v) => v.collect::<Vec<_>>(),
             Err(e) => {
-                failures.push(format!("{raw}: resolve: {e}"));
+                failures.push(format!("{shown}: resolve: {e}"));
                 continue;
             }
         };
@@ -124,9 +144,9 @@ fn check_tcp(ctx: &CheckCtx) -> CheckResult {
         }
         let elapsed = start.elapsed().as_millis();
         if ok {
-            results.push(format!("{raw}: ok in {elapsed} ms"));
+            results.push(format!("{shown}: ok in {elapsed} ms"));
         } else {
-            failures.push(format!("{raw}: unreachable"));
+            failures.push(format!("{shown}: unreachable"));
         }
     }
 
@@ -175,20 +195,15 @@ fn check_http(ctx: &CheckCtx) -> CheckResult {
     let mut failures: Vec<String> = Vec::new();
 
     for raw in &ctx.remote_checks {
-        let Some((host, port, url_opt)) = parse_target(raw) else {
-            failures.push(format!("{raw}: unparseable"));
+        // Never `raw` in a message: a target may carry credentials.
+        let shown = redact_target_userinfo(raw);
+        let Some((_, _, mut url)) = parse_target(raw) else {
+            failures.push(format!("{shown}: unparseable"));
             continue;
         };
-        let url = match url_opt {
-            Some(u) => {
-                let mut u = u;
-                if u.path() == "/" || u.path().is_empty() {
-                    u.set_path("/metrics");
-                }
-                u.to_string()
-            }
-            None => format!("http://{host}:{port}/metrics"),
-        };
+        if url.path() == "/" || url.path().is_empty() {
+            url.set_path("/metrics");
+        }
         let outcome = rt.block_on(async {
             // Redirects are disabled: the diagnostic should probe the
             // user-supplied URL itself, not whatever it redirects to.
@@ -206,17 +221,22 @@ fn check_http(ctx: &CheckCtx) -> CheckResult {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|e| e.to_string())?;
-            let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+            // The error text would repeat the URL, whatever it contains.
+            let resp = client
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| e.without_url().to_string())?;
             Ok::<u16, String>(resp.status().as_u16())
         });
         match outcome {
             Ok(code) if (200..300).contains(&code) => {
-                results.push(format!("{raw}: HTTP {code}"));
+                results.push(format!("{shown}: HTTP {code}"));
             }
             Ok(code) => {
-                failures.push(format!("{raw}: HTTP {code}"));
+                failures.push(format!("{shown}: HTTP {code}"));
             }
-            Err(e) => failures.push(format!("{raw}: {e}")),
+            Err(e) => failures.push(format!("{shown}: {e}")),
         }
     }
 
@@ -237,5 +257,72 @@ fn check_http(ctx: &CheckCtx) -> CheckResult {
             ),
             Some("verify all-smi api is running on the failing remote(s)".to_string()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_parse_with_and_without_a_scheme() {
+        for (raw, host, port, url) in [
+            ("node", "node", 9090, "http://node:9090/"),
+            ("node:9191", "node", 9191, "http://node:9191/"),
+            ("node:80", "node", 80, "http://node/"),
+            (
+                "user:pass@node:9191",
+                "node",
+                9191,
+                "http://user:pass@node:9191/",
+            ),
+            (
+                "user:pass@node",
+                "node",
+                9090,
+                "http://user:pass@node:9090/",
+            ),
+            (
+                "[2001:db8::1]:9191",
+                "[2001:db8::1]",
+                9191,
+                "http://[2001:db8::1]:9191/",
+            ),
+            ("node:9191/m", "node", 9191, "http://node:9191/m"),
+            ("http://node", "node", 80, "http://node/"),
+            ("https://node", "node", 443, "https://node/"),
+        ] {
+            let parsed = parse_target(raw).unwrap_or_else(|| panic!("{raw} parses"));
+            assert_eq!(
+                (parsed.0.as_str(), parsed.1, parsed.2.as_str()),
+                (host, port, url),
+                "{raw}"
+            );
+        }
+        for raw in ["", "node:port", "http://", "http:/node"] {
+            assert!(parse_target(raw).is_none(), "{raw}");
+        }
+    }
+
+    /// No check repeats a password, however the target spells it.
+    #[test]
+    fn messages_never_contain_a_password() {
+        let ctx = CheckCtx {
+            remote_checks: [
+                "http://user:examplepass@127.0.0.1:1",
+                "user:examplepass@127.0.0.1:1",
+                "http://user:example/pass@127.0.0.1:1",
+                "http:/user:examplepass@127.0.0.1:1",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..CheckCtx::default()
+        };
+        for check in [check_dns, check_tcp, check_http] {
+            let text = format!("{:?}", check(&ctx));
+            assert!(text.contains("***@127.0.0.1:1"), "{text}");
+            assert!(!text.contains("pass"), "{text}");
+            assert!(!text.contains("user"), "{text}");
+        }
     }
 }

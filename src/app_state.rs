@@ -17,9 +17,10 @@ use crate::common::config_file::DisplaySettings;
 use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
-use crate::metrics::energy::EnergyAccountant;
+use crate::metrics::energy::{EnergyAccountant, MAX_DEVICES};
 use crate::metrics::energy_wal::WalReplayIndex;
 use crate::network::metrics_parser::ParsedProcessRow;
+use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
 use crate::storage::info::StorageInfo;
 use crate::ui::aggregation::user::{UserAggregationResult, UserSortKey};
 use crate::ui::alerts::{AlertTransition, Alerter};
@@ -134,7 +135,8 @@ pub struct ConnectionStatus {
     /// "not applicable" (local mode, replay mode).
     pub transport_chip: Option<String>,
     /// Short connection-state tag (`connecting`, `connected`,
-    /// `auth-failed`, `timeout`, `backing-off`, `disconnected`). Used by the TUI to
+    /// `auth-failed`, `host-key-rejected`, `no-key`, `insecure-auth`,
+    /// `timeout`, `backing-off`, `disconnected`). Used by the TUI to
     /// render a per-host status chip. `None` when the status has not
     /// yet been set.
     pub connection_state: Option<String>,
@@ -165,7 +167,10 @@ impl ConnectionStatus {
         self.connection_state = Some("connected".to_string());
     }
 
-    pub fn mark_failure(&mut self, error: String) {
+    /// Record a failed collection. `error` can quote remote output (command
+    /// stderr, a rejected line), so it is sanitized here for every transport.
+    pub fn mark_failure(&mut self, mut error: String) {
+        sanitize_text_in_place(&mut error, MAX_TEXT_BYTES);
         self.is_connected = false;
         self.consecutive_failures += 1;
         self.last_error = Some(error);
@@ -173,8 +178,9 @@ impl ConnectionStatus {
         // Classify the error into a compact state chip. The error
         // messages the SSH client produces carry the chip label as
         // the prefix — parse it out rather than re-deriving. The HTTP
-        // scraper uses the same convention for `timeout` and for
-        // `backing-off` (a host skipped after repeated failures, #500).
+        // scraper uses the same convention for `timeout`, for
+        // `backing-off` (a host skipped after repeated failures, #500), and
+        // for `insecure-auth` (a host the token must not be sent to, #576).
         let error = self.last_error.as_deref().unwrap_or("");
         let chip = if error.starts_with("auth-failed") {
             "auth-failed"
@@ -182,6 +188,10 @@ impl ConnectionStatus {
             "timeout"
         } else if error.starts_with("host-key-rejected") {
             "host-key-rejected"
+        } else if error.starts_with("no-key") {
+            "no-key"
+        } else if error.starts_with("insecure-auth") {
+            "insecure-auth"
         } else if error.starts_with("backing-off") {
             "backing-off"
         } else {
@@ -318,7 +328,11 @@ pub struct AppState {
     // Connection status tracking for remote mode
     pub connection_status: HashMap<String, ConnectionStatus>,
     pub known_hosts: Vec<String>,
-    // Reverse lookup: actual_hostname -> host_id for efficient connection status retrieval
+    /// Reverse lookup: actual_hostname -> host_id.
+    ///
+    /// The keys are names the remote hosts report for themselves, so one host
+    /// can claim another's. Do not use this map to select a connection
+    /// status: look up `connection_status` by the configured host instead.
     pub hostname_to_host_id: HashMap<String, String>,
     // Mode tracking - true for local monitoring, false for remote monitoring
     pub is_local_mode: bool,
@@ -416,6 +430,10 @@ pub struct AppState {
     /// seeds the integrator's lifetime counter so Prometheus stays
     /// monotonic across restarts.
     pub energy_wal_replay: WalReplayIndex,
+    /// A flush task writes the energy totals to the WAL (api mode only).
+    /// It then also evicts idle devices, because it can keep their totals.
+    /// Otherwise the collectors evict them.
+    pub energy_wal_persisting: bool,
     /// The Prometheus exposition served by `/metrics` in api mode,
     /// rendered once per collection tick by the collection loop instead of
     /// once per scrape (issue #503). Starts as the not-ready render
@@ -559,6 +577,7 @@ impl AppState {
             energy,
             energy_config,
             energy_wal_replay: WalReplayIndex::default(),
+            energy_wal_persisting: false,
             metrics_body: axum::body::Bytes::new(),
             display_config: DisplaySettings {
                 color_scheme: "default".to_string(),
@@ -604,6 +623,36 @@ impl AppState {
     /// the Users-tab aggregation) are invalidated.
     pub fn mark_data_changed(&mut self) {
         self.data_version = self.data_version.wrapping_add(1);
+    }
+
+    /// For the collectors to call after they fed a cycle's power samples.
+    ///
+    /// Tells the operator when devices are refused, and evicts idle ones.
+    /// Without a flush task there is no WAL to keep the totals in, so they go
+    /// with the devices. With one, the flush task evicts.
+    pub(crate) fn finish_energy_cycle(&mut self, now: Instant) {
+        if self.energy.integrator_mut().take_cap_notice() {
+            let _ = self.notifications.warning(format!(
+                "Energy: {MAX_DEVICES} devices tracked, the maximum. New ones are not counted \
+                 until idle ones are dropped"
+            ));
+        }
+        if !self.energy_wal_persisting {
+            self.energy
+                .integrator_mut()
+                .evict_idle(now, false, |_, _| true);
+        }
+    }
+
+    /// Just enough devices for an eviction, last seen an hour ago.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fill_energy_with_idle_devices(&mut self) {
+        use crate::metrics::energy::{EVICT_PRESSURE, EnergyKey, IDLE_EVICT_AFTER};
+        let then = Instant::now() - IDLE_EVICT_AFTER;
+        for i in 0..EVICT_PRESSURE {
+            let key = EnergyKey::gpu("host", format!("uuid-{i}"));
+            self.energy.integrator_mut().record_sample(key, then, 100.0);
+        }
     }
 
     /// Increment *both* version counters: the UI dirtiness counter so
@@ -944,6 +993,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mark_failure_sanitizes_the_remote_message() {
+        let mut cs = ConnectionStatus::new("u@h:22".to_string(), "ssh://u@h".to_string());
+        cs.mark_failure("timeout: line one\nline\u{1b} two".into());
+        assert_eq!(cs.last_error.as_deref(), Some("timeout: line one line two"));
+        assert_eq!(cs.connection_state.as_deref(), Some("timeout"));
+    }
+
+    #[test]
     fn connection_status_tracks_ssh_chips() {
         // mark_failure with the SSH client's canonical error-label
         // prefixes should classify into the corresponding chip tag.
@@ -956,6 +1013,10 @@ mod tests {
         assert_eq!(cs.connection_state.as_deref(), Some("host-key-rejected"));
         cs.mark_failure("backing-off: next retry in 4s (3 consecutive failures)".into());
         assert_eq!(cs.connection_state.as_deref(), Some("backing-off"));
+        cs.mark_failure("no-key: no usable SSH private key found".into());
+        assert_eq!(cs.connection_state.as_deref(), Some("no-key"));
+        cs.mark_failure("insecure-auth: token not sent over cleartext HTTP".into());
+        assert_eq!(cs.connection_state.as_deref(), Some("insecure-auth"));
         cs.mark_failure("other: stuff".into());
         assert_eq!(cs.connection_state.as_deref(), Some("disconnected"));
         cs.mark_success();

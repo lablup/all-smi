@@ -17,16 +17,21 @@
 //! 500-line soft cap and each section-level projection is easy to read
 //! and test in isolation.
 
-use crate::common::config_file::{ConfigError, Settings};
+use crate::common::config::clamp_interval_secs;
+use crate::common::config_file::{ConfigError, Settings, parse_bind};
 use crate::common::config_schema::{RawConfig, SocketSetting};
 
 /// Entry point called by [`crate::common::config_file::load`] and
 /// [`crate::common::config_file::validate_file`].
-pub(super) fn apply_file(raw: &RawConfig, settings: &mut Settings) -> Result<(), ConfigError> {
+pub(super) fn apply_file(
+    raw: &RawConfig,
+    settings: &mut Settings,
+    warnings: &mut Vec<String>,
+) -> Result<(), ConfigError> {
     apply_file_general(raw, settings)?;
-    apply_file_local(raw, settings);
-    apply_file_view(raw, settings);
-    apply_file_api(raw, settings);
+    apply_file_local(raw, settings, warnings);
+    apply_file_view(raw, settings, warnings);
+    apply_file_api(raw, settings, warnings)?;
     apply_file_alerts(raw, settings);
     apply_file_energy(raw, settings)?;
     apply_file_display(raw, settings);
@@ -67,15 +72,16 @@ fn apply_file_general(raw: &RawConfig, settings: &mut Settings) -> Result<(), Co
     Ok(())
 }
 
-fn apply_file_local(raw: &RawConfig, settings: &mut Settings) {
+fn apply_file_local(raw: &RawConfig, settings: &mut Settings, warnings: &mut Vec<String>) {
     if let Some(l) = &raw.local
-        && l.interval_secs.is_some()
+        && let Some(i) = l.interval_secs
     {
-        settings.local.interval_secs = l.interval_secs;
+        settings.local.interval_secs =
+            Some(clamp_interval_secs(i, "local.interval_secs", warnings));
     }
 }
 
-fn apply_file_view(raw: &RawConfig, settings: &mut Settings) {
+fn apply_file_view(raw: &RawConfig, settings: &mut Settings, warnings: &mut Vec<String>) {
     let Some(v) = &raw.view else { return };
     if v.hostfile.is_some() {
         settings.view.hostfile = v.hostfile.clone();
@@ -83,8 +89,8 @@ fn apply_file_view(raw: &RawConfig, settings: &mut Settings) {
     if let Some(hosts) = &v.hosts {
         settings.view.hosts = hosts.clone();
     }
-    if v.interval_secs.is_some() {
-        settings.view.interval_secs = v.interval_secs;
+    if let Some(i) = v.interval_secs {
+        settings.view.interval_secs = Some(clamp_interval_secs(i, "view.interval_secs", warnings));
     }
     // Agentless SSH transport keys (issue #194). Each `.is_some()`
     // guard lets the CLI layer distinguish "config set this" from
@@ -118,8 +124,16 @@ fn apply_file_view(raw: &RawConfig, settings: &mut Settings) {
     }
 }
 
-fn apply_file_api(raw: &RawConfig, settings: &mut Settings) {
-    let Some(a) = &raw.api else { return };
+fn apply_file_api(
+    raw: &RawConfig,
+    settings: &mut Settings,
+    warnings: &mut Vec<String>,
+) -> Result<(), ConfigError> {
+    let Some(a) = &raw.api else { return Ok(()) };
+    if let Some(b) = &a.bind {
+        settings.api.bind =
+            parse_bind(b).map_err(|e| ConfigError::Semantic(format!("api.bind {e}")))?;
+    }
     if let Some(p) = a.port {
         settings.api.port = p;
     }
@@ -130,9 +144,23 @@ fn apply_file_api(raw: &RawConfig, settings: &mut Settings) {
     if let Some(p) = a.processes {
         settings.api.processes = p;
     }
-    if let Some(i) = a.interval_secs {
-        settings.api.interval_secs = i;
+    if let Some(s) = &a.process_scope {
+        settings.api.process_scope = s
+            .parse()
+            .map_err(|e| ConfigError::Semantic(format!("api.process_scope {e}")))?;
     }
+    if let Some(c) = &a.process_command {
+        settings.api.process_command = c
+            .parse()
+            .map_err(|e| ConfigError::Semantic(format!("api.process_command {e}")))?;
+    }
+    if let Some(i) = a.interval_secs {
+        settings.api.interval_secs = clamp_interval_secs(i, "api.interval_secs", warnings);
+    }
+    if let Some(f) = &a.auth_token_file {
+        settings.api.auth_token_file = Some(f.clone());
+    }
+    Ok(())
 }
 
 fn apply_file_alerts(raw: &RawConfig, settings: &mut Settings) {

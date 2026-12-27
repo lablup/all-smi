@@ -57,19 +57,31 @@ The `NO_COLOR` environment variable is respected for CI log readability.
 When `--bundle <PATH>` is used, the archive is written with the following
 hardening on Unix:
 
-- **Symlink refusal** — the output file is opened with `O_NOFOLLOW`. A
-  pre-existing symlink at `<PATH>` causes the command to fail with an error
-  rather than following the link (e.g., into `/etc/shadow`).
-- **Owner-only permissions** — the file is created with mode `0600` so only
-  the invoking user can read or write it.
+- **New file on every run** — the archive is written to a new temporary file
+  next to `<PATH>` and renamed onto it. A file already at `<PATH>` is replaced,
+  not written into, and a symlink there is replaced, not followed. A directory,
+  device, or pipe at `<PATH>` is refused.
+- **Owner-only permissions** — the file always has mode `0600`, whatever the
+  mode of an earlier file at `<PATH>`, so only the invoking user can read or
+  write it.
 - **Secret-value redaction** — any environment variable whose name contains a
   known credential keyword (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`,
   `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `SESSION`, `COOKIE`,
-  `BEARER`, `SIGNATURE`, `ENCRYPTION_KEY`, `CLIENT_SECRET`) has its value
-  replaced with `<redacted:secret>` in `env.txt`. This redaction is always
-  applied, even when `--include-identifiers` is set.
+  `BEARER`, `SIGNATURE`, `ENCRYPTION_KEY`, `CLIENT_SECRET`), and every variable
+  behind a setting that `config print` redacts (`ALL_SMI_ALERTS_WEBHOOK_URL`),
+  has its value replaced with `<redacted:secret>` in `env.txt`. This redaction
+  is always applied, even when `--include-identifiers` is set.
+- **URL credentials** — `user:password@` in a URL is replaced with `***@` in
+  the terminal report, the JSON report, and every bundle file, also with
+  `--include-identifiers`. In `--remote-check` targets and in the host lists
+  `ALL_SMI_VIEW_HOSTS` and `BACKENDAI_CLUSTER_HOSTS` this also works without a
+  scheme, and an entry that is not a valid host but may be part of a password is
+  replaced with `<redacted:host>`. Percent-encode `/`, `?`, `#`, `@`, and `,` in
+  a password: elsewhere, a purely numeric part followed by one of the first
+  three reads as a port and is kept.
 - **`--include-identifiers`** — by default the bundle scrubs hostnames, IPv4,
-  IPv6, MAC addresses, and the current username from all text files. Passing
+  IPv6, MAC addresses, and the current username from all text files (under
+  `sudo` also the invoking user's name). Passing
   `--include-identifiers` opts back in to those network-identity tokens only.
   Credential values (above) are **never** restored by this flag.
 
@@ -98,6 +110,35 @@ Stable check IDs (greppable across versions):
 all-smi shares one NVML handle for the whole process and keeps `libnvidia-ml` loaded until exit. When NVML cannot initialise (driver missing or mismatched, device nodes not visible in a container or a sandboxed service), all-smi reports the error, reads GPU data from `nvidia-smi` instead, and does not call NVML init again until a back-off expires. The back-off starts at 30 seconds, doubles after each failed attempt up to 5 minutes, and resets after a successful init. A handle that initialises but then fails `device_count()` is replaced once immediately; if the replacement is also dead, the same back-off applies.
 
 After you fix the cause, expect NVML data to return within 5 minutes without restarting all-smi. Restarting the process retries at once. `all-smi doctor` (`nvidia.nvml.loadable`) shows the underlying NVML error and a fix hint.
+
+## GPU metrics after a driver reload or a late driver start
+
+These recover on their own, without a restart of all-smi:
+
+| What was missing | Looked for again |
+|---|---|
+| Intel GPU temperature, power, frequency, and engine readings from Level Zero after the driver was reloaded or reset | every 60 seconds, once a card has returned nothing for 5 collections |
+| The Level Zero loader library, when it was not installed | after 60 seconds, doubling to 1 hour |
+| An NVIDIA GPU on Windows in `all-smi api`, when the driver was not ready at startup | after 60 seconds, doubling to 15 minutes |
+| The SMC on an Intel Mac, when it could not be opened, and SMC temperature sensors on any Mac, when reading the sensor list failed | every 60 seconds |
+
+Restart all-smi on Linux when the loader library was installed but the Intel driver was not ready: the loader keeps the result of its first initialisation, and all-smi logs a warning that says so. The TUI and `all-smi snapshot` detect an NVIDIA GPU on Windows only at startup. The `level_zero.*` checks of `all-smi doctor` report the first attempt of the doctor process itself.
+
+## NPU rows disappear or come back late
+
+all-smi stops showing a device when the vendor tool behind it stops answering, and tries the tool again on its own. No restart is needed after you fix the cause.
+
+| Tool | Devices or values disappear | Tried again |
+|---|---|---|
+| `hl-smi` | at the latest 15 seconds or three collection intervals after the last output, whichever is longer | 5 seconds after a failure, doubling to 5 minutes |
+| `furiosa-smi`, `rbln-stat`, `neuron-ls` | on the first failed run | 5 seconds after a failure, doubling to 5 minutes |
+| `tpu-info` | 90 seconds after the last successful run (values only, the device row stays) | every 30 seconds |
+
+An `hl-smi` that runs but reports nothing is replaced after 5 minutes or 40 collection intervals, whichever is longer. A single Gaudi card that is missing while the others are shown has a field all-smi cannot read. The warning `Skipping unreadable hl-smi row` on stderr quotes it.
+
+For a TPU without data, utilization is left out but used memory reads 0.
+
+A tool that was not installed is looked for again after 60 seconds at the earliest, on top of these delays. Repeated warnings are printed once per 5 minutes, ending in `(N similar messages suppressed)`.
 
 ## Wrong or missing CPU temperature on Linux
 

@@ -14,12 +14,13 @@
 
 use crate::device::GpuReader;
 use crate::device::common::constants::FURIOSA_HBM3_MEMORY_BYTES;
-use crate::device::common::execute_command_default;
 use crate::device::common::parsers::{
     parse_device_id, parse_frequency_mhz, parse_memory_mb_to_bytes, parse_power, parse_temperature,
 };
+use crate::device::common::tool_path::FURIOSA_SMI;
+use crate::device::common::warn_throttled;
 use crate::device::readers::common_cache::{
-    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
+    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo, RetryGate,
 };
 use crate::device::readers::detail_keys::{MAX_PE_UTILIZATION_ENTRIES, pe_utilization_detail_key};
 use crate::device::types::{GpuInfo, ProcessInfo};
@@ -222,7 +223,7 @@ struct FuriosaPsOutputJson {
 }
 
 /// Runs one `furiosa-smi <subcommand>` with JSON output and returns its
-/// stdout, or `None` when the run failed.
+/// stdout (empty when there is nothing to list), or `None` when the run failed.
 type SmiRunner = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// How long a failed re-enumeration of the devices is remembered (`furiosa`
@@ -260,6 +261,11 @@ pub struct FuriosaNpuReader {
     status_cli: CoalescedSlot<Vec<FuriosaSmiStatusJson>>,
     /// Runs `furiosa-smi`; replaced by a counting fake in tests.
     smi_runner: SmiRunner,
+    /// Hold a subcommand back after it failed. One gate each, so that one the
+    /// installed version does not support cannot silence the others.
+    status_gate: RetryGate,
+    info_gate: RetryGate,
+    ps_gate: RetryGate,
     /// Devices and their static identity, enumerated once (RS method).
     /// `list_devices()` builds a new device observer on every call, so the
     /// handles are kept instead of being fetched each tick.
@@ -267,7 +273,7 @@ pub struct FuriosaNpuReader {
     devices_rs: std::sync::Mutex<RsDeviceCache>,
     /// Limits re-enumeration to once per [`DEVICE_REENUMERATE_INTERVAL`].
     #[cfg(all(target_os = "linux", feature = "furiosa-smi-rs"))]
-    reenumerate_gate: crate::device::readers::common_cache::RetryGate,
+    reenumerate_gate: RetryGate,
 }
 
 impl Default for FuriosaNpuReader {
@@ -295,10 +301,13 @@ impl FuriosaNpuReader {
             info_cli: CoalescedSlot::new(),
             status_cli: CoalescedSlot::new(),
             smi_runner,
+            status_gate: RetryGate::new(),
+            info_gate: RetryGate::new(),
+            ps_gate: RetryGate::new(),
             #[cfg(all(target_os = "linux", feature = "furiosa-smi-rs"))]
             devices_rs: std::sync::Mutex::new(RsDeviceCache::default()),
             #[cfg(all(target_os = "linux", feature = "furiosa-smi-rs"))]
-            reenumerate_gate: crate::device::readers::common_cache::RetryGate::new(),
+            reenumerate_gate: RetryGate::new(),
         }
     }
 
@@ -412,7 +421,11 @@ impl FuriosaNpuReader {
     fn get_npu_info_cli(&self) -> Vec<GpuInfo> {
         // Get status for utilization and memory (dynamic data)
         let Some(status_list) = self.status_cli.get_or_fetch(COALESCE_WINDOW, || {
-            let stdout = (self.smi_runner)("status")?;
+            let stdout = self.status_gate.run_cli(|| (self.smi_runner)("status"))?;
+            // Without a status the rows would read as idle cards.
+            if stdout.trim().is_empty() {
+                return None;
+            }
             Some(serde_json::from_str::<Vec<FuriosaSmiStatusJson>>(&stdout).unwrap_or_default())
         }) else {
             return Vec::new();
@@ -421,7 +434,7 @@ impl FuriosaNpuReader {
         // `info` carries the dynamic fields (temperature, power, frequency,
         // governor) and, on the first tick, the static identity as well.
         let Some(devices) = self.info_cli.get_or_fetch(COALESCE_WINDOW, || {
-            let stdout = (self.smi_runner)("info")?;
+            let stdout = self.info_gate.run_cli(|| (self.smi_runner)("info"))?;
             serde_json::from_str::<Vec<FuriosaSmiInfoJson>>(&stdout).ok()
         }) else {
             return Vec::new();
@@ -450,7 +463,7 @@ impl FuriosaNpuReader {
 
     /// Get process info using furiosa-smi ps
     fn get_process_info_internal(&self) -> Vec<ProcessInfo> {
-        let stdout = match (self.smi_runner)("ps") {
+        let stdout = match self.ps_gate.run_cli(|| (self.smi_runner)("ps")) {
             Some(stdout) => stdout,
             None => return Vec::new(),
         };
@@ -560,41 +573,45 @@ fn enumerate_devices_rs() -> Option<Vec<RsDevice>> {
 }
 
 /// Cached JSON flag: "--format" for RNGD, "--output" for Warboy.
-/// Detected once on first successful call.
-static FURIOSA_JSON_FLAG: OnceLock<&str> = OnceLock::new();
+/// Set by the first call that produced output with it.
+static FURIOSA_JSON_FLAG: OnceLock<&'static str> = OnceLock::new();
 
-/// Run furiosa-smi subcommand with JSON output.
-/// Auto-detects and caches the correct flag (--format for RNGD, --output for Warboy).
-/// On the first call the probe result is reused to avoid a redundant command execution.
+/// Run furiosa-smi subcommand with JSON output, or `None` when it failed.
+/// Output may be empty: the tool ran and had nothing to list.
+///
+/// Auto-detects and caches the correct flag. The probe's own output is
+/// returned, so detecting costs no extra run.
 fn furiosa_smi_json(subcommand: &str) -> Option<String> {
-    // Fast path: flag already detected, just run the command.
+    let run = |flag: &str| {
+        let output = FURIOSA_SMI.execute(&[subcommand, flag, "json"]).ok()?;
+        (output.status == 0).then_some(output.stdout)
+    };
     if let Some(flag) = FURIOSA_JSON_FLAG.get() {
-        let output = execute_command_default("furiosa-smi", &[subcommand, flag, "json"]).ok()?;
-        return if output.status == 0 && !output.stdout.is_empty() {
-            Some(output.stdout)
-        } else {
-            None
-        };
+        return run(flag);
     }
+    let (flag, stdout) = probe_json_flag(run);
+    if let Some(flag) = flag {
+        let _ = FURIOSA_JSON_FLAG.set(flag);
+    }
+    stdout
+}
 
-    // Slow path (first call only): probe with --format first (RNGD), then --output (Warboy).
-    // Reuse the successful probe result directly instead of discarding it.
-    if let Ok(output) = execute_command_default("furiosa-smi", &[subcommand, "--format", "json"])
-        && output.status == 0
-        && !output.stdout.is_empty()
-    {
-        let _ = FURIOSA_JSON_FLAG.set("--format");
-        return Some(output.stdout);
+/// Try `--format` (RNGD), then `--output` (Warboy). Returns the flag to keep
+/// and the output to use.
+///
+/// Only output proves a flag. With none, the flag is left open and the next
+/// call probes again: a failure may be transient, and keeping the wrong flag
+/// would disable the reader for the rest of the process.
+fn probe_json_flag(run: impl Fn(&str) -> Option<String>) -> (Option<&'static str>, Option<String>) {
+    let mut empty_answer = None;
+    for flag in ["--format", "--output"] {
+        match run(flag) {
+            Some(stdout) if !stdout.trim().is_empty() => return (Some(flag), Some(stdout)),
+            Some(stdout) => empty_answer = Some(stdout),
+            None => {}
+        }
     }
-
-    // Fall back to --output (Warboy)
-    let _ = FURIOSA_JSON_FLAG.set("--output");
-    let output = execute_command_default("furiosa-smi", &[subcommand, "--output", "json"]).ok()?;
-    if output.status == 0 && !output.stdout.is_empty() {
-        Some(output.stdout)
-    } else {
-        None
-    }
+    (None, empty_answer)
 }
 
 /// Create GpuInfo from CLI data using cached static info
@@ -611,15 +628,21 @@ fn create_gpu_info_from_cli_cached(
 
     // Parse dynamic metrics only
     let temperature = parse_temperature(&device.temperature).unwrap_or_else(|| {
-        eprintln!("Failed to parse temperature: {}", device.temperature);
+        warn_throttled("furiosa.temperature", || {
+            format!("Failed to parse temperature: {}", device.temperature)
+        });
         0
     });
     let power = parse_power(&device.power).unwrap_or_else(|| {
-        eprintln!("Failed to parse power: {}", device.power);
+        warn_throttled("furiosa.power", || {
+            format!("Failed to parse power: {}", device.power)
+        });
         0.0
     });
     let frequency = parse_frequency_mhz(&device.core_clock).unwrap_or_else(|| {
-        eprintln!("Failed to parse frequency: {}", device.core_clock);
+        warn_throttled("furiosa.frequency", || {
+            format!("Failed to parse frequency: {}", device.core_clock)
+        });
         0
     });
 
@@ -778,7 +801,9 @@ fn create_process_info_from_ps(proc: &FuriosaPsOutputJson) -> ProcessInfo {
     // Extract the first device name from potentially complex RNGD format
     let first_device = extract_first_device_name(&proc.npu);
     let device_id = parse_device_id(first_device).unwrap_or_else(|| {
-        eprintln!("Failed to parse device ID: {}", proc.npu);
+        warn_throttled("furiosa.device_id", || {
+            format!("Failed to parse device ID: {}", proc.npu)
+        });
         0
     });
 
@@ -824,6 +849,7 @@ fn extract_process_name(cmd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::readers::common_cache::CLI_INITIAL_BACKOFF;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
@@ -1009,17 +1035,103 @@ mod tests {
     fn a_failed_first_info_does_not_hide_devices_for_good() {
         let (reader, calls) = fake_reader(vec![None, Some(INFO_JSON)]);
         // Both calls in one window: only the failed `info` is retried.
-        set_now(&reader, std::time::Instant::now());
+        let t0 = std::time::Instant::now();
+        set_now(&reader, t0);
+        reader.info_gate.set_test_now(t0);
 
         assert!(reader.get_gpu_info().is_empty());
         // The failed `info` cached neither a result nor an empty static map.
         assert!(reader.device_static_info_cli.get().is_none());
 
+        // Retried once the back-off has passed.
+        reader.info_gate.set_test_now(t0 + CLI_INITIAL_BACKOFF);
         let rows = reader.get_gpu_info();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "Furiosa RNGD");
         assert_eq!(count(&calls, "info"), 2);
         assert_eq!(count(&calls, "status"), 1);
+    }
+
+    #[test]
+    fn a_failing_subcommand_is_not_run_again_inside_the_back_off() {
+        let calls: CallLog = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&calls);
+        let mut reader = FuriosaNpuReader::with_smi_runner(Box::new(move |subcommand: &str| {
+            log.lock().unwrap().push(subcommand.to_string());
+            None
+        }));
+        reader.collection_method = CollectionMethod::FuriosaSmi;
+
+        for _ in 0..5 {
+            assert!(reader.get_gpu_info().is_empty());
+            assert!(reader.get_process_info().is_empty());
+        }
+        assert_eq!(count(&calls, "status"), 1);
+        assert_eq!(count(&calls, "ps"), 1);
+        // Without a status there is nothing to join `info` to.
+        assert_eq!(count(&calls, "info"), 0);
+    }
+
+    #[test]
+    fn each_subcommand_has_its_own_back_off() {
+        // `info` and `status` answer, `ps` always fails.
+        let (reader, calls) = fake_reader(vec![Some(INFO_JSON)]);
+        let t0 = std::time::Instant::now();
+        for tick in 0..3 {
+            set_now(&reader, t0 + COALESCE_WINDOW * tick);
+            assert!(reader.get_process_info().is_empty());
+            assert_eq!(reader.get_gpu_info().len(), 1);
+        }
+        assert_eq!(count(&calls, "ps"), 1);
+        assert_eq!(count(&calls, "info"), 3);
+        assert_eq!(count(&calls, "status"), 3);
+    }
+
+    #[test]
+    fn an_empty_process_list_is_not_backed_off() {
+        for stdout in ["", "[]"] {
+            let calls: CallLog = Arc::new(Mutex::new(Vec::new()));
+            let log = Arc::clone(&calls);
+            let reader = FuriosaNpuReader::with_smi_runner(Box::new(move |subcommand: &str| {
+                log.lock().unwrap().push(subcommand.to_string());
+                Some(stdout.to_string())
+            }));
+            for _ in 0..3 {
+                assert!(reader.get_process_info().is_empty());
+            }
+            assert_eq!(count(&calls, "ps"), 3, "{stdout:?}");
+        }
+    }
+
+    #[test]
+    fn a_blank_status_yields_no_rows_and_no_back_off() {
+        let (reader, calls) = fake_reader_with_status(vec![Some(INFO_JSON)], " \n");
+        let t0 = std::time::Instant::now();
+        for tick in 1..=3 {
+            set_now(&reader, t0 + COALESCE_WINDOW * tick);
+            assert!(reader.get_gpu_info().is_empty());
+            assert_eq!(count(&calls, "status"), tick as usize);
+        }
+    }
+
+    #[test]
+    fn two_failed_probes_leave_the_json_flag_open() {
+        let failing = |_: &str| None;
+        assert_eq!(probe_json_flag(failing), (None, None));
+        // Status 0 without output proves neither flag, but is not a failure.
+        let silent = |_: &str| Some(String::new());
+        assert_eq!(probe_json_flag(silent), (None, Some(String::new())));
+        // `--output` is kept only when it produced something.
+        let warboy = |flag: &str| (flag == "--output").then(|| "[1]".to_string());
+        assert_eq!(
+            probe_json_flag(warboy),
+            (Some("--output"), Some("[1]".to_string()))
+        );
+        let rngd = |_: &str| Some("[2]".to_string());
+        assert_eq!(
+            probe_json_flag(rngd),
+            (Some("--format"), Some("[2]".to_string()))
+        );
     }
 
     #[test]

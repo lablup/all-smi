@@ -262,7 +262,9 @@ jobs:
 
       # 3) Install Rust toolchain
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # Reads the rust-toolchain.toml of the source being built. A tag that
+        # predates the file builds with the runner's default toolchain.
+        run: rustup show active-toolchain || rustup toolchain install
 
       # 4) Add target architecture
       - name: Add target architecture
@@ -326,7 +328,7 @@ jobs:
             echo "::notice::The selected source tag predates the AMD companion crate; preserving the self-healing old-tag release path."
             exit 0
           fi
-          cargo build --release --target "$TARGET" --locked -p all-smi-amd-plugin
+          CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release --target "$TARGET" --locked -p all-smi-amd-plugin
           BIN="target/$TARGET/release/$ARTIFACT_NAME"
           PLUGIN="target/$TARGET/release/liball_smi_amd.so"
           test -f "$PLUGIN"
@@ -360,7 +362,9 @@ jobs:
             cp "$BIN_DIR/liball_smi_amd.so" package/
           fi
           cp docs/man/all-smi.1 package/
-          tar -C package -czf "$ASSET_NAME.tar.gz" .
+          # Without these, the archive records the runner's account, and
+          # unpacking it as root hands the files to whoever has that uid.
+          tar --owner=0 --group=0 --numeric-owner -C package -czf "$ASSET_NAME.tar.gz" .
 
       - name: Generate checksum (Linux)
         if: runner.os == 'Linux'
@@ -837,6 +841,10 @@ jobs:
         with:
           ref: ${{ needs.setup.outputs.ref }}
           persist-credentials: false
+
+      - name: Install Rust toolchain
+        # As in the build job.
+        run: rustup show active-toolchain || rustup toolchain install
 
       - name: Install cargo-cyclonedx
         run: cargo install --locked cargo-cyclonedx --version "$CARGO_CYCLONEDX_VERSION"

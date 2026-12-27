@@ -34,8 +34,13 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use crate::device::readers::common_cache::RetryGate;
+
+mod key_discovery;
+use key_discovery::{DiscoveredTempKeys, KeyDiscovery};
 
 /// Upper bound on discovered CPU temperature keys (`Tp*`/`Te*` on Apple
 /// Silicon, `TC*` on Intel).
@@ -108,15 +113,14 @@ fn is_plausible_fan_rpm(value: f64) -> bool {
     value.is_finite() && (0.0..=MAX_PLAUSIBLE_FAN_RPM).contains(&value)
 }
 
-/// Discovered temperature keys (CPU keys, GPU keys)
-/// Using a single static prevents race conditions where one call discovers keys
-/// but the other category's keys are discarded.
-struct DiscoveredTempKeys {
-    cpu_keys: Vec<String>,
-    gpu_keys: Vec<String>,
-}
+/// Largest key table that is scanned. The SMC reports the size, and an M5 Max
+/// has 3,739 keys; a count above this is a failed read, not a table to walk.
+const MAX_SMC_KEYS: u32 = 16_384;
 
-static DISCOVERED_KEYS: OnceLock<DiscoveredTempKeys> = OnceLock::new();
+/// How long the Intel readers wait before they try to open the SMC again.
+const SMC_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+
+static DISCOVERED_KEYS: KeyDiscovery = KeyDiscovery::new();
 
 // IOKit framework linkage
 #[link(name = "IOKit", kind = "framework")]
@@ -305,6 +309,9 @@ pub struct TempKeyScan {
     /// the exhaustive fallback ran. Diagnostic only; no metric depends on it.
     #[cfg_attr(not(test), allow(dead_code))] // Read only by the test temperature report.
     pub used_sorted_range: bool,
+    /// Reads that failed, a key count that could not be used included. With
+    /// any, the key lists may be incomplete.
+    pub failed_reads: u32,
 }
 
 /// Convert a FourCC code back to its 4-character name.
@@ -331,6 +338,9 @@ pub struct SMC {
     /// Set when an IOKit call made by [`SMC::read_value`] fails, which is how
     /// a caller that keeps the connection learns it has gone bad.
     read_failed: bool,
+    /// Where the temperature keys are kept: [`DISCOVERED_KEYS`], except in
+    /// tests.
+    discovery: &'static KeyDiscovery,
 }
 
 impl SMC {
@@ -370,9 +380,19 @@ impl SMC {
     fn from_conn(conn: u32) -> Self {
         Self {
             conn,
+            discovery: &DISCOVERED_KEYS,
             key_info: HashMap::new(),
             read_failed: false,
         }
+    }
+
+    /// A null connection, on which every read fails, with a key discovery of
+    /// its own so that a test does not change the process-wide one.
+    #[cfg(test)]
+    pub(crate) fn unreadable() -> Self {
+        let mut smc = Self::from_conn(0);
+        smc.discovery = Box::leak(Box::new(KeyDiscovery::new()));
+        smc
     }
 
     /// Read raw data from SMC
@@ -506,10 +526,22 @@ impl SMC {
     /// exhaustive scan that predates this, which is the authority on what the
     /// table contains. The fallback also skips the second round trip for
     /// non-candidate names, so it is cheaper than the original was.
+    ///
+    /// A key count that cannot be read, is 0, or is above [`MAX_SMC_KEYS`]
+    /// gives an empty scan with a failed read.
     pub fn scan_temperature_keys(&self) -> TempKeyScan {
-        let total_keys = match self.get_key_count() {
-            Ok(count) => count,
-            Err(_) => return TempKeyScan::default(),
+        self.scan_key_table(self.get_key_count())
+    }
+
+    fn scan_key_table(&self, key_count: Result<u32, &'static str>) -> TempKeyScan {
+        let total_keys = match key_count {
+            Ok(count) if (1..=MAX_SMC_KEYS).contains(&count) => count,
+            _ => {
+                return TempKeyScan {
+                    failed_reads: 1,
+                    ..TempKeyScan::default()
+                };
+            }
         };
 
         if let Some(scan) = self.scan_sorted_temperature_range(total_keys)
@@ -571,6 +603,7 @@ impl SMC {
 
         let mut cpu_keys = Vec::new();
         let mut gpu_keys = Vec::new();
+        let mut failed_reads = 0u32;
 
         for index in lo..total_keys {
             let code = match self.get_key_code_from_index(index) {
@@ -580,6 +613,7 @@ impl SMC {
                 // so a gap costs extra indices but cannot end the walk early.
                 Err(_) => {
                     scanned_keys += 1;
+                    failed_reads += 1;
                     continue;
                 }
             };
@@ -589,7 +623,9 @@ impl SMC {
                 break;
             }
 
-            self.classify_key_at(code, &mut cpu_keys, &mut gpu_keys);
+            if !self.classify_key_at(code, &mut cpu_keys, &mut gpu_keys) {
+                failed_reads += 1;
+            }
 
             if cpu_keys.len() >= MAX_CPU_TEMP_KEYS && gpu_keys.len() >= MAX_GPU_TEMP_KEYS {
                 break;
@@ -602,6 +638,7 @@ impl SMC {
             scanned_keys,
             total_keys,
             used_sorted_range: true,
+            failed_reads,
         })
     }
 
@@ -610,6 +647,7 @@ impl SMC {
         let mut cpu_keys = Vec::new();
         let mut gpu_keys = Vec::new();
         let mut scanned_keys = 0u32;
+        let mut failed_reads = 0u32;
 
         for index in 0..total_keys {
             // Nothing left that either category can accept.
@@ -621,12 +659,15 @@ impl SMC {
                 Ok(code) => code,
                 Err(_) => {
                     scanned_keys += 1;
+                    failed_reads += 1;
                     continue;
                 }
             };
             scanned_keys += 1;
 
-            self.classify_key_at(code, &mut cpu_keys, &mut gpu_keys);
+            if !self.classify_key_at(code, &mut cpu_keys, &mut gpu_keys) {
+                failed_reads += 1;
+            }
         }
 
         TempKeyScan {
@@ -635,21 +676,27 @@ impl SMC {
             scanned_keys,
             total_keys,
             used_sorted_range: false,
+            failed_reads,
         }
     }
 
     /// Read `code`'s data type and file it under the category it belongs to.
     ///
     /// Skips the `read_key_info` round trip for any name that cannot classify,
-    /// and honours the per-category caps.
-    fn classify_key_at(&self, code: u32, cpu_keys: &mut Vec<String>, gpu_keys: &mut Vec<String>) {
+    /// and honours the per-category caps. `false` when that round trip failed.
+    fn classify_key_at(
+        &self,
+        code: u32,
+        cpu_keys: &mut Vec<String>,
+        gpu_keys: &mut Vec<String>,
+    ) -> bool {
         let key = fourcc_to_string(code);
         if !is_temperature_key_candidate(&key) {
-            return;
+            return true;
         }
 
         let Ok(key_info) = self.read_key_info(&key) else {
-            return;
+            return false;
         };
 
         match classify_temperature_key(&key, key_info.data_type) {
@@ -657,6 +704,7 @@ impl SMC {
             Some(TempKeyCategory::Gpu) if gpu_keys.len() < MAX_GPU_TEMP_KEYS => gpu_keys.push(key),
             _ => {}
         }
+        true
     }
 
     /// Read a value from the SMC
@@ -811,6 +859,19 @@ impl SMC {
         }
     }
 
+    /// The temperature keys of this machine, scanned for when they are not
+    /// known yet. `None` while no scan has found any.
+    fn discovered_keys(&self) -> Option<Arc<DiscoveredTempKeys>> {
+        self.discovery.get_or_scan(Instant::now(), || {
+            let scan = self.scan_temperature_keys();
+            let keys = DiscoveredTempKeys {
+                cpu_keys: scan.cpu_keys,
+                gpu_keys: scan.gpu_keys,
+            };
+            (keys, scan.failed_reads)
+        })
+    }
+
     /// Get average CPU temperature
     ///
     /// First tries common static keys, then falls back to dynamically
@@ -829,12 +890,8 @@ impl SMC {
 
         // If static keys didn't work, try dynamically discovered keys
         if temps.is_empty() {
-            let discovered = DISCOVERED_KEYS.get_or_init(|| {
-                let (cpu_keys, gpu_keys) = self.discover_temperature_keys();
-                DiscoveredTempKeys { cpu_keys, gpu_keys }
-            });
-
-            for key in &discovered.cpu_keys {
+            let discovered = self.discovered_keys();
+            for key in discovered.iter().flat_map(|keys| &keys.cpu_keys) {
                 if let Ok(value) = self.read_value(key)
                     && PLAUSIBLE_TEMP_C.contains(&value)
                 {
@@ -868,12 +925,8 @@ impl SMC {
 
         // If static keys didn't work, try dynamically discovered keys
         if temps.is_empty() {
-            let discovered = DISCOVERED_KEYS.get_or_init(|| {
-                let (cpu_keys, gpu_keys) = self.discover_temperature_keys();
-                DiscoveredTempKeys { cpu_keys, gpu_keys }
-            });
-
-            for key in &discovered.gpu_keys {
+            let discovered = self.discovered_keys();
+            for key in discovered.iter().flat_map(|keys| &keys.gpu_keys) {
                 if let Ok(value) = self.read_value(key)
                     && PLAUSIBLE_TEMP_C.contains(&value)
                 {
@@ -971,9 +1024,10 @@ impl SMC {
 /// Readers are polled on the UI refresh interval, so the connection is opened
 /// once and then reused instead of handshaking with IOKit on every cycle.
 /// Through [`get`](Self::get) a failed open is remembered as `Unavailable`, so
-/// a machine without a reachable SMC does not pay for a retry on every poll;
-/// the Intel readers rely on that. [`get_or_retry`](Self::get_or_retry) is
-/// the variant for callers that want the next poll to try again.
+/// a machine without a reachable SMC does not pay for a retry on every poll.
+/// [`get_or_retry`](Self::get_or_retry) is the variant for callers that want
+/// the next poll to try again. The Intel readers retry at intervals through
+/// `RetryingSmc` instead.
 #[derive(Default)]
 pub enum SmcConnection {
     #[default]
@@ -1012,6 +1066,51 @@ impl SmcConnection {
     /// Close the connection, if one is open, so the next call opens a new one.
     pub fn reset(&mut self) {
         *self = SmcConnection::Unopened;
+    }
+}
+
+/// The SMC connection of an Intel reader.
+///
+/// Opened on the first read and then reused. A failed open is tried again
+/// after [`SMC_RETRY_INTERVAL`], and a connection whose IOKit calls fail is
+/// closed so that the next read opens a new one.
+#[derive(Default)]
+pub(crate) struct RetryingSmc {
+    smc: Option<SMC>,
+    gate: RetryGate,
+}
+
+impl RetryingSmc {
+    /// Run `read` over the connection. `None` while the SMC is unreachable.
+    pub(crate) fn read<T>(&mut self, read: impl FnOnce(&mut SMC) -> T) -> Option<T> {
+        self.read_with(Instant::now(), SMC::new, read)
+    }
+
+    /// [`Self::read`] with the clock and the open call supplied by the caller.
+    pub(crate) fn read_with<T>(
+        &mut self,
+        now: Instant,
+        open: impl FnOnce() -> Result<SMC, &'static str>,
+        read: impl FnOnce(&mut SMC) -> T,
+    ) -> Option<T> {
+        if self.smc.is_none() {
+            if self.gate.is_blocked(now) {
+                return None;
+            }
+            match open() {
+                Ok(smc) => self.smc = Some(smc),
+                Err(_) => {
+                    self.gate.fail(now, SMC_RETRY_INTERVAL);
+                    return None;
+                }
+            }
+        }
+        let smc = self.smc.as_mut()?;
+        let value = read(smc);
+        if smc.take_read_failure() {
+            self.smc = None;
+        }
+        Some(value)
     }
 }
 
@@ -1572,7 +1671,7 @@ mod tests {
     }
 
     /// The native metrics manager must retry a failed open on its next
-    /// collection, while `get` keeps the Intel readers' latching behavior.
+    /// collection, while `get` keeps taking a failed open as final.
     #[test]
     #[cfg(target_os = "macos")]
     fn get_or_retry_does_not_latch_a_failed_open() {
@@ -1587,6 +1686,26 @@ mod tests {
 
         latched.reset();
         assert!(matches!(latched, SmcConnection::Unopened));
+    }
+
+    /// Without the cap this would make 16,385 calls and report that size.
+    #[test]
+    fn an_implausible_key_count_is_a_failed_scan() {
+        let smc = SMC::from_conn(0);
+        let scan = smc.scan_key_table(Ok(MAX_SMC_KEYS + 1));
+        assert_eq!((scan.total_keys, scan.scanned_keys), (0, 0));
+        assert_eq!(scan.failed_reads, 1);
+        assert!(scan.cpu_keys.is_empty() && scan.gpu_keys.is_empty());
+    }
+
+    /// Every index of this table fails, which must be told apart from a table
+    /// that was read and holds no sensor.
+    #[test]
+    fn failed_reads_are_counted() {
+        let smc = SMC::unreadable();
+        let scan = smc.scan_key_table(Ok(10));
+        assert_eq!((scan.scanned_keys, scan.failed_reads), (10, 10));
+        assert!(smc.scan_key_table(Ok(0)).failed_reads > 0);
     }
 
     #[test]

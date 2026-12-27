@@ -16,10 +16,10 @@
 //! `intel_gpu_linux.rs` to keep that file under the 500-line budget.
 
 use super::*;
+use crate::common::test_env::trusted_tempdir as tempdir;
 use crate::device::readers::intel_gpu_sysfs::MemoryVariant;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempfile::tempdir;
 
 /// Build a synthetic `cardN` sysfs node beneath `root`.
 ///
@@ -681,6 +681,22 @@ fn write_energy_cache_never_clobbers_symlink_target() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     write_energy_cache(&link, 1, 2);
     assert_eq!(fs::read_to_string(&target).unwrap(), "do-not-clobber");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn energy_cache_is_not_used_behind_a_symlinked_directory() {
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    let link = dir.path().join("all-smi");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    write_energy_cache(&link.join("cache"), 1, 2);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    fs::write(target.join("cache"), "1 2").unwrap();
+    assert_eq!(read_energy_cache(&link.join("cache")), None);
 }
 
 #[test]

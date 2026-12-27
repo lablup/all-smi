@@ -47,6 +47,18 @@ http://gpu-node2:9090
 http://gpu-node3:9090
 ```
 
+`--hosts` accepts at most 1000 endpoints, and a longer list is an error. A hostfile, and `--hosts` and a hostfile together, are cut at 1000. The warning about that is printed only at startup: when an edited hostfile grows past the limit while the view runs, the hosts over it are left out silently. Redirects are not followed: a host that answers with one is shown as disconnected with `HTTP 302: redirects are not followed; configure the final URL`, so list the `https://` URL of a proxy that redirects from `http://`. The tab of a host that is not connected shows the reason.
+
+If the limit of open files is too low for the number of hosts, all-smi raises it as far as the hard limit allows. When that is not enough, it says so before the TUI starts, closes each connection after use, and contacts fewer hosts at once. `view --ssh` keeps a connection open for every target, so it exits with an error instead when the targets do not fit.
+
+### Bearer token
+
+Set `ALL_SMI_AUTH_TOKEN` when the endpoints check a bearer token, either [in `all-smi api` itself](../API.md#bearer-token) or in a reverse proxy. `view` and `record --source remote` send the same token to every host.
+
+The token is sent only to `https://` hosts and to loopback (`localhost`, `127.0.0.0/8`, `::1`). Any other `http://` or bare `host:port` entry is not contacted, because anyone on the network path could read the token, and its tab shows `insecure-auth`. `record` stops with an error when no host is left to contact. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to send the token over cleartext HTTP on a network you trust.
+
+Requests go through the proxy in `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` (on macOS and Windows also the system proxy), including requests to loopback addresses. The proxy can read the token in requests to `http://` hosts, and all-smi warns at startup when that affects a loopback host. List hosts that must be reached directly in `NO_PROXY`, for example `NO_PROXY=localhost,127.0.0.1,::1`.
+
 ## Cluster Management
 
 > Note: The Cluster Overview Dashboard, Live Statistics History, and Tabbed Interface appear in remote views (HTTP/SSH) and replay. Local mode replaces these with a compact two-line host summary bar showing hostname, CPU model, architecture, uptime, and live sparkline metrics (CPU%, GPU%, RAM, power, temperature).
@@ -82,6 +94,8 @@ On first connect the transport probes each host, in order:
    `rocm-smi`.
 4. Otherwise the host is marked `unsupported`.
 
+A host that is `unsupported`, or whose probe timed out, is probed again every 60 seconds over the same connection, so a tool installed later is picked up without a restart.
+
 Quick start:
 
 ```bash
@@ -104,8 +118,8 @@ Key flags:
 | `--ssh user@host[:port][,...]` | — | Comma-separated SSH targets. |
 | `--ssh-hostfile <path>` | — | One `user@host[:port]` per line; `#` comments allowed. |
 | `--ssh-key <path>` | auto-probe | Overrides `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` discovery. |
-| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | Matches OpenSSH semantics. |
-| `--ssh-timeout-secs <n>` | `10` | Per-target TCP/handshake timeout. |
+| `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | `yes` refuses unknown host keys, `accept-new` trusts a host on first use, `no` accepts any key. See [Host key verification](#host-key-verification) for what is read from `known_hosts`. |
+| `--ssh-timeout-secs <n>` | `10` | Per-target limit for the TCP connect, SSH handshake, and authentication together. Remote commands have a separate 15-second limit. |
 | `--ssh-fallback nvidia-smi,rocm-smi,none` | both enabled | Which shim(s) to try when `all-smi` is absent. |
 | `--ssh-known-hosts <path>` | `~/.ssh/known_hosts` | Custom known-hosts file. |
 | `--ssh-concurrency <n>` | `32` | Bound on concurrent SSH connects (semaphore-limited). |
@@ -116,14 +130,42 @@ Security notes:
   password ever flows through the CLI or logs.
 - The SSH command string emitted on the wire is fixed per transport and
   does not interpolate remote input into shell commands.
-- `--ssh-strict-host-key=no` logs a prominent TUI warning so a
-  misconfiguration is obvious to the operator.
+- `--ssh-strict-host-key=no` accepts any host key, and the TUI shows no
+  warning about it. Use it only where the network path is trusted.
 - `known_hosts` writes use `O_NOFOLLOW` and reject a pre-existing
   symlink at the target path; an attacker who controls the directory
   cannot redirect host-key lines into an arbitrary file (e.g.
   `~/.bashrc`). If persistence fails, accepted keys are kept in an
   in-process cache so a subsequent connection in the same run can still
   detect a key change.
+- Device rows from a remote host are limited to 256, and terminal control
+  characters are removed from their text before it is displayed.
+- A target whose user part contains whitespace or control characters is
+  rejected.
+
+### Slow and failing hosts
+
+Each update waits at most 4 seconds for the hosts and then shows the latest result of each, so one slow host does not delay the others. The chip next to a tab shows the transport of a connected host and otherwise its state. Select the tab to see the error. The tab of an `unsupported` host says which tools were not found.
+
+- `connecting`: no result yet.
+- `timeout`: the connect, a command, or a version probe hit its limit, or a running host gave no result for 30 seconds (or two update intervals, when that is longer).
+- `disconnected`: the connection failed for another reason, or a command failed.
+- `backing-off`: after two failures in a row all-smi waits before it connects again, from 2 seconds up to 60 seconds. The message includes the last error.
+- `auth-failed`, `host-key-rejected`, `no-key` (no usable private key found): retrying does not fix these, so the next attempt is at least 5 minutes later. Restart `view` to retry at once after correcting the cause.
+
+A target given more than once gets one tab and one connection.
+
+### Host key verification
+
+`yes` and `accept-new` read the `known_hosts` file as follows:
+
+- Plain, `[host]:port`, comma-separated, and hashed (`HashKnownHosts yes`) entries are matched against the target. Host names are compared without regard to case. New entries are written in plain form.
+- A key on an `@revoked` line is rejected even if another line trusts it. An `@revoked` line whose key cannot be parsed only blocks first use, so correct it. A revocation whose host field contains a wildcard or a negation (`*`, `?`, `!`), or a hash all-smi cannot read, applies to every host.
+- `@cert-authority` lines, and wildcard or negated host patterns on other lines, are not evaluated. A host covered only by such a line counts as unknown. Only the one file is read, not the system-wide `/etc/ssh/ssh_known_hosts`.
+- `accept-new` refuses to add a host while the file has entries that might cover it but cannot be evaluated: a malformed or unknown host hash, or a matching line whose key cannot be parsed. Correct or remove the entry, or add the host with `ssh`.
+- The server's Ed25519 key is preferred, whatever types the file holds. A host saved only with another key type is therefore rejected as changed if it also has an Ed25519 key: add that key to the file.
+
+A rejected host shows `host-key-rejected`. The message on its tab says whether the host is not in `known_hosts`, its key has changed or is revoked, or an entry or the file cannot be read.
 
 ## Interactive UI
 - **Enhanced Controls:**
@@ -149,7 +191,11 @@ across every scraped host so operators can answer "who is using the cluster
 and how much?" at a glance. Enable per-host process collection with
 `all-smi api --processes` on every node, then press `V` in the remote view to
 jump to the tab (it sits right after `All` in the tab row and is cycled by the
-arrow keys).
+arrow keys). The default `--process-scope gpu` covers every device whose processes
+all-smi can attribute; with `all`, processes that use no accelerator also count
+toward `NODES`, `GPUs`, `PROCS`, and `LONGEST`. all-smi cannot attribute processes
+to Tenstorrent devices, so a Tenstorrent host adds rows to the tab only with
+`--process-scope all`, and they show no device memory.
 
 Columns:
 
@@ -298,6 +344,8 @@ threshold}` JSON with a 2-second timeout, fire-and-forget.
 Webhook redirects are not followed. Configure the final destination URL directly. CSV exports use owner-only files on Unix and escape spreadsheet formula prefixes. See [implementation safeguards](ARCHITECTURE.md#tui-input-and-export-safeguards).
 
 ## Reading metrics
+
+`all-smi api` logs to standard output at `all_smi=info,tower_http=warn`, which leaves out individual requests. Start it with `RUST_LOG=all_smi=debug,tower_http=debug` to see each request, or set [`ALL_SMI_LOG_DIR`](configuration.md#other-environment-variables) to log to daily files.
 
 - GPU/NPU cards show utilization, memory, temperature, clocks, and power where the reader supports them. NVIDIA-specific views can include MIG, vGPU, PCIe, and NvLink details.
 - CPU cards show utilization, core/thread counts, clocks, and available temperature/power readings; Apple Silicon exposes P/E cluster information.

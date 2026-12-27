@@ -39,6 +39,7 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use toml::Value as TomlValue;
@@ -48,6 +49,7 @@ use crate::common::config_apply;
 use crate::common::config_env;
 use crate::common::config_schema::{KNOWN_TOP_LEVEL, RawConfig};
 use crate::common::paths;
+use crate::device::process_list::{CommandPolicy, ProcessScope};
 
 /// Hard ceiling on the size of a config file we are willing to read.
 ///
@@ -98,6 +100,10 @@ pub enum ConfigError {
     /// A semantic validation failure (e.g. `theme = "rainbow"`).
     #[error("config file semantic error: {0}")]
     Semantic(String),
+    /// An environment variable whose invalid value must not be ignored. The
+    /// message starts with the variable's name.
+    #[error("environment variable {0}")]
+    Env(String),
     /// With `--strict`, any unknown key at the top-level or inside a
     /// known section is reported here. The key is pre-escaped via
     /// [`escape_printable`] so a quoted TOML key containing ANSI
@@ -155,9 +161,20 @@ pub struct Settings {
     /// Path the settings were actually loaded from. `None` means we
     /// used compiled defaults + env overrides only.
     pub source_path: Option<PathBuf>,
+    /// The discovered file, when it exists but could not be read, so that its
+    /// settings are missing here. `all-smi api` refuses to serve the network
+    /// then, because the file may have restricted access to it (issue #563).
+    pub unreadable_file: Option<UnreadableFile>,
     /// Unknown top-level / section keys encountered during parse.
     /// Populated even when `--strict` is off so `config print` can warn.
     pub unknown_keys: Vec<String>,
+}
+
+/// See [`Settings::unreadable_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableFile {
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone)]
@@ -194,10 +211,20 @@ pub struct ViewSettings {
 
 #[derive(Debug, Clone)]
 pub struct ApiSettings {
+    /// Address of the TCP listener (issue #563).
+    pub bind: IpAddr,
     pub port: u16,
     pub socket: SocketSetting,
     pub processes: bool,
+    /// Which processes are exported when `processes` is on (issue #566).
+    pub process_scope: ProcessScope,
+    /// How much of each command line is exported (issue #566).
+    pub process_command: CommandPolicy,
     pub interval_secs: u64,
+    /// File with the bearer token that TCP clients have to send (issue #563).
+    /// A token given through the environment is not part of the settings, so
+    /// that printing them cannot disclose it.
+    pub auth_token_file: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -245,10 +272,14 @@ impl Default for Settings {
             local: LocalSettings::default(),
             view: ViewSettings::default(),
             api: ApiSettings {
+                bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 port: 9090,
                 socket: SocketSetting::Unset,
                 processes: false,
+                process_scope: ProcessScope::default(),
+                process_command: CommandPolicy::default(),
                 interval_secs: 3,
+                auth_token_file: None,
             },
             alerts: AlertConfig::default(),
             energy: EnergyConfig::default(),
@@ -266,6 +297,7 @@ impl Default for Settings {
                 default_pretty: true,
             },
             source_path: None,
+            unreadable_file: None,
             unknown_keys: Vec::new(),
         }
     }
@@ -291,13 +323,48 @@ pub struct LoadOutcome {
 /// * `explicit` — path supplied via `--config`. When `Some`, the loader
 ///   fails if the file does not exist or cannot be read. When `None`,
 ///   the loader probes [`crate::common::paths::candidate_config_paths`]
-///   and silently falls back to defaults when no file is found.
+///   and silently falls back to defaults when no file is found. A file
+///   that [`crate::common::paths::default_config_trust`] rejects, which
+///   happens only to root, is skipped with a warning.
 ///
 /// Env-var overrides are applied on top of the file values before the
 /// final [`Settings`] is returned. CLI-flag precedence is applied later
 /// in the caller (see `src/main.rs`).
 pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
+    load_with(explicit, &paths::default_config_trust)
+}
+
+/// Start of the warning [`load_with`] records for a candidate its trust
+/// check rejected. A caller that ranks warnings can match on it.
+pub const IGNORED_CANDIDATE_PREFIX: &str = "config: ignoring ";
+/// Start of the warning for a discovered file that exists but could not be
+/// read.
+pub const UNREADABLE_PREFIX: &str = "config: could not read ";
+
+/// [`load`] with a say in which discovered files may be used.
+///
+/// `trust` is called for each existing candidate, in search order. A
+/// rejected one is skipped with a warning and the search goes on, so an
+/// untrusted file can neither configure the caller nor stop it. An
+/// `explicit` path is the operator's own choice and is never filtered.
+///
+/// On Unix, `trust` gets the path with the links in its directory resolved,
+/// and that same path is read afterwards. Warnings and
+/// [`Settings::source_path`] name the candidate itself.
+pub fn load_with(
+    explicit: Option<&Path>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<LoadOutcome, ConfigError> {
+    load_from(explicit, paths::candidate_config_paths(), trust)
+}
+
+fn load_from(
+    explicit: Option<&Path>,
+    candidates: Vec<PathBuf>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<LoadOutcome, ConfigError> {
     let mut warnings = Vec::new();
+    let mut unreadable_file = None;
 
     let (raw, source_path, unknown_keys): (RawConfig, Option<PathBuf>, Vec<String>) =
         if let Some(path) = explicit {
@@ -308,21 +375,31 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
             let (raw, unknown) = parse_toml(&contents)?;
             check_schema_version(&raw)?;
             (raw, Some(path.to_path_buf()), unknown)
-        } else if let Some(path) = paths::discover_existing_config() {
-            match read_config_capped(&path) {
+        } else if let Some((path, resolved)) = first_trusted(candidates, trust, &mut warnings) {
+            match read_config_capped(&resolved) {
                 Ok(contents) => {
                     let (raw, unknown) = parse_toml(&contents)?;
                     check_schema_version(&raw)?;
                     (raw, Some(path), unknown)
                 }
                 Err(e) => {
-                    // The file existed when `discover_existing_config`
-                    // was called but disappeared under us (race); treat
-                    // as "no file" rather than a hard error.
-                    warnings.push(format!(
-                        "config: could not read {} ({e}); using defaults",
-                        path.display()
-                    ));
+                    warnings.push(if e.kind() == io::ErrorKind::NotFound {
+                        // The file existed when `first_trusted` looked but
+                        // disappeared under us (race); treat as "no file".
+                        format!(
+                            "config: {} disappeared before it was read; using defaults",
+                            path.display()
+                        )
+                    } else {
+                        unreadable_file = Some(UnreadableFile {
+                            path: path.clone(),
+                            reason: e.to_string(),
+                        });
+                        format!(
+                            "{UNREADABLE_PREFIX}{} ({e}); using defaults",
+                            path.display()
+                        )
+                    });
                     (RawConfig::default(), None, Vec::new())
                 }
             }
@@ -332,14 +409,64 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
 
     let mut settings = Settings {
         source_path,
+        unreadable_file,
         unknown_keys,
         ..Settings::default()
     };
 
-    config_apply::apply_file(&raw, &mut settings)?;
-    config_env::apply_env(&mut settings, &mut warnings);
+    config_apply::apply_file(&raw, &mut settings, &mut warnings)?;
+    config_env::apply_env(&mut settings, &mut warnings)?;
 
     Ok(LoadOutcome { settings, warnings })
+}
+
+/// The first existing candidate that passes `trust`, and the path to read it
+/// from. Each rejected one adds a warning, and so does each one that cannot be
+/// looked up. The latter is not an error, because a service whose sandbox
+/// hides the home directories has such a candidate legitimately.
+fn first_trusted(
+    candidates: Vec<PathBuf>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+    warnings: &mut Vec<String>,
+) -> Option<(PathBuf, PathBuf)> {
+    candidates.into_iter().find_map(|path| {
+        let problem = match path.try_exists() {
+            Ok(true) => None,
+            Ok(false) if path.is_symlink() => Some("it is a dangling symlink".to_string()),
+            Ok(false) => return None,
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(problem) = problem {
+            warnings.push(format!(
+                "config: could not look for {}: {problem}",
+                path.display()
+            ));
+            return None;
+        }
+        let resolved = paths::resolve_parent(&path);
+        match trust(&resolved) {
+            Ok(()) => Some((path, resolved)),
+            Err(reason) => {
+                warnings.push(format!(
+                    "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
+                    path.display()
+                ));
+                None
+            }
+        }
+    })
+}
+
+/// Parse the address that `all-smi api` listens on. An error stops startup in
+/// every source: falling back to the default would expose the API more than
+/// the operator asked for (issue #563).
+pub(super) fn parse_bind(value: &str) -> Result<IpAddr, String> {
+    value.trim().parse().map_err(|_| {
+        format!(
+            "must be an IPv4 or IPv6 address such as 127.0.0.1 or ::1, got `{}`",
+            value.escape_debug()
+        )
+    })
 }
 
 /// Schema-version gate. Returning an error short-circuits `load`.
@@ -360,6 +487,11 @@ fn check_schema_version(raw: &RawConfig) -> Result<(), ConfigError> {
 /// are present. Without `strict`, unknown keys are allowed — the caller
 /// should still call [`load`] to get the semantic errors.
 pub fn validate_file(path: &Path, strict: bool) -> Result<Settings, ConfigError> {
+    validate_file_with_warnings(path, strict).map(|outcome| outcome.settings)
+}
+
+/// [`validate_file`] together with the warnings a load of the file gives.
+pub fn validate_file_with_warnings(path: &Path, strict: bool) -> Result<LoadOutcome, ConfigError> {
     let contents = read_config_capped(path).map_err(|e| ConfigError::Io {
         path: path.to_path_buf(),
         source: e,
@@ -376,9 +508,10 @@ pub fn validate_file(path: &Path, strict: bool) -> Result<Settings, ConfigError>
         unknown_keys,
         ..Settings::default()
     };
-    config_apply::apply_file(&raw, &mut settings)?;
+    let mut warnings = Vec::new();
+    config_apply::apply_file(&raw, &mut settings, &mut warnings)?;
 
-    Ok(settings)
+    Ok(LoadOutcome { settings, warnings })
 }
 
 // ---------------------------------------------------------------------
@@ -395,8 +528,8 @@ pub fn validate_file(path: &Path, strict: bool) -> Result<Settings, ConfigError>
 /// [`RawConfig`] — no second parse of the source text, saving one full
 /// traversal of the document plus its allocations on every load.
 pub fn parse_toml(contents: &str) -> Result<(RawConfig, Vec<String>), ConfigError> {
-    let value: TomlValue =
-        toml::from_str(contents).map_err(|e| ConfigError::Parse(e.to_string()))?;
+    let value: TomlValue = toml::from_str(contents).map_err(|e| parse_error(contents, &e))?;
+    reject_misplaced_api_keys(&value)?;
     let raw: RawConfig = value
         .clone()
         .try_into()
@@ -419,6 +552,44 @@ pub fn parse_toml(contents: &str) -> Result<(RawConfig, Vec<String>), ConfigErro
     }
 
     Ok((raw, unknown.into_iter().collect()))
+}
+
+/// The parser's message with the line it is about, unless that line may hold a
+/// token.
+fn parse_error(contents: &str, error: &toml::de::Error) -> ConfigError {
+    let start = error.span().map_or(0, |span| span.start);
+    let before = contents.get(..start).unwrap_or(contents);
+    let line = before.matches('\n').count();
+    let has_token = |line: &str| line.contains("auth_token");
+    if contents.lines().nth(line).is_some_and(has_token) {
+        let message = error.message();
+        return ConfigError::Parse(format!("line {}: {message}", line + 1));
+    }
+    ConfigError::Parse(error.to_string())
+}
+
+/// `[api]` keys that look right but do nothing. Ignoring them like any other
+/// unknown key would leave the API open to everyone although the file seems to
+/// restrict it (issue #563). The errors do not repeat the value.
+fn reject_misplaced_api_keys(value: &TomlValue) -> Result<(), ConfigError> {
+    for (key, instead) in [
+        (
+            "auth_token",
+            "put the token in a file with mode 0600 and name that in `auth_token_file`, or set \
+             ALL_SMI_API_AUTH_TOKEN in the environment",
+        ),
+        (
+            "allowed_hosts",
+            "set ALL_SMI_API_ALLOWED_HOSTS in the environment",
+        ),
+    ] {
+        if value.get("api").and_then(|api| api.get(key)).is_some() {
+            return Err(ConfigError::Semantic(format!(
+                "api.{key} is not a config file setting; {instead}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Read a config file into a `String`, enforcing a hard size cap of
@@ -502,7 +673,16 @@ fn scan_unknown_subkeys(top: &toml::map::Map<String, TomlValue>, out: &mut BTree
     check("view", &["hostfile", "hosts", "interval_secs"], out, top);
     check(
         "api",
-        &["port", "socket", "processes", "interval_secs"],
+        &[
+            "bind",
+            "port",
+            "socket",
+            "processes",
+            "process_scope",
+            "process_command",
+            "interval_secs",
+            "auth_token_file",
+        ],
         out,
         top,
     );

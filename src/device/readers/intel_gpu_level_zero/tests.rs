@@ -399,6 +399,14 @@ const EXPECT_LOADER_ENV: &str = "ALL_SMI_EXPECT_LEVEL_ZERO_LOADER";
 /// not have one of its own.
 const LOADER_ASSERTED_MARKER: &str = "all-smi: level-zero-loader-assertion-ran";
 
+/// The bare name is safe because `open_loader` searches System32 only. Any
+/// other entry would be a second, unneeded location to trust.
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_loader_paths_have_no_absolute_or_duplicate_entries() {
+    assert_eq!(LIBZE_PATHS, ["ze_loader.dll"]);
+}
+
 /// Load a real `libze_loader.so.1` and resolve every symbol we require.
 ///
 /// This is the one part of the FFI surface a runner without a GPU can
@@ -549,4 +557,31 @@ fn cap_handle_count_one_over_boundary_is_clamped() {
     let (safe, capped_u32) = cap_handle_count(one_over, "power domains");
     assert_eq!(safe, MAX_L0_HANDLES);
     assert_eq!(capped_u32, MAX_L0_HANDLES as u32);
+}
+
+// -------------------------------------------------------------------------
+// Pairing cards by position
+// -------------------------------------------------------------------------
+
+#[test]
+fn a_missing_card_does_not_shift_the_others() {
+    let list = |bdfs: &[&str]| bdfs.iter().map(|b| b.to_string()).collect::<Vec<_>>();
+    let (a, b, moved) = ("0000:03:00.0", "0000:04:00.0", "0000:0a:00.0");
+    let known = |bdfs: &[&str]| list(bdfs).into_iter().collect();
+
+    // The first card is missing: the second keeps its position.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[b]), &known(&[a, b]), 2),
+        [a, b]
+    );
+    // The first card is back on another bus: its old address is gone.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[b, moved]), &known(&[a, b, moved]), 2),
+        [b, moved]
+    );
+    // More devices than cards is the current enumeration as well.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[a, b]), &known(&[a, b]), 1),
+        [a, b]
+    );
 }

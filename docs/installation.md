@@ -51,11 +51,19 @@ Download the latest release from the [GitHub releases page](https://github.com/l
 
 1. Go to https://github.com/lablup/all-smi/releases
 2. Download the appropriate binary for your platform
-3. Extract the archive and place the binary in your `$PATH`. On glibc Linux, keep `liball_smi_amd.so` beside the binary or install it under `/usr/local/lib/all-smi`; the companion provides AMD monitoring without making the main binary depend on libdrm.
+3. Extract the archive and place the binary in your `$PATH`. On glibc Linux, keep `liball_smi_amd.so` beside the binary or install it as root under `/usr/lib/all-smi`; the companion provides AMD monitoring without making the main binary depend on libdrm.
 
 > Release binaries are signed: macOS archives are notarized (so Gatekeeper does not block them as coming from an unidentified developer) and Windows x86_64 binaries are Authenticode code-signed. The Windows ARM64 (`all-smi-windows-aarch64`) binary is built on a GitHub-hosted runner and then Authenticode code-signed on the x86_64 signing runner.
 
 Releases after v0.31.3 also carry a build provenance attestation for every archive (`gh attestation verify <archive> --repo lablup/all-smi`) and a CycloneDX dependency list, `all-smi-vVERSION.cdx.json`.
+
+### AMD companion library location
+
+Keep the companion with the program: beside it, or in `../lib/all-smi` relative to it. Release archives, Homebrew, and a local build already do. For a separate copy, use `/usr/lib/all-smi`, which is where the Debian packages put it.
+
+all-smi loads the companion only from a place that other users cannot write to. Every part of its path, from the file up to `/`, must belong to root or the user running all-smi, and must not be writable by a group other than gid 0. For a copy installed with the program, the owners of the program's own path and the groups that can write to it are accepted too, because they can already replace the program. This is what lets `sudo all-smi` load a companion from a Homebrew prefix or a home directory. A path that everyone can write to is always refused.
+
+A refused copy is skipped, and the next location is tried. `all-smi doctor --only amd` names the directory and the reason. One case to know: where `/usr/local/lib` belongs to `root:staff` with mode 2775, as on some Debian installations, a copy in `/usr/local/lib/all-smi` works only if all-smi itself is in `/usr/local/bin` with the same group. Use `/usr/lib/all-smi` otherwise.
 
 ## Option 5: Install from Cargo
 

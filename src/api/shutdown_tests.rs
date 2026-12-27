@@ -15,7 +15,7 @@
 //! Tests for the graceful-shutdown source added in issue #311.
 //!
 //! The point of these is the *negative* case as much as the positive
-//! one. `shutdown_signal` is what lets `axum::serve` return so the
+//! one. `shutdown_signal` is what lets the listeners return so the
 //! energy WAL flush can run, so an extra `select!` arm that resolved
 //! spuriously would tear the server down the instant it started on every
 //! platform. `shutdown_signal_with` therefore takes the external latch
@@ -38,7 +38,8 @@ async fn pends_while_no_source_has_fired() {
     // latch, the future must stay pending. If this fails, every
     // `all-smi api` invocation on every platform exits immediately.
     let latch = Latch::new();
-    let result = tokio::time::timeout(PEND_WINDOW, shutdown_signal_with(&latch)).await;
+    let result =
+        tokio::time::timeout(PEND_WINDOW, shutdown_signal_with(&latch, &Latch::new())).await;
     assert!(
         result.is_err(),
         "shutdown_signal must not resolve before a shutdown source fires"
@@ -51,9 +52,12 @@ async fn resolves_when_the_latch_was_triggered_first() {
     // shutdown future.
     let latch = Latch::new();
     latch.trigger();
-    tokio::time::timeout(Duration::from_secs(5), shutdown_signal_with(&latch))
-        .await
-        .expect("an already-triggered latch must resolve the shutdown future");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        shutdown_signal_with(&latch, &Latch::new()),
+    )
+    .await
+    .expect("an already-triggered latch must resolve the shutdown future");
 }
 
 #[tokio::test]
@@ -61,7 +65,7 @@ async fn resolves_on_a_later_trigger() {
     let latch = Latch::new();
     let waiter = {
         let latch = latch.clone();
-        tokio::spawn(async move { shutdown_signal_with(&latch).await })
+        tokio::spawn(async move { shutdown_signal_with(&latch, &Latch::new()).await })
     };
     tokio::time::sleep(Duration::from_millis(20)).await;
     latch.trigger();
@@ -80,7 +84,7 @@ async fn every_listener_future_resolves_from_one_trigger() {
     let futures: Vec<_> = (0..2)
         .map(|_| {
             let latch = latch.clone();
-            tokio::spawn(async move { shutdown_signal_with(&latch).await })
+            tokio::spawn(async move { shutdown_signal_with(&latch, &Latch::new()).await })
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -100,11 +104,34 @@ async fn the_process_wide_helpers_drive_the_process_wide_latch() {
     // is the only test that touches process state; it only ever moves
     // the latch from closed to open, and no other test asserts that it
     // is closed.
+    assert!(!shutdown_requested() && !fatal_shutdown_requested());
     request_shutdown();
     assert!(shutdown_requested());
     tokio::time::timeout(Duration::from_secs(5), shutdown_signal())
         .await
         .expect("request_shutdown must resolve the process-wide shutdown future");
+    assert!(!fatal_shutdown_requested());
+    request_fatal_shutdown();
+    assert!(fatal_shutdown_requested());
+}
+
+/// Issue #572: a fatal shutdown takes the same way out as a requested one,
+/// but must not look like one, or the service manager would see a clean stop.
+#[tokio::test]
+async fn a_fatal_shutdown_resolves_without_looking_requested() {
+    let (requested, fatal) = (Latch::new(), Latch::new());
+    let waiter = {
+        let (requested, fatal) = (requested.clone(), fatal.clone());
+        tokio::spawn(async move { shutdown_signal_with(&requested, &fatal).await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!waiter.is_finished());
+    fatal.trigger();
+    tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("the fatal latch must resolve the shutdown future")
+        .expect("shutdown task must not panic");
+    assert!(!requested.is_triggered());
 }
 
 #[tokio::test]

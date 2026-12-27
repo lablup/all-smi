@@ -14,6 +14,7 @@ PROTOC = step_body(ACTIONS / "setup-protoc" / "action.yml", "Install protoc (if 
 SIGNING = ACTIONS / "macos-signing-setup" / "action.yml"
 RCODESIGN = step_body(SIGNING, "Install rcodesign")
 SIGN_MACOS = step_body(WORKFLOWS / "release.yml", "Sign macOS binary")
+PACKAGE_LINUX = step_body(WORKFLOWS / "release.yml", "Package Linux binary (tar.gz)")
 PUBLISH = step_body(WORKFLOWS / "release.yml", "Upload to the release")
 DEBIAN = step_body(WORKFLOWS / "debian_build.yml", "Download release binary")
 
@@ -132,6 +133,36 @@ def test_private_key_does_not_outlive_the_signing_step(
     )
     assert result.returncode == rcodesign_status, result.stdout + result.stderr
     assert not pem.exists()
+
+
+# --- release archives
+
+
+@pytest.mark.parametrize("plugin", [True, False])
+def test_linux_archive_does_not_record_the_builder(sandbox: Sandbox, plugin: bool) -> None:
+    release = sandbox.work / "target/some-target/release"
+    release.mkdir(parents=True)
+    (sandbox.work / "docs/man").mkdir(parents=True)
+    (sandbox.work / "docs/man/all-smi.1").touch()
+    (release / "all-smi").touch(mode=0o755)
+    (release / "liball_smi_amd.so").touch()
+    # GNU tar takes defaults from here. They stand in for a builder's account,
+    # so the test also means something when it runs as root.
+    result = sandbox.run(
+        PACKAGE_LINUX,
+        TARGET="some-target",
+        ARTIFACT_NAME="all-smi",
+        ASSET_NAME="asset",
+        AMD_PLUGIN_BUILT=str(plugin).lower(),
+        TAR_OPTIONS="--owner=builder:1234 --group=builder:1234",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    with tarfile.open(sandbox.work / "asset.tar.gz") as archive:
+        members = archive.getmembers()
+    expected = {".", "./all-smi", "./all-smi.1"} | ({"./liball_smi_amd.so"} if plugin else set())
+    assert {m.name for m in members} == expected
+    assert {(m.uid, m.gid, m.uname, m.gname) for m in members} == {(0, 0, "", "")}
+    assert next(m for m in members if m.name == "./all-smi").mode == 0o755
 
 
 # --- release downloads and uploads

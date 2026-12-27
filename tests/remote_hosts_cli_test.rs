@@ -111,3 +111,79 @@ fn remote_record_rejects_invalid_host_before_creating_output() {
         "invalid host must be rejected before output creation"
     );
 }
+
+#[test]
+fn more_than_a_thousand_hosts_are_rejected() {
+    let home = tempfile::tempdir().expect("create isolated home");
+    let hosts: Vec<String> = (0..1001).map(|i| format!("n{i}:9090")).collect();
+    let output = run_all_smi(home.path(), &["view", "--hosts", &hosts.join(",")]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("more than 1000 entries"), "{stderr}");
+    assert!(!entered_alternate_screen(&output));
+}
+
+#[test]
+fn view_reports_an_unreadable_hostfile_before_entering_the_tui() {
+    let home = tempfile::tempdir().expect("create isolated home");
+    let hostfile = home.path().join("missing.txt");
+    let output = run_all_smi(
+        home.path(),
+        &["view", "--hostfile", &hostfile.to_string_lossy()],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("missing.txt"), "{stderr}");
+    assert!(!entered_alternate_screen(&output));
+}
+
+/// Issue #576: a recording in which no host may be contacted is an error, not
+/// a file of empty frames.
+#[test]
+fn remote_record_refuses_to_send_the_token_over_cleartext_http() {
+    let home = tempfile::tempdir().expect("create isolated home");
+    let recording = home.path().join("must-not-exist.ndjson");
+    let output = all_smi_command(home.path())
+        .env("ALL_SMI_AUTH_TOKEN", "test-token-value")
+        .env_remove("ALL_SMI_ALLOW_INSECURE_AUTH")
+        .args(["record", "--source=remote", "--hosts", "192.0.2.1:9090"])
+        .arg("--output")
+        .arg(&recording)
+        .output()
+        .expect("run all-smi with a token");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("1 of 1 hosts will not be"), "{stderr}");
+    assert!(stderr.contains("ALL_SMI_ALLOW_INSECURE_AUTH"), "{stderr}");
+    assert!(!stderr.contains("test-token-value"), "{stderr}");
+    assert!(!recording.exists());
+}
+
+/// The low limit applies to the child process only.
+#[cfg(unix)]
+#[test]
+fn ssh_view_refuses_more_targets_than_the_descriptor_limit_allows() {
+    let home = tempfile::tempdir().expect("create isolated home");
+    let targets: Vec<String> = (0..100).map(|i| format!("u@192.0.2.{i}")).collect();
+    let output = new_command("sh")
+        .env("HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_all-smi"))
+        .args(["view", "--ssh", &targets.join(",")])
+        .arg("--ssh-known-hosts")
+        .arg(home.path().join("known_hosts"))
+        .output()
+        .expect("run all-smi with a low descriptor limit");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("100 SSH targets need 164"), "{stderr}");
+    assert!(stderr.contains("is 128"), "{stderr}");
+    assert!(stderr.contains("ulimit -n"), "{stderr}");
+    assert!(!entered_alternate_screen(&output));
+}

@@ -47,8 +47,9 @@
  *
  * ## What it does NOT verify
  *
- * Real driver behaviour, plausible value ranges, error paths a real driver
- * would take, Windows and `ze_loader.dll` (out of scope, see the issue),
+ * Whether a real driver invalidates handles on a reset the way
+ * `stub_reset_driver` does, real driver behaviour in general, plausible
+ * value ranges, error paths a real driver would take, Windows and `ze_loader.dll` (out of scope, see the issue),
  * and any Sysman domain not implemented below. A green run here means the
  * plumbing and the layouts are right, not that an Intel GPU would report
  * anything in particular.
@@ -77,18 +78,76 @@
 
 static int stub_driver;
 
+/* A driver reload or a display reset invalidates every handle. Each reset
+ * starts a new epoch: enumeration hands out the objects of the current epoch
+ * and every call on a handle of an earlier one fails, so a caller that keeps
+ * its old handles never gets another value. */
+#define STUB_EPOCHS 8
+static _Atomic int epoch;
+/* The epoch of the last device enumeration. */
+static _Atomic int enumerated_epoch;
+/* Calls on an outdated handle after the new handles had been enumerated. */
+static _Atomic int stale_calls;
+static _Atomic int init_fails;
+static _Atomic int init_calls;
+/* The real loader keeps the result of its first `zeInit`: 0 before that
+ * call, then 1 for success and 2 for failure. */
+static _Atomic int init_result;
+static _Atomic int devices_hidden;
+
+static void *current(int *objects) { return &objects[atomic_load(&epoch)]; }
+
+static int is_current(const void *handle, const int *objects) {
+    int now = atomic_load(&epoch);
+    for (int i = 0; i < STUB_EPOCHS; i++) {
+        if (handle != (const void *)&objects[i]) {
+            continue;
+        }
+        if (i != now && atomic_load(&enumerated_epoch) == now) {
+            atomic_fetch_add(&stale_calls, 1);
+        }
+        return i == now;
+    }
+    return 0;
+}
+
+/* Test controls; not part of the Level Zero API. */
+ZE_APIEXPORT void ZE_APICALL stub_reset_driver(void) {
+    if (atomic_load(&epoch) + 1 < STUB_EPOCHS) {
+        atomic_fetch_add(&epoch, 1);
+    }
+}
+
+ZE_APIEXPORT int ZE_APICALL stub_stale_calls(void) {
+    return atomic_load(&stale_calls);
+}
+
+/* Whether the driver is unavailable. Only the first `zeInit` notices. */
+ZE_APIEXPORT void ZE_APICALL stub_fail_init(int fails) {
+    atomic_store(&init_fails, fails);
+}
+
+ZE_APIEXPORT int ZE_APICALL stub_init_calls(void) {
+    return atomic_load(&init_calls);
+}
+
+/* Makes device enumeration come back empty while the handles keep working. */
+ZE_APIEXPORT void ZE_APICALL stub_hide_devices(int hidden) {
+    atomic_store(&devices_hidden, hidden);
+}
+
 /* Two devices at addresses that exercise a non-trivial bus byte and a
  * sort order: 0xaf sorts after 0x03 numerically and as a string. */
-static int stub_device_a;
-static int stub_device_b;
+static int stub_device_a[STUB_EPOCHS];
+static int stub_device_b[STUB_EPOCHS];
 
-static int stub_engine_compute;
-static int stub_engine_render;
-static int stub_power;
-static int stub_temp;
-static int stub_mem;
-static int stub_freq;
-static int stub_fan;
+static int stub_engine_compute[STUB_EPOCHS];
+static int stub_engine_render[STUB_EPOCHS];
+static int stub_power[STUB_EPOCHS];
+static int stub_temp[STUB_EPOCHS];
+static int stub_mem[STUB_EPOCHS];
+static int stub_freq[STUB_EPOCHS];
+static int stub_fan[STUB_EPOCHS];
 
 /* Device B owns one render engine and deliberately rejects power-domain
  * enumeration. It exists to prove that a second device is enumerated and
@@ -163,7 +222,12 @@ static ze_result_t stub_enumerate(uint32_t *pCount, void **buffer,
 
 ZE_APIEXPORT ze_result_t ZE_APICALL zeInit(ze_init_flags_t flags) {
     (void)flags;
-    return ZE_RESULT_SUCCESS;
+    atomic_fetch_add(&init_calls, 1);
+    int unset = 0;
+    atomic_compare_exchange_strong(&init_result, &unset,
+                                   atomic_load(&init_fails) ? 2 : 1);
+    return atomic_load(&init_result) == 2 ? ZE_RESULT_ERROR_UNINITIALIZED
+                                          : ZE_RESULT_SUCCESS;
 }
 
 ZE_APIEXPORT ze_result_t ZE_APICALL zesInit(zes_init_flags_t flags) {
@@ -183,7 +247,11 @@ ZE_APIEXPORT ze_result_t ZE_APICALL zeDeviceGet(ze_driver_handle_t hDriver,
     if (hDriver != (ze_driver_handle_t)&stub_driver) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
-    void *items[] = {&stub_device_a, &stub_device_b};
+    if (atomic_load(&devices_hidden)) {
+        return stub_enumerate(pCount, (void **)phDevices, NULL, 0);
+    }
+    void *items[] = {current(stub_device_a), current(stub_device_b)};
+    atomic_store(&enumerated_epoch, atomic_load(&epoch));
     return stub_enumerate(pCount, (void **)phDevices, items, 2);
 }
 
@@ -197,12 +265,12 @@ zesDevicePciGetProperties(zes_device_handle_t hDevice,
     pProperties->stype = ZES_STRUCTURE_TYPE_PCI_PROPERTIES;
     pProperties->pNext = NULL;
 
-    if (hDevice == (zes_device_handle_t)&stub_device_a) {
+    if (is_current(hDevice, stub_device_a)) {
         pProperties->address.domain = 0x0000;
         pProperties->address.bus = 0x03;
         pProperties->address.device = 0x00;
         pProperties->address.function = 0x0;
-    } else if (hDevice == (zes_device_handle_t)&stub_device_b) {
+    } else if (is_current(hDevice, stub_device_b)) {
         pProperties->address.domain = 0x0000;
         pProperties->address.bus = 0xaf;
         pProperties->address.device = 0x00;
@@ -229,7 +297,7 @@ zesDevicePciGetProperties(zes_device_handle_t hDevice,
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumEngineGroups(zes_device_handle_t hDevice, uint32_t *pCount,
                           zes_engine_handle_t *phEngine) {
-    if (hDevice == (zes_device_handle_t)&stub_device_b) {
+    if (is_current(hDevice, stub_device_b)) {
         /* Edge case: report more than MAX_L0_HANDLES so `cap_handle_count`
          * has something to clamp, then fill fewer than requested so the
          * `truncate` after the fill call has something to trim. */
@@ -240,14 +308,14 @@ zesDeviceEnumEngineGroups(zes_device_handle_t hDevice, uint32_t *pCount,
             *pCount = 4096;
             return ZE_RESULT_SUCCESS;
         }
-        phEngine[0] = (zes_engine_handle_t)&stub_engine_render;
+        phEngine[0] = (zes_engine_handle_t)current(stub_engine_render);
         *pCount = 1;
         return ZE_RESULT_SUCCESS;
     }
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
-    void *items[] = {&stub_engine_compute, &stub_engine_render};
+    void *items[] = {current(stub_engine_compute), current(stub_engine_render)};
     return stub_enumerate(pCount, (void **)phEngine, items, 2);
 }
 
@@ -262,9 +330,9 @@ zesEngineGetProperties(zes_engine_handle_t hEngine,
     pProperties->pNext = NULL;
     pProperties->onSubdevice = 0;
     pProperties->subdeviceId = 0;
-    if (hEngine == (zes_engine_handle_t)&stub_engine_compute) {
+    if (is_current(hEngine, stub_engine_compute)) {
         pProperties->type = ZES_ENGINE_GROUP_COMPUTE_SINGLE;
-    } else if (hEngine == (zes_engine_handle_t)&stub_engine_render) {
+    } else if (is_current(hEngine, stub_engine_render)) {
         pProperties->type = ZES_ENGINE_GROUP_RENDER_SINGLE;
     } else {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
@@ -278,11 +346,11 @@ zesEngineGetActivity(zes_engine_handle_t hEngine, zes_engine_stats_t *pStats) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
     memset(pStats, 0, sizeof(*pStats));
-    if (hEngine == (zes_engine_handle_t)&stub_engine_compute) {
+    if (is_current(hEngine, stub_engine_compute)) {
         uint64_t call = next_call(&compute_calls);
         pStats->activeTime = call * STUB_COMPUTE_ACTIVE_US;
         pStats->timestamp = call * STUB_TICK_US;
-    } else if (hEngine == (zes_engine_handle_t)&stub_engine_render) {
+    } else if (is_current(hEngine, stub_engine_render)) {
         uint64_t call = next_call(&render_calls);
         pStats->activeTime = call * STUB_RENDER_ACTIVE_US;
         pStats->timestamp = call * STUB_TICK_US;
@@ -299,13 +367,13 @@ zesEngineGetActivity(zes_engine_handle_t hEngine, zes_engine_stats_t *pStats) {
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumPowerDomains(zes_device_handle_t hDevice, uint32_t *pCount,
                           zes_pwr_handle_t *phPower) {
-    if (hDevice == (zes_device_handle_t)&stub_device_b) {
+    if (is_current(hDevice, stub_device_b)) {
         return ZE_RESULT_ERROR_UNSUPPORTED_FEATURE;
     }
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
-    void *items[] = {&stub_power};
+    void *items[] = {current(stub_power)};
     return stub_enumerate(pCount, (void **)phPower, items, 1);
 }
 
@@ -315,7 +383,7 @@ zesPowerGetEnergyCounter(zes_pwr_handle_t hPower,
     if (pEnergy == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hPower != (zes_pwr_handle_t)&stub_power) {
+    if (!is_current(hPower, stub_power)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pEnergy, 0, sizeof(*pEnergy));
@@ -332,13 +400,13 @@ zesPowerGetEnergyCounter(zes_pwr_handle_t hPower,
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumTemperatureSensors(zes_device_handle_t hDevice, uint32_t *pCount,
                                 zes_temp_handle_t *phTemperature) {
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         if (pCount != NULL && phTemperature == NULL) {
             *pCount = 0;
         }
         return ZE_RESULT_SUCCESS;
     }
-    void *items[] = {&stub_temp};
+    void *items[] = {current(stub_temp)};
     return stub_enumerate(pCount, (void **)phTemperature, items, 1);
 }
 
@@ -348,7 +416,7 @@ zesTemperatureGetProperties(zes_temp_handle_t hTemperature,
     if (pProperties == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hTemperature != (zes_temp_handle_t)&stub_temp) {
+    if (!is_current(hTemperature, stub_temp)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pProperties, 0, sizeof(*pProperties));
@@ -369,7 +437,7 @@ zesTemperatureGetState(zes_temp_handle_t hTemperature, double *pTemperature) {
     if (pTemperature == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hTemperature != (zes_temp_handle_t)&stub_temp) {
+    if (!is_current(hTemperature, stub_temp)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     *pTemperature = STUB_TEMP_C;
@@ -383,13 +451,13 @@ zesTemperatureGetState(zes_temp_handle_t hTemperature, double *pTemperature) {
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumMemoryModules(zes_device_handle_t hDevice, uint32_t *pCount,
                            zes_mem_handle_t *phMemory) {
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         if (pCount != NULL && phMemory == NULL) {
             *pCount = 0;
         }
         return ZE_RESULT_SUCCESS;
     }
-    void *items[] = {&stub_mem};
+    void *items[] = {current(stub_mem)};
     return stub_enumerate(pCount, (void **)phMemory, items, 1);
 }
 
@@ -399,7 +467,7 @@ zesMemoryGetProperties(zes_mem_handle_t hMemory,
     if (pProperties == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hMemory != (zes_mem_handle_t)&stub_mem) {
+    if (!is_current(hMemory, stub_mem)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pProperties, 0, sizeof(*pProperties));
@@ -420,7 +488,7 @@ zesMemoryGetState(zes_mem_handle_t hMemory, zes_mem_state_t *pState) {
     if (pState == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hMemory != (zes_mem_handle_t)&stub_mem) {
+    if (!is_current(hMemory, stub_mem)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pState, 0, sizeof(*pState));
@@ -439,13 +507,13 @@ zesMemoryGetState(zes_mem_handle_t hMemory, zes_mem_state_t *pState) {
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumFrequencyDomains(zes_device_handle_t hDevice, uint32_t *pCount,
                               zes_freq_handle_t *phFrequency) {
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         if (pCount != NULL && phFrequency == NULL) {
             *pCount = 0;
         }
         return ZE_RESULT_SUCCESS;
     }
-    void *items[] = {&stub_freq};
+    void *items[] = {current(stub_freq)};
     return stub_enumerate(pCount, (void **)phFrequency, items, 1);
 }
 
@@ -455,7 +523,7 @@ zesFrequencyGetProperties(zes_freq_handle_t hFrequency,
     if (pProperties == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hFrequency != (zes_freq_handle_t)&stub_freq) {
+    if (!is_current(hFrequency, stub_freq)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pProperties, 0, sizeof(*pProperties));
@@ -476,7 +544,7 @@ zesFrequencyGetState(zes_freq_handle_t hFrequency, zes_freq_state_t *pState) {
     if (pState == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hFrequency != (zes_freq_handle_t)&stub_freq) {
+    if (!is_current(hFrequency, stub_freq)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pState, 0, sizeof(*pState));
@@ -500,13 +568,13 @@ zesFrequencyGetState(zes_freq_handle_t hFrequency, zes_freq_state_t *pState) {
 ZE_APIEXPORT ze_result_t ZE_APICALL
 zesDeviceEnumFans(zes_device_handle_t hDevice, uint32_t *pCount,
                   zes_fan_handle_t *phFan) {
-    if (hDevice != (zes_device_handle_t)&stub_device_a) {
+    if (!is_current(hDevice, stub_device_a)) {
         if (pCount != NULL && phFan == NULL) {
             *pCount = 0;
         }
         return ZE_RESULT_SUCCESS;
     }
-    void *items[] = {&stub_fan};
+    void *items[] = {current(stub_fan)};
     return stub_enumerate(pCount, (void **)phFan, items, 1);
 }
 
@@ -515,7 +583,7 @@ zesFanGetProperties(zes_fan_handle_t hFan, zes_fan_properties_t *pProperties) {
     if (pProperties == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hFan != (zes_fan_handle_t)&stub_fan) {
+    if (!is_current(hFan, stub_fan)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     memset(pProperties, 0, sizeof(*pProperties));
@@ -539,7 +607,7 @@ zesFanGetState(zes_fan_handle_t hFan, zes_fan_speed_units_t units,
     if (pSpeed == NULL) {
         return ZE_RESULT_ERROR_INVALID_NULL_POINTER;
     }
-    if (hFan != (zes_fan_handle_t)&stub_fan) {
+    if (!is_current(hFan, stub_fan)) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
     if (units != ZES_FAN_SPEED_UNITS_RPM) {

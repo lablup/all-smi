@@ -72,7 +72,6 @@ pub struct HeavySnapshot {
 
     // Connection tracking (remote mode)
     pub connection_status: HashMap<String, ConnectionStatus>,
-    pub hostname_to_host_id: HashMap<String, String>,
 
     // Runtime environment display
     pub runtime_environment: RuntimeEnvironment,
@@ -115,7 +114,6 @@ impl HeavySnapshot {
             vgpu_info: state.vgpu_info.clone(),
             mig_info: state.mig_info.clone(),
             connection_status: state.connection_status.clone(),
-            hostname_to_host_id: state.hostname_to_host_id.clone(),
             runtime_environment: state.runtime_environment.clone(),
             utilization_history: state.utilization_history.clone(),
             memory_history: state.memory_history.clone(),

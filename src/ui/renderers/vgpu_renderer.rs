@@ -24,7 +24,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::VgpuHostInfo;
 use crate::ui::renderers::utils::{SECTION_HEADER_INDENT, SUB_ITEM_INDENT, truncate_str};
-use crate::ui::text::print_colored_text;
+use crate::ui::text::{pad_to_width, print_colored_text};
 
 /// Render a compact vGPU sub-section beneath a physical GPU row.
 ///
@@ -97,7 +97,7 @@ pub fn print_vgpu_section<W: Write>(stdout: &mut W, host: &VgpuHostInfo, _width:
         let type_trunc = truncate_str(type_display, 20);
         print_colored_text(
             stdout,
-            &format!("{type_trunc:<20}"),
+            &pad_to_width(&type_trunc, 20),
             Color::White,
             None,
             None,
