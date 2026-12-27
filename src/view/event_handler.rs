@@ -162,7 +162,8 @@ pub async fn handle_key_event(key_event: KeyEvent, state: &mut AppState, args: &
                 "Energy session reset".to_string(),
                 crate::ui::notification::NotificationType::Info,
             );
-            state.mark_data_changed();
+            // The frame reads the counters from its copy of the accountant.
+            state.mark_heavy_changed();
             false
         }
         KeyCode::Char('V') => {
@@ -1842,7 +1843,13 @@ mod tests {
         );
 
         // Press `R` — this should zero session counters and preserve lifetime.
+        let (heavy, collector) = (state.heavy_version, state.collector_data_version);
         handle_key_event(key(KeyCode::Char('R')), &mut state, &args()).await;
+        assert_ne!(
+            state.heavy_version, heavy,
+            "the next frame must copy the reset counters"
+        );
+        assert_eq!(state.collector_data_version, collector);
 
         assert_eq!(
             state.energy.integrator().session_joules(&energy_key),

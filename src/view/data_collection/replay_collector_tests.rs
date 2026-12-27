@@ -229,3 +229,30 @@ async fn tabs_from_frame_hosts_are_capped() {
     driver.tick(state.clone()).await.unwrap();
     assert_eq!(state.lock().await.tabs.len(), 3 + MAX_HEADER_HOSTS);
 }
+
+/// `view --replay` runs the driver on the multi-thread runtime, where reading
+/// frames uses `block_in_place` (issue #577).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_driver_seeks_and_steps_on_a_multi_thread_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("three.ndjson");
+    write_fixture(&path);
+    let mut app = AppState::new();
+    app.replay = Some(initial_replay_state(1.0, false));
+    let state = Arc::new(Mutex::new(app));
+    let mut driver = ReplayDriver::open(path).unwrap();
+    let driven = state.clone();
+    let task = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for (seek, step) in [(Some(2), None), (None, Some(-1)), (None, Some(1))] {
+            if let Some(replay) = driven.lock().await.replay.as_mut() {
+                replay.pending_seek = seek.map(Duration::from_secs);
+                replay.pending_step = step;
+            }
+            driver.tick(driven.clone()).await.unwrap();
+            seen.push(driven.lock().await.replay.as_ref().unwrap().current_seq);
+        }
+        seen
+    });
+    assert_eq!(task.await.unwrap(), [2, 1, 2]);
+}

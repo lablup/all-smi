@@ -377,11 +377,9 @@ impl FrameRenderer {
                     // Out-of-bounds tab index: show all (defensive)
                     (0..snapshot.heavy.gpu_info.len()).collect()
                 };
-            indices.sort_by(|&a, &b| {
-                snapshot
-                    .sort_criteria
-                    .sort_gpus(&snapshot.heavy.gpu_info[a], &snapshot.heavy.gpu_info[b])
-            });
+            snapshot
+                .sort_criteria
+                .sort_gpu_rows(&snapshot.heavy.gpu_info, &mut indices);
             fallback_indices = indices;
             &fallback_indices
         };

@@ -770,12 +770,9 @@ impl GpuReader for OwnProcess {
     }
 }
 
-/// The first tick of the loop over `gpu_reader` under `policy`.
-async fn first_tick(
-    gpu_reader: Box<dyn GpuReader>,
-    policy: ProcessPolicy,
-) -> (Arc<Snapshot>, String) {
-    let readers = CollectionReaders {
+/// The loop's collector with `gpu_reader` as its only reader.
+fn readers_with(gpu_reader: Box<dyn GpuReader>, policy: ProcessPolicy) -> CollectionReaders {
+    CollectionReaders {
         gpu_readers: std::sync::RwLock::new(vec![Arc::from(gpu_reader)]),
         late_gpu_reader: None,
         cpu_readers: Vec::new(),
@@ -784,7 +781,16 @@ async fn first_tick(
         disks: std::sync::Mutex::new(DiskCache::new()),
         hostname: "node-1".to_string(),
         process_policy: policy,
-    };
+        processes: Default::default(),
+    }
+}
+
+/// The first tick of the loop over `gpu_reader` under `policy`.
+async fn first_tick(
+    gpu_reader: Box<dyn GpuReader>,
+    policy: ProcessPolicy,
+) -> (Arc<Snapshot>, String) {
+    let readers = readers_with(gpu_reader, policy);
     let state = shared_state();
     let interval = Duration::from_secs(60);
     let bus = FrameBus::new(interval, policy);
@@ -946,6 +952,7 @@ fn a_late_gpu_reader_is_attached_once_and_probed_with_back_off() {
         disks: std::sync::Mutex::new(DiskCache::new()),
         hostname: "node-1".to_string(),
         process_policy: ProcessPolicy::default(),
+        processes: Default::default(),
     });
     let at = |secs: u64| {
         let count = readers
@@ -992,9 +999,217 @@ fn the_reader_list_is_not_locked_during_a_late_probe() {
         disks: std::sync::Mutex::new(DiskCache::new()),
         hostname: "node-1".to_string(),
         process_policy: ProcessPolicy::default(),
+        processes: Default::default(),
     });
     assert!(slot.set(Arc::downgrade(&readers)).is_ok());
 
     readers.gpu_readers_at(start + LateGpuReader::INITIAL_BACKOFF);
     assert_eq!(seen.load(Ordering::SeqCst), 1);
+}
+
+/// Over six ticks the loop's collector lists the processes that a full pass
+/// lists, with the same metadata, although it reads the whole table on the
+/// first and the sixth only (issue #577; `process_list::table` tests which).
+#[cfg(unix)]
+#[test]
+fn the_process_rows_of_six_ticks_equal_a_full_pass() {
+    use crate::device::process_list::collect_process_rows;
+
+    struct Stop(Vec<std::process::Child>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            for child in &mut self.0 {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let children = Stop(
+        (0..3)
+            .map(|_| {
+                crate::utils::command::new_command("sleep")
+                    .arg("600")
+                    .spawn()
+                    .unwrap()
+            })
+            .collect(),
+    );
+    // Other processes on the host come and go while this runs.
+    let mut pids: Vec<u32> = children.0.iter().map(std::process::Child::id).collect();
+    pids.push(std::process::id());
+    let identity = |rows: Vec<ProcessInfo>| -> Vec<_> {
+        rows.into_iter()
+            .filter(|row| pids.contains(&row.pid))
+            .map(|row| {
+                let ids = (row.pid, row.ppid, row.device_uuid, row.uses_gpu);
+                (ids, row.process_name, row.command, row.user, row.start_time)
+            })
+            .collect()
+    };
+
+    let policy = ProcessPolicy {
+        enabled: true,
+        scope: ProcessScope::All,
+        command: CommandPolicy::Full,
+    };
+    let readers = readers_with(Box::new(OwnProcess), policy);
+    let full_readers: Vec<Box<dyn GpuReader>> = vec![Box::new(OwnProcess)];
+    let expected = identity(collect_process_rows(&full_readers));
+    assert_eq!(expected.len(), 4);
+    for tick in 1..=6 {
+        assert_eq!(identity(readers.collect_processes()), expected, "{tick}");
+    }
+}
+
+/// `count` idle processes, stopped when dropped.
+#[cfg(target_os = "linux")]
+struct IdleProcesses(Vec<std::process::Child>);
+
+#[cfg(target_os = "linux")]
+impl IdleProcesses {
+    fn spawn(count: usize) -> Self {
+        let mut children = Self(Vec::new());
+        for _ in 0..count {
+            let child = crate::utils::command::new_command("sleep")
+                .arg("300")
+                .spawn();
+            children.0.push(child.expect("sleep starts"));
+        }
+        children
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for IdleProcesses {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+        }
+        for child in &mut self.0 {
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The share of a tick spent collecting processes, for each scope, on a host
+/// with at least 2000 processes, and the memory 16 frames retain (issue #577).
+///
+/// A tick is measured from the start of the collection to the published
+/// frame. The sections run at the same time, so the process section's share
+/// is its own wall time over that of the tick.
+///
+/// ```text
+/// cargo test --lib bench_process_section_share -- --ignored --nocapture
+/// ```
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "measurement: run with --ignored --nocapture"]
+async fn bench_process_section_share() {
+    /// Times the process section of the real readers.
+    struct Timed {
+        readers: CollectionReaders,
+        processes: Mutex<Vec<Duration>>,
+    }
+    impl SnapshotCollector for Timed {
+        fn hostname(&self) -> String {
+            self.readers.hostname()
+        }
+        fn collect_gpus(&self) -> Vec<GpuInfo> {
+            self.readers.collect_gpus()
+        }
+        fn collect_cpus(&self) -> Vec<CpuInfo> {
+            self.readers.collect_cpus()
+        }
+        fn collect_memory(&self) -> Vec<MemoryInfo> {
+            self.readers.collect_memory()
+        }
+        fn collect_chassis(&self) -> Vec<ChassisInfo> {
+            self.readers.collect_chassis()
+        }
+        fn collect_processes(&self) -> Vec<ProcessInfo> {
+            let started = Instant::now();
+            let rows = self.readers.collect_processes();
+            self.processes.lock().unwrap().push(started.elapsed());
+            rows
+        }
+        fn collect_storage(&self) -> Vec<StorageInfo> {
+            self.readers.collect_storage()
+        }
+    }
+    fn cpu_ticks() -> u64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let fields: Vec<&str> = stat.rsplit(')').next().unwrap().split(' ').collect();
+        fields[12].parse::<u64>().unwrap() + fields[13].parse::<u64>().unwrap()
+    }
+
+    const TICKS: usize = 11;
+    let _idle = IdleProcesses::spawn(2000);
+    for scope in [ProcessScope::All, ProcessScope::Gpu] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope,
+            command: CommandPolicy::Full,
+        };
+        let collector = Arc::new(Timed {
+            readers: CollectionReaders::new(policy),
+            processes: Mutex::new(Vec::new()),
+        });
+        let state = shared_state();
+        let interval = Duration::from_secs(1);
+        let bus = FrameBus::new(interval, policy);
+        let includes = crate::cli::SnapshotIncludes {
+            gpu: true,
+            cpu: true,
+            memory: true,
+            chassis: true,
+            process: true,
+            storage: true,
+        };
+        let gate = crate::snapshot::SectionGate::with_caller_logging();
+        let mut ticks = Vec::new();
+        let mut rows = 0;
+        let mut cpu = 0;
+        for tick in 0..TICKS {
+            tokio::time::sleep(interval).await;
+            if tick == 1 {
+                cpu = cpu_ticks();
+            }
+            let started = Instant::now();
+            let snapshot = crate::snapshot::collect_once_gated(
+                collector.clone(),
+                &includes,
+                Duration::from_secs(30),
+                &gate,
+            )
+            .await;
+            rows = snapshot.processes.as_ref().map_or(0, Vec::len);
+            publish_tick(&state, &bus, &health(), started, snapshot).await;
+            ticks.push(started.elapsed());
+        }
+        let cpu = cpu_ticks() - cpu;
+        // The first tick reads names and command lines for the first time.
+        let processes = collector.processes.lock().unwrap()[1..].to_vec();
+        let mut shares: Vec<f64> = processes
+            .iter()
+            .zip(&ticks[1..])
+            .map(|(p, t)| 100.0 * p.as_secs_f64() / t.as_secs_f64())
+            .collect();
+        let mean = |d: &[Duration]| d.iter().sum::<Duration>() / d.len() as u32;
+        shares.sort_by(f64::total_cmp);
+        println!(
+            "scope {scope}: {rows} rows, tick mean {:?}, process section mean {:?} ({processes:?}), \
+             median share {:.0}%, CPU {} ms per tick",
+            mean(&ticks[1..]),
+            mean(&processes),
+            shares[shares.len() / 2],
+            cpu as usize * 10 / (TICKS - 1)
+        );
+
+        // What `FRAME_BUFFER` keeps while an `/events` client is connected.
+        let frame = bus.latest().await.unwrap();
+        println!(
+            "scope {scope}: 16 frames retain {:.1} MiB",
+            16.0 * frame.snapshot.heap_bytes() as f64 / 1_048_576.0
+        );
+    }
 }

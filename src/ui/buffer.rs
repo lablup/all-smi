@@ -86,9 +86,10 @@ impl Write for BufferWriter {
 /// change-detection mechanism; identical lines are skipped via cheap
 /// pointer+length string comparison, so duplicate frames incur near-zero cost.
 ///
-/// Terminal writes are collected into an intermediate buffer so that
-/// `stdout.write_all + flush` can be offloaded to a blocking thread,
-/// preventing slow pipes (e.g. SSH) from stalling the async event loop.
+/// Terminal writes are collected into an intermediate buffer, so a frame is
+/// one `write_all` plus one `flush`. Both run synchronously on the UI task. The
+/// UI loop has released the `AppState` lock by then, so a slow terminal (e.g.
+/// over SSH) delays the UI but not the collectors.
 pub struct DifferentialRenderer {
     previous_lines: Vec<String>,
     screen_height: usize,

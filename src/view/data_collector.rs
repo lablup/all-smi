@@ -150,11 +150,12 @@ impl DataCollector {
                 );
                 state.push_alert_transition(t.clone());
             }
-            // The render loop reuses its copy of the alerter, the alert
-            // history and the toasts until data_version moves, and this
-            // runs after the collector already bumped it for the new data.
+            // The render loop reuses its copy of the alerter and the alert
+            // history until heavy_version moves, and this runs after the
+            // collector already bumped it for the new data. Without a
+            // transition the alerter changes nothing that is drawn.
             if !transitions.is_empty() {
-                state.mark_data_changed();
+                state.mark_heavy_changed();
             }
         }
 
@@ -384,5 +385,47 @@ mod tests {
         assert!(!warned(&watched));
         assert!(session(path.to_str(), 1064).keeps_idle_connections());
         assert!(session(None, 100).keeps_idle_connections());
+    }
+
+    /// Issue #577: the frame copies the alerter and the alert history only
+    /// when `heavy_version` moves, so a transition has to move it.
+    #[tokio::test]
+    async fn an_alert_transition_reaches_the_next_frame() {
+        use crate::common::config::AlertConfig;
+        use crate::ui::alerts::Alerter;
+        use crate::view::render_snapshot::tests::test_gpu;
+        use crate::view::render_snapshot::{HeavyCache, RenderSnapshot};
+
+        let mut state = AppState::new();
+        state.alerter = Alerter::new(AlertConfig {
+            temp_warn_c: 80,
+            temp_crit_c: 90,
+            bell_on_critical: false,
+            webhook_url: String::new(),
+            ..AlertConfig::default()
+        });
+        state.gpu_info = vec![test_gpu("GPU-0", "H100", "node-a")];
+        state.mark_collector_data_changed();
+        let state = Arc::new(Mutex::new(state));
+        let collector = DataCollector::with_notify(state.clone(), Arc::new(Notify::new()));
+        let mut cache = HeavyCache::default();
+
+        // 40 C: no transition, nothing to copy.
+        let before = state.lock().await.heavy_version;
+        collector.evaluate_alerts().await;
+        {
+            let mut state = state.lock().await;
+            assert_eq!(state.heavy_version, before);
+            let frame = RenderSnapshot::capture(&mut state, &mut cache);
+            assert!(frame.heavy.alert_history.is_empty());
+            state.gpu_info[0].temperature = 95;
+        }
+
+        collector.evaluate_alerts().await;
+        let mut state = state.lock().await;
+        assert_ne!(state.heavy_version, before);
+        let frame = RenderSnapshot::capture(&mut state, &mut cache);
+        assert_eq!(frame.heavy.alert_history.len(), 1);
+        assert!(frame.heavy.alerter.any_flashing());
     }
 }

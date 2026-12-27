@@ -150,6 +150,7 @@ disabled:
   16 MiB. A `.zst` or `.gz` file that expands a single line beyond this limit
   (decompression-bomb attack) is treated as a corrupted line: it is skipped
   with a warning and reading continues from the next line.
+- **Replay: frame cache.** At most 1024 decoded frames and about 256 MiB of them are kept, or two frames when those alone are larger. Stepping back past the cached frames reads the file again.
 - **Replay — zstd window ceiling.** The zstd decoder is configured with a
   128 MiB window-log ceiling. A stream declaring a larger window is rejected
   before decompression begins.

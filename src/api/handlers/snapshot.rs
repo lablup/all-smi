@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -35,8 +36,6 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::api::frame_bus::{FrameBus, LatestFrame};
 use crate::snapshot::{SNAPSHOT_SCHEMA_VERSION, Snapshot};
 
-#[cfg(test)]
-pub(crate) use super::snapshot_filter::SERIALIZE_COUNT;
 pub use super::snapshot_filter::{SectionFilter, parse_include, serialize_filtered};
 
 /// Per-reader timeout used when `/snapshot` forces a fresh collection.
@@ -77,11 +76,9 @@ pub async fn snapshot_handler(
     let body = match &resolved {
         // A published frame: the body is shared with every other client
         // that asks for the same sections of the same frame.
-        Resolved::Frame(frame) => bus.body_for(frame, &filter, pretty),
+        Resolved::Frame(frame) => bus.body_for(frame, &filter, pretty).await,
         // A fallback snapshot has no sequence number to cache under.
-        Resolved::Fallback(snapshot) => {
-            serialize_filtered(snapshot, &filter, pretty).map(Arc::from)
-        }
+        Resolved::Fallback(snapshot) => bus.serialize(Arc::clone(snapshot), filter, pretty).await,
     };
     let body = match body {
         Ok(body) => body,
@@ -97,7 +94,20 @@ pub async fn snapshot_handler(
         HeaderValue::from_static("application/json"),
     );
 
-    (StatusCode::OK, headers, String::from(&*body)).into_response()
+    (StatusCode::OK, headers, shared_bytes(body)).into_response()
+}
+
+/// A cached body, lent to the response instead of copied for each request.
+struct SharedBody(Arc<str>);
+
+impl AsRef<[u8]> for SharedBody {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+fn shared_bytes(body: Arc<str>) -> Bytes {
+    Bytes::from_owner(SharedBody(body))
 }
 
 /// Common no-cache header set shared between the success and error

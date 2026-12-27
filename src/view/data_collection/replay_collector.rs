@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -87,8 +88,8 @@ impl ReplayDriver {
         // paused or playing; either way we align to the requested
         // offset and mark the seek as consumed.
         if let Some(seek_to) = control.pending_seek {
-            match self.replayer.seek(seek_to) {
-                Ok(_) => {}
+            match blocking(|| self.replayer.seek(seek_to).map(drop)) {
+                Ok(()) => {}
                 Err(e) => {
                     tracing::warn!(error = %e, "replay: seek failed");
                 }
@@ -103,9 +104,9 @@ impl ReplayDriver {
         if let Some(step) = control.pending_step {
             // Step one frame in the requested direction.
             if step > 0 {
-                let _ = self.replayer.next()?;
+                blocking(|| self.replayer.next().map(drop))?;
             } else if step < 0 {
-                let _ = self.replayer.prev()?;
+                blocking(|| self.replayer.prev().map(drop))?;
             }
             self.displayed_at = Instant::now();
             self.last_frame_time_offset = self.replayer.elapsed();
@@ -141,7 +142,10 @@ impl ReplayDriver {
         // frame, the same one `elapsed()` uses, so `delta` below is the
         // recorded gap between the two frames.
         let first_ts = self.replayer.first_timestamp();
-        let next_frame = self.replayer.next()?.map(|next| next.timestamp);
+        let next_frame = blocking(|| {
+            let next = self.replayer.next()?;
+            Ok::<_, ReplayError>(next.map(|next| next.timestamp))
+        })?;
         let (due, reached_end) = match next_frame {
             None if !self.replayer.at_eof() => {
                 // No frame this tick (the scan budget ran out on
@@ -160,7 +164,7 @@ impl ReplayDriver {
                     );
                 }
                 if control.replay_loop {
-                    self.replayer.seek(Duration::ZERO).ok();
+                    blocking(|| self.replayer.seek(Duration::ZERO).map(drop)).ok();
                     self.displayed_at = Instant::now();
                     self.last_frame_time_offset = self.replayer.elapsed();
                     apply_frame_to_state(app_state.clone(), &mut self.replayer, true).await;
@@ -201,7 +205,7 @@ impl ReplayDriver {
             // has instead of panicking via `debug_assert_eq!`. Losing
             // a single-frame scheduling step is preferable to aborting
             // the replay session.
-            let _ = self.replayer.prev()?;
+            blocking(|| self.replayer.prev().map(drop))?;
             let landed_seq = self.replayer.current().map(|f| f.seq);
             if landed_seq != Some(prev_seq) {
                 tracing::warn!(
@@ -218,6 +222,19 @@ impl ReplayDriver {
         self.last_frame_time_offset = self.replayer.elapsed();
         apply_frame_to_state(app_state.clone(), &mut self.replayer, reached_end).await;
         Ok(())
+    }
+}
+
+/// Run a replayer call that may read, decompress and parse.
+///
+/// `run_replay_mode` spawns the driver on the multi-thread runtime, where a
+/// large frame or a far seek would otherwise keep an async worker busy.
+/// `block_in_place` panics on a current-thread runtime, which tests use, so
+/// there the call runs as it is.
+fn blocking<T>(call: impl FnOnce() -> T) -> T {
+    match Handle::try_current().map(|handle| handle.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(call),
+        _ => call(),
     }
 }
 

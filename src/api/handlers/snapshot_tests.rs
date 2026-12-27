@@ -351,3 +351,33 @@ async fn a_hanging_collector_build_is_shared_and_bounded() {
     assert_eq!(built.expect("built").hostname(), "fallback");
     assert_eq!(builds.load(Ordering::SeqCst), 1, "one build for all");
 }
+
+/// The response is the cached body itself, not a copy made for each request
+/// (issue #577).
+#[tokio::test]
+async fn a_response_shares_the_cached_body() {
+    use axum::extract::{Query, State};
+    use axum::http::{StatusCode, header};
+
+    let bus = FrameBus::new(Duration::from_secs(60), ProcessPolicy::default());
+    bus.publish(published("cached")).await;
+    let frame = bus.latest().await.expect("frame");
+    for pretty in [false, true] {
+        let cached = bus
+            .body_for(&frame, &parse_include(None), pretty)
+            .await
+            .expect("body");
+        let query = super::SnapshotQuery {
+            include: None,
+            pretty: pretty.then(|| "1".to_string()),
+        };
+        let response = super::snapshot_handler(State(bus.clone()), Query(query)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], cached.as_bytes());
+        assert_eq!(bytes.as_ptr(), cached.as_ptr(), "the body was copied");
+    }
+}

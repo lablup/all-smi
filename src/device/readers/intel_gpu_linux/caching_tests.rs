@@ -150,3 +150,79 @@ fn energy_cache_path_is_resolved_once_per_card() {
         );
     }
 }
+
+/// The reader itself uses the cached walk: the ticks between two full walks
+/// read only the fds of the process known to use the GPU (issue #577).
+#[test]
+fn ticks_between_full_walks_visit_only_known_processes() {
+    use crate::device::readers::intel_gpu_fdinfo::read_links_on_this_thread;
+    use std::time::{Duration, Instant};
+
+    let drm = tempdir().unwrap();
+    let proc = tempdir().unwrap();
+    make_xe_card_needing_fdinfo(drm.path(), 0, 128, "0000:03:00.0");
+    let fdinfo = "drm-driver: xe\ndrm-client-id: 5\ndrm-resident-vram0: 2048 kB\n";
+    make_proc_fd(proc.path(), 1, 3, "renderD128", fdinfo);
+    for pid in 2..=20 {
+        make_proc_fd(proc.path(), pid, 3, "null", fdinfo);
+    }
+    let reader = IntelGpuReader::new_with_roots(drm.path(), proc.path());
+    let start = Instant::now();
+    let links: Vec<usize> = (0..7)
+        .map(|tick| {
+            let now = start + Duration::from_secs(tick);
+            reader.drm_fd_scan.set_test_now(now);
+            let before = read_links_on_this_thread();
+            assert_eq!(reader.get_gpu_info()[0].used_memory, 2048 * 1024);
+            assert_eq!(reader.get_gpu_processes().0.len(), 1);
+            read_links_on_this_thread() - before
+        })
+        .collect();
+    assert_eq!(links, [20, 1, 1, 1, 1, 20, 1]);
+}
+
+/// `read_link` calls and time of the reader's `/proc` walks over 20 ticks one
+/// second apart, on 2000 processes with 10 fds each of which 5 use the GPU
+/// (issue #577).
+///
+/// ```text
+/// cargo test --lib bench_drm_fd_walks -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn bench_drm_fd_walks() {
+    use crate::device::readers::intel_gpu_fdinfo::read_links_on_this_thread;
+    use std::time::{Duration, Instant};
+
+    let drm = tempdir().unwrap();
+    let proc = tempdir().unwrap();
+    make_xe_card_needing_fdinfo(drm.path(), 0, 128, "0000:03:00.0");
+    let fdinfo = "drm-driver: xe\ndrm-client-id: 5\ndrm-resident-vram0: 2048 kB\n";
+    for pid in 1..=2000 {
+        for fd in 0..10 {
+            let uses_gpu = fd == 9 && pid % 400 == 0;
+            let target = if uses_gpu { "renderD128" } else { "null" };
+            make_proc_fd(proc.path(), pid, fd, target, fdinfo);
+        }
+    }
+
+    let reader = IntelGpuReader::new_with_roots(drm.path(), proc.path());
+    let start = Instant::now();
+    let before = read_links_on_this_thread();
+    let mut times = Vec::new();
+    for tick in 0..20 {
+        reader
+            .drm_fd_scan
+            .set_test_now(start + Duration::from_secs(tick));
+        let started = Instant::now();
+        assert_eq!(reader.drm_fd_records().len(), 5);
+        times.push(started.elapsed());
+    }
+    let total: Duration = times.iter().sum();
+    times.sort();
+    println!(
+        "20 ticks: {} read_link calls, walk median {:?}, total {total:?}",
+        read_links_on_this_thread() - before,
+        times[10]
+    );
+}

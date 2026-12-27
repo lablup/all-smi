@@ -23,6 +23,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::device::types::ProcessInfo;
+use crate::parsing::sanitize::MAX_COMMAND_BYTES;
 
 /// Which processes are collected.
 ///
@@ -129,20 +130,23 @@ pub struct ProcessPolicy {
 /// It runs on the rows rather than in an exporter, so every surface that
 /// reads them carries the same text. The `command` field itself stays, which
 /// keeps the label set of the `all_smi_process_*` families stable.
+///
+/// [`CommandPolicy::Full`] keeps [`MAX_COMMAND_BYTES`], far more than the
+/// exporters put out. The rows are held for several collections and a process
+/// may have a command line of megabytes, so the memory of the rest is freed.
 pub fn apply_process_policy(rows: &mut [ProcessInfo], policy: &ProcessPolicy) {
-    match policy.command {
-        CommandPolicy::Full => {}
-        CommandPolicy::Argv0 => {
-            for row in rows {
-                if let Some(end) = row.command.find(|c: char| c.is_ascii_whitespace()) {
-                    row.command.truncate(end);
-                }
-            }
-        }
-        CommandPolicy::Omit => {
-            for row in rows {
-                row.command.clear();
-            }
+    for ProcessInfo { command, .. } in rows {
+        let end = match policy.command {
+            CommandPolicy::Full => command.floor_char_boundary(MAX_COMMAND_BYTES),
+            CommandPolicy::Argv0 => command
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(command.len())
+                .min(command.floor_char_boundary(MAX_COMMAND_BYTES)),
+            CommandPolicy::Omit => 0,
+        };
+        if end < command.len() {
+            command.truncate(end);
+            command.shrink_to_fit();
         }
     }
 }
