@@ -231,7 +231,7 @@ impl DataCollector {
                     Some(watcher)
                 }
                 Err(e) => {
-                    eprintln!("Error loading hosts from file {file_path}: {e}");
+                    eprintln!("Error loading hosts from file {file_path:?}: {e}");
                     return;
                 }
             },

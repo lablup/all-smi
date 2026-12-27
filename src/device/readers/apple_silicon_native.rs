@@ -24,6 +24,7 @@
 //! - Additional metrics (actual temperature, system power)
 
 use crate::device::common::command_executor::execute_command_default;
+use crate::device::common::constants::macos_tools;
 use crate::device::macos_native::{
     NativeMetricsManager, get_native_metrics_manager, initialize_native_metrics_manager,
 };
@@ -331,7 +332,7 @@ fn build_gpu_info(
 fn get_gpu_name_and_version() -> (String, Option<String>) {
     // Try to get GPU name from sysctl first (fast path for name only)
     let gpu_name = if let Ok(output) =
-        execute_command_default("sysctl", &["-n", "machdep.cpu.brand_string"])
+        execute_command_default(macos_tools::SYSCTL, &["-n", "machdep.cpu.brand_string"])
     {
         let cpu_brand = output.stdout.trim().to_string();
         if cpu_brand.contains("Apple M") {
@@ -367,7 +368,7 @@ fn get_gpu_name_and_version() -> (String, Option<String>) {
 }
 
 fn get_metal_version_from_framework() -> Option<String> {
-    if let Ok(output) = execute_command_default("sw_vers", &["-productVersion"]) {
+    if let Ok(output) = execute_command_default(macos_tools::SW_VERS, &["-productVersion"]) {
         let version_str = output.stdout.trim();
         if let Some(major_version) = version_str.split('.').next()
             && let Ok(major) = major_version.parse::<u32>()
@@ -388,7 +389,9 @@ fn get_metal_version_from_framework() -> Option<String> {
 }
 
 fn get_gpu_core_count() -> Option<u32> {
-    if let Ok(output) = execute_command_default("sysctl", &["-n", "machdep.cpu.brand_string"]) {
+    if let Ok(output) =
+        execute_command_default(macos_tools::SYSCTL, &["-n", "machdep.cpu.brand_string"])
+    {
         let cpu_brand = output.stdout.trim().to_string();
 
         let core_count = match cpu_brand.as_str() {
@@ -427,7 +430,7 @@ fn get_gpu_core_count() -> Option<u32> {
     }
 
     // Fallback to ioreg
-    match execute_command_default("ioreg", &["-rc", "AGXAccelerator", "-d1"]) {
+    match execute_command_default(macos_tools::IOREG, &["-rc", "AGXAccelerator", "-d1"]) {
         Ok(cmd_output) => parse_ioreg_gpu_cores(&cmd_output.stdout),
         Err(_) => None,
     }

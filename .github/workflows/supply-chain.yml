@@ -1,0 +1,49 @@
+name: Supply chain
+
+# Known advisories and dependency sources, per deny.toml. The path filters keep
+# an advisory published overnight from failing pull requests that do not touch
+# dependencies; the weekly run is what reports it.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - '.github/workflows/supply-chain.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'deny.toml'
+      - '.github/workflows/supply-chain.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_DENY_VERSION: "0.22.3"
+
+jobs:
+  cargo-deny:
+    name: Advisories and sources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # From crates.io, so cargo checks the download and there is no further
+      # action to trust.
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+
+      - name: Check advisories and sources
+        run: cargo deny check advisories sources

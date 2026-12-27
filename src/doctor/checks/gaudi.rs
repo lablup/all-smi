@@ -18,7 +18,9 @@
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-use crate::doctor::exec::{try_exec, which};
+use crate::device::common::tool_path::HL_SMI;
+#[cfg(target_os = "linux")]
+use crate::doctor::exec::try_exec;
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&HLSMI_BINARY, &DEVICE_NODES, &DRIVER];
@@ -48,17 +50,7 @@ static DRIVER: Check = Check {
 fn check_hlsmi(_ctx: &CheckCtx) -> CheckResult {
     #[cfg(target_os = "linux")]
     {
-        // Search canonical install paths before falling back to PATH.
-        for p in &[
-            "/usr/bin/hl-smi",
-            "/usr/local/bin/hl-smi",
-            "/opt/habanalabs/bin/hl-smi",
-        ] {
-            if std::path::Path::new(p).exists() {
-                return CheckResult::Pass(format!("present at {p}"));
-            }
-        }
-        if let Some(path) = which("hl-smi") {
+        if let Some(path) = HL_SMI.resolve_str() {
             return CheckResult::Pass(format!("present at {path}"));
         }
         CheckResult::Skip("hl-smi not found".to_string())
@@ -104,11 +96,13 @@ fn check_driver(_ctx: &CheckCtx) -> CheckResult {
     #[cfg(target_os = "linux")]
     {
         // Ask hl-smi for driver version.
-        if let Some(out) = try_exec(
-            "hl-smi",
-            &["-Q", "driver_version", "-f", "csv,noheader"],
-            Duration::from_millis(2_000),
-        ) && out.success()
+        if let Some(path) = HL_SMI.resolve_str()
+            && let Some(out) = try_exec(
+                &path,
+                &["-Q", "driver_version", "-f", "csv,noheader"],
+                Duration::from_millis(2_000),
+            )
+            && out.success()
         {
             let v = out.stdout.lines().next().unwrap_or("").trim();
             if !v.is_empty() {

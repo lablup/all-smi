@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use crate::common::config::AppConfig;
-use crate::utils::command::new_command;
+use crate::device::common::execute_command_default;
 #[cfg(feature = "cli")]
 use crossterm::style::Color;
 use std::env;
@@ -360,76 +360,17 @@ pub struct VirtualizationInfo {
     pub is_virtual: bool,
 }
 
+/// Where the kernel publishes the SMBIOS strings.
+const DMI_ROOT: &str = "/sys/class/dmi/id";
+
 /// Detects if the current process is running inside a virtual machine
 pub fn detect_virtualization() -> VirtualizationInfo {
     // Try systemd-detect-virt first (most reliable if available)
-    if let Ok(output) = new_command("systemd-detect-virt").output()
-        && output.status.success()
+    if let Ok(output) = execute_command_default("systemd-detect-virt", &[])
+        && output.status == 0
+        && let Some(info) = virtualization_from_systemd(output.stdout.trim())
     {
-        let virt_type = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        match virt_type.as_str() {
-            "kvm" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Kvm,
-                    hypervisor: Some("KVM".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "vmware" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::VMware,
-                    hypervisor: Some("VMware".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "oracle" | "virtualbox" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::VirtualBox,
-                    hypervisor: Some("VirtualBox".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "microsoft" | "hyperv" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::HyperV,
-                    hypervisor: Some("Hyper-V".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "xen" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Xen,
-                    hypervisor: Some("Xen".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "qemu" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Qemu,
-                    hypervisor: Some("QEMU".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "parallels" => {
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::Parallels,
-                    hypervisor: Some("Parallels".to_string()),
-                    is_virtual: true,
-                };
-            }
-            "none" => {
-                // Continue with other detection methods
-            }
-            _ if !virt_type.is_empty() => {
-                // Unknown virtualization detected
-                return VirtualizationInfo {
-                    vm_type: VirtualizationType::None,
-                    hypervisor: Some(virt_type),
-                    is_virtual: true,
-                };
-            }
-            _ => {}
-        }
+        return info;
     }
 
     // Check DMI/SMBIOS information
@@ -499,15 +440,11 @@ pub fn detect_virtualization() -> VirtualizationInfo {
     }
 
     // Check for cloud providers
-    if Path::new("/sys/hypervisor/uuid").exists()
-        || env::var("AWS_EXECUTION_ENV").is_ok()
-        || check_aws_metadata()
-    {
-        return VirtualizationInfo {
-            vm_type: VirtualizationType::Aws,
-            hypervisor: Some("AWS EC2".to_string()),
-            is_virtual: true,
-        };
+    if Path::new("/sys/hypervisor/uuid").exists() || env::var("AWS_EXECUTION_ENV").is_ok() {
+        return aws_ec2();
+    }
+    if let Some(aws) = detect_aws_from_dmi(Path::new(DMI_ROOT)) {
+        return aws;
     }
 
     // Check for GCP
@@ -591,29 +528,43 @@ pub fn detect_virtualization() -> VirtualizationInfo {
     }
 }
 
-/// Check if AWS metadata service is accessible
-fn check_aws_metadata() -> bool {
-    // Make the AWS metadata check optional via environment variable
-    if let Ok(val) = env::var("AWS_METADATA_CHECK_ENABLED")
-        && (val == "0" || val.to_lowercase() == "false")
-    {
-        return false;
-    }
+/// What an answer of `systemd-detect-virt` means. `None` sends detection on to
+/// the DMI and kernel checks.
+fn virtualization_from_systemd(answer: &str) -> Option<VirtualizationInfo> {
+    let (vm_type, hypervisor) = match answer {
+        "" | "none" => return None,
+        "amazon" => return Some(aws_ec2()),
+        "google" => (VirtualizationType::Gcp, "Google Cloud"),
+        "kvm" => (VirtualizationType::Kvm, "KVM"),
+        "vmware" => (VirtualizationType::VMware, "VMware"),
+        "oracle" | "virtualbox" => (VirtualizationType::VirtualBox, "VirtualBox"),
+        "microsoft" | "hyperv" => (VirtualizationType::HyperV, "Hyper-V"),
+        "xen" => (VirtualizationType::Xen, "Xen"),
+        "qemu" => (VirtualizationType::Qemu, "QEMU"),
+        "parallels" => (VirtualizationType::Parallels, "Parallels"),
+        unknown => (VirtualizationType::None, unknown),
+    };
+    Some(VirtualizationInfo {
+        vm_type,
+        hypervisor: Some(hypervisor.to_string()),
+        is_virtual: true,
+    })
+}
 
-    // Try to access AWS metadata service with very short timeout
-    match new_command("curl")
-        .args([
-            "-s",
-            "--max-time",
-            "1",
-            "--connect-timeout",
-            "1",
-            "http://169.254.169.254/latest/meta-data/instance-id",
-        ])
-        .output()
-    {
-        Ok(output) => output.status.success() && !output.stdout.is_empty(),
-        _ => false,
+/// Recognise an EC2 instance by the vendor strings in its DMI tables.
+fn detect_aws_from_dmi(dmi_root: &Path) -> Option<VirtualizationInfo> {
+    ["sys_vendor", "bios_vendor"]
+        .iter()
+        .filter_map(|name| fs::read_to_string(dmi_root.join(name)).ok())
+        .any(|vendor| vendor.to_lowercase().contains("amazon"))
+        .then(aws_ec2)
+}
+
+fn aws_ec2() -> VirtualizationInfo {
+    VirtualizationInfo {
+        vm_type: VirtualizationType::Aws,
+        hypervisor: Some("AWS EC2".to_string()),
+        is_virtual: true,
     }
 }
 
@@ -741,5 +692,41 @@ mod tests {
             namespace: None,
         };
         assert!(!info.is_containerized());
+    }
+
+    #[test]
+    fn systemd_answers_name_the_cloud() {
+        let vm_type = |answer| virtualization_from_systemd(answer).map(|info| info.vm_type);
+        assert_eq!(vm_type("amazon"), Some(VirtualizationType::Aws));
+        assert_eq!(vm_type("google"), Some(VirtualizationType::Gcp));
+        assert_eq!(vm_type("kvm"), Some(VirtualizationType::Kvm));
+        assert_eq!(vm_type("none"), None);
+        assert_eq!(vm_type(""), None);
+
+        let unknown = virtualization_from_systemd("bhyve").expect("still a VM");
+        assert_eq!(unknown.vm_type, VirtualizationType::None);
+        assert_eq!(unknown.hypervisor.as_deref(), Some("bhyve"));
+        assert!(unknown.is_virtual);
+    }
+
+    #[test]
+    fn amazon_dmi_vendor_is_ec2() {
+        for file in ["sys_vendor", "bios_vendor"] {
+            let root = tempfile::tempdir().unwrap();
+            assert!(detect_aws_from_dmi(root.path()).is_none());
+
+            fs::write(root.path().join(file), "Amazon EC2\n").unwrap();
+            let info = detect_aws_from_dmi(root.path()).expect("EC2 vendor string");
+            assert_eq!(info.vm_type, VirtualizationType::Aws);
+            assert!(info.is_virtual);
+        }
+    }
+
+    #[test]
+    fn other_dmi_vendors_are_not_ec2() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("sys_vendor"), "Dell Inc.\n").unwrap();
+        fs::write(root.path().join("bios_vendor"), "Google\n").unwrap();
+        assert!(detect_aws_from_dmi(root.path()).is_none());
     }
 }

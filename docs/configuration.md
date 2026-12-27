@@ -149,7 +149,7 @@ If the energy WAL cannot be opened, API mode keeps counting in memory, logs a wa
 
 Energy is tracked for up to 10,000 devices; a warning is logged when more appear. From 5,000 devices on, those not seen for an hour are dropped to make room. API mode with a WAL keeps the totals of up to 10,000 dropped devices and continues from them if they return. Without a WAL, and in the TUI, the total of a dropped device is lost.
 
-On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence.
+On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence. The Windows service accepts a `wal_path` only in an existing directory that is owned by the system or Administrators and not writable by other accounts ([details](services.md#windows-service-control-manager)).
 
 ### SSH settings
 

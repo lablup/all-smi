@@ -20,3 +20,4 @@ pub mod macros;
 pub mod prometheus;
 #[cfg(test)]
 pub(crate) mod prometheus_fixtures;
+pub mod sanitize;

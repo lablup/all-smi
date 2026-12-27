@@ -137,9 +137,9 @@ jobs:
           echo "RUSTUP_HOME=C:\.rustup" >> $env:GITHUB_ENV
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
 
       # What this host actually is, recorded once per run. Issues #370,
       # #377 and #378 all need specific hardware (two or more AMD GPUs, an
@@ -392,6 +392,40 @@ jobs:
           Invoke-Step "logs land under %PROGRAMDATA%" {
             if (-not (Test-Path $logDir)) { throw "no log directory at $logDir" }
             if (-not (Get-ChildItem $logDir -File)) { throw "the log directory at $logDir is empty" }
+          }
+
+          # Compared by SID because account names are localized. S-1-5-18 is
+          # SYSTEM, S-1-5-32-544 is Administrators, S-1-5-32-545 is Users.
+          Invoke-Step "nobody but SYSTEM and Administrators can write to the data directory" {
+            $trusted = @("S-1-5-18", "S-1-5-32-544")
+            $sidType = [Security.Principal.SecurityIdentifier]
+            $inheritOnly = [Security.AccessControl.PropagationFlags]::InheritOnly
+            # Write, append, delete, delete child, write attributes, change
+            # permissions, take ownership, generic write, generic all.
+            $writeRights = 0x500D0146
+            $logFiles = @(Get-ChildItem -LiteralPath $logDir -File | ForEach-Object { $_.FullName })
+            foreach ($path in @($appDir, $logDir, $configPath) + $logFiles) {
+              & icacls $path | Out-Host
+              $acl = Get-Acl -LiteralPath $path
+              $owner = $acl.GetOwner($sidType).Value
+              if ($owner -notin $trusted) { throw "$path is owned by $owner" }
+              $rules = @($acl.GetAccessRules($true, $true, $sidType))
+              foreach ($rule in $rules) {
+                $sid = $rule.IdentityReference.Value
+                if ($rule.AccessControlType -ne "Allow" -or $sid -in $trusted) { continue }
+                if ($rule.PropagationFlags -band $inheritOnly) { continue }
+                if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
+                  throw "$sid can change ${path}: $($rule.FileSystemRights)"
+                }
+              }
+              if ($path -in @($appDir, $logDir)) {
+                if (-not $acl.AreAccessRulesProtected) { throw "$path still inherits its permissions" }
+                if ($rules | Where-Object { $_.IsInherited }) { throw "$path has inherited entries" }
+              }
+              if ($path -eq $logDir -and ($rules | Where-Object { $_.IdentityReference.Value -eq "S-1-5-32-545" })) {
+                throw "Users must have no access to $path"
+              }
+            }
           }
 
           Invoke-Step "a killed process is restarted by the configured failure actions" {

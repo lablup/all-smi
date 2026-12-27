@@ -59,6 +59,8 @@ use windows_service::service::{
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use super::scm::{self, RawScmStatus};
+use super::scm_dirs::prepare_then_register;
+use super::scm_log;
 use super::{
     InstallSpec, SERVICE_NAME, Scope, ServiceBackend, ServiceError, ServiceStatus,
     current_exe_canonical,
@@ -146,6 +148,16 @@ fn registered_command_line(service: &Service) -> Option<String> {
         .query_config()
         .ok()
         .map(|cfg| cfg.executable_path.to_string_lossy().into_owned())
+}
+
+/// The account the service is registered to run as, when it can be read.
+fn registered_account(service: &Service) -> Option<String> {
+    service
+        .query_config()
+        .ok()?
+        .account_name
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
 }
 
 /// Snapshot the SCM's view of the service.
@@ -244,22 +256,6 @@ fn apply_extended_config(service: &Service, verb: &str) -> Result<(), ServiceErr
     Ok(())
 }
 
-/// Create `%PROGRAMDATA%\all-smi` and its `logs` subdirectory.
-///
-/// Done at install time, while the caller is elevated, so the service
-/// account never has to create a directory under `%PROGRAMDATA%` itself.
-/// Advisory: a failure here does not block registration, because the
-/// service host recreates the directory on demand.
-fn prepare_program_data() {
-    let dir = super::scm_log::log_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!(
-            "warning: could not create the log directory {}: {e}",
-            dir.display()
-        );
-    }
-}
-
 // ---------------------------------------------------------------------
 // ServiceBackend
 // ---------------------------------------------------------------------
@@ -291,31 +287,43 @@ impl ServiceBackend for ScmBackend {
             | ServiceAccess::START
             | ServiceAccess::STOP;
 
-        let service = match open_service(&manager, access, "install")? {
-            Some(existing) => {
-                // Idempotent re-install: reconfigure a service that
-                // already points at this binary, refuse one that points
-                // elsewhere. This is the Windows analogue of the Linux
-                // backend's managed-by marker guard, since the SCM
-                // offers nowhere to stamp a marker.
-                if !spec.force {
-                    let command_line = registered_command_line(&existing).unwrap_or_default();
-                    if !scm::command_line_targets(&command_line, &exe) {
-                        return Err(scm::binary_path_conflict(&command_line, &exe));
-                    }
-                }
-                existing
-                    .change_config(&info)
-                    .map_err(|e| map_err("install", &e))?;
-                existing
+        let existing = open_service(&manager, access, "install")?;
+        if let Some(existing) = &existing
+            && !spec.force
+        {
+            // Idempotent re-install: reconfigure a service that already
+            // points at this binary, refuse one that points elsewhere.
+            // This is the Windows analogue of the Linux backend's
+            // managed-by marker guard, since the SCM offers nowhere to
+            // stamp a marker. Checked before the directories are touched,
+            // because they belong to that other service.
+            let command_line = registered_command_line(existing).unwrap_or_default();
+            if !scm::command_line_targets(&command_line, &exe) {
+                return Err(scm::binary_path_conflict(&command_line, &exe));
             }
-            None => manager
-                .create_service(&info, access)
-                .map_err(|e| map_err("install", &e))?,
-        };
+        }
+
+        // `change_config` without an account keeps the registered one, so
+        // that is the account whose log access has to survive.
+        let previous = existing.as_ref().and_then(registered_account);
+        let account = spec.service_user.as_deref().or(previous.as_deref());
+
+        let service =
+            prepare_then_register(&scm_log::app_dir(), account, previous.as_deref(), || {
+                match existing {
+                    Some(existing) => {
+                        existing
+                            .change_config(&info)
+                            .map_err(|e| map_err("install", &e))?;
+                        Ok(existing)
+                    }
+                    None => manager
+                        .create_service(&info, access)
+                        .map_err(|e| map_err("install", &e)),
+                }
+            })?;
 
         apply_extended_config(&service, "install")?;
-        prepare_program_data();
 
         if spec.start_now {
             start_service(&service, "install")?;

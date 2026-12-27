@@ -23,6 +23,19 @@ pub const BYTES_PER_GB: u64 = BYTES_PER_MB * 1024;
 pub const FURIOSA_HBM3_MEMORY_GB: u64 = 48;
 pub const FURIOSA_HBM3_MEMORY_BYTES: u64 = FURIOSA_HBM3_MEMORY_GB * BYTES_PER_GB;
 
+/// macOS system tools, by absolute path.
+///
+/// `sudo` on macOS does not set `secure_path`, so a lookup through `PATH`
+/// would let the invoking user choose what an elevated process runs. These
+/// live at fixed, SIP-protected locations.
+pub mod macos_tools {
+    pub const IOREG: &str = "/usr/sbin/ioreg";
+    pub const SW_VERS: &str = "/usr/bin/sw_vers";
+    pub const SYSCTL: &str = "/usr/sbin/sysctl";
+    pub const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
+    pub const UNAME: &str = "/usr/bin/uname";
+}
+
 /// Google TPU-specific constants
 pub mod google_tpu {
     /// Google vendor ID for PCI devices
