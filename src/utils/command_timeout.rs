@@ -157,7 +157,7 @@ static UNFINISHED_RUNS: Mutex<Vec<UnfinishedRun>> = Mutex::new(Vec::new());
 ///
 /// Callers running the same command at the same time can pass together, so the
 /// limit can be exceeded by the number of concurrent callers.
-fn check_unfinished_runs(label: &str) -> io::Result<()> {
+pub(crate) fn check_unfinished_runs(label: &str) -> io::Result<()> {
     let mut runs = UNFINISHED_RUNS.lock().unwrap_or_else(|e| e.into_inner());
     runs.retain_mut(|run| !run.is_over());
     if runs.iter().filter(|run| run.label == label).count() < MAX_UNFINISHED_RUNS {
@@ -177,6 +177,12 @@ fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>>
         .into_iter()
         .map(|drain| drain.finish(deadline.saturating_duration_since(Instant::now())))
         .unzip();
+    remember_unfinished(label, child, drains);
+    outputs
+}
+
+/// Count what a run left behind against `label` until it is gone.
+fn remember_unfinished(label: &str, child: Option<Child>, drains: Vec<Receiver<()>>) {
     let mut run = UnfinishedRun {
         label: label.to_string(),
         child,
@@ -189,7 +195,17 @@ fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>>
             .unwrap_or_else(|e| e.into_inner())
             .push(run);
     }
-    outputs
+}
+
+/// End a long-running run whose child leads its own process group. `child` is
+/// `None` when it was reaped elsewhere, as its PID must not be signalled then.
+///
+/// `drains` disconnect when the threads reading the child's output end.
+/// Returns after [`REAP_GRACE`] at the latest; a child or a drain that is
+/// still there then is remembered, and [`check_unfinished_runs`] counts it.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_run(label: &str, child: Option<Child>, drains: Vec<Receiver<()>>) {
+    remember_unfinished(label, child.and_then(kill_tree_and_reap), drains);
 }
 
 /// Kill a child that has not been reaped, with everything in its process
@@ -227,7 +243,9 @@ fn reap_within(mut child: Child, grace: Duration) -> Option<Child> {
 /// Returns Ok(Output) if the command completes within the timeout,
 /// Err if timeout occurs or command fails to start.
 ///
-/// See [`run_prepared_with_timeout`] for how the child is run.
+/// See [`run_prepared_with_timeout`] for how the child is run. Its label is the
+/// command with the first argument, so that a subcommand that hangs does not
+/// stop the other ones of the same tool.
 pub fn run_command_with_timeout(
     command: &str,
     args: &[&str],
@@ -235,7 +253,11 @@ pub fn run_command_with_timeout(
 ) -> io::Result<Output> {
     let mut cmd = new_command(command);
     cmd.args(args);
-    run_prepared_with_timeout(cmd, command, timeout)
+    let label = match args.first() {
+        Some(subcommand) => format!("{command} {subcommand}"),
+        None => command.to_string(),
+    };
+    run_prepared_with_timeout(cmd, &label, timeout)
 }
 
 /// Run a prepared `cmd` (built with [`new_command`]) under a timeout, for
@@ -630,6 +652,23 @@ mod tests {
             assert!(Instant::now() < deadline, "still refused: {error}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unfinished_runs_are_counted_per_subcommand() {
+        // `sh` stands in for a tool, its flag for the subcommand.
+        let leave = "/bin/sleep 2 &";
+        std::thread::scope(|scope| {
+            for _ in 0..MAX_UNFINISHED_RUNS {
+                scope.spawn(|| {
+                    run_command_with_timeout("/bin/sh", &["-ec", leave], Duration::from_secs(20))
+                });
+            }
+        });
+        let run = |flag| run_command_with_timeout("/bin/sh", &[flag, ":"], Duration::from_secs(5));
+        assert!(run("-ec").is_err(), "past the limit");
+        run("-uc").expect("another subcommand is not affected");
     }
 
     #[test]

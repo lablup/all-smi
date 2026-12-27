@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::device::common::warn_throttled;
+
 /// Data structure for Intel Gaudi accelerator metrics
 /// Parses CSV output from hl-smi command
 #[derive(Debug, Default, Clone)]
@@ -135,39 +137,51 @@ impl Default for GaudiDeviceMetrics {
 
 /// Parse hl-smi CSV output
 /// Expected format: index,uuid,name,driver_version,memory.total,memory.used,memory.free,power.draw,power.max,temperature.aip,utilization.aip
+/// A row that cannot be read is left out, so that one bad card does not hide
+/// the others. It is an error when there are rows and none can be read.
 /// Example: 0, 01P4-HL3090A0-18-U4V193-22-07-00, HL-325L, 1.22.1-97ec1a4, 131072 MiB, 672 MiB, 130400 MiB, 226 W, 850 W, 36 C, 0 %
 pub fn parse_hlsmi_output(output: &str) -> Result<GaudiMetricsData, Box<dyn std::error::Error>> {
     let mut data = GaudiMetricsData::default();
+    let mut last_error = None;
 
-    for line in output.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    for line in output.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match parse_row(line) {
+            Ok(device) => data.devices.push(device),
+            Err(error) => {
+                warn_throttled("hlsmi.row", || {
+                    format!("Skipping unreadable hl-smi row '{line}': {error}")
+                });
+                last_error = Some(error);
+            }
         }
-
-        let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-        if parts.len() < 11 {
-            continue; // Skip malformed lines
-        }
-
-        let device = GaudiDeviceMetrics {
-            index: parse_index(parts[0])?,
-            uuid: parts[1].to_string(),
-            name: parts[2].to_string(),
-            driver_version: strip_driver_revision(parts[3]),
-            memory_total: parse_memory_mib(parts[4])?,
-            memory_used: parse_memory_mib(parts[5])?,
-            memory_free: parse_memory_mib(parts[6])?,
-            power_draw: parse_power(parts[7])?,
-            power_max: parse_power(parts[8])?,
-            temperature: parse_temperature(parts[9])?,
-            utilization: parse_utilization(parts[10])?,
-        };
-
-        data.devices.push(device);
     }
 
-    Ok(data)
+    match last_error {
+        Some(error) if data.devices.is_empty() => Err(error),
+        _ => Ok(data),
+    }
+}
+
+/// Parse the CSV row of one device
+fn parse_row(line: &str) -> Result<GaudiDeviceMetrics, Box<dyn std::error::Error>> {
+    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+    if parts.len() < 11 {
+        return Err(format!("{} of 11 fields", parts.len()).into());
+    }
+
+    Ok(GaudiDeviceMetrics {
+        index: parse_index(parts[0])?,
+        uuid: parts[1].to_string(),
+        name: parts[2].to_string(),
+        driver_version: strip_driver_revision(parts[3]),
+        memory_total: parse_memory_mib(parts[4])?,
+        memory_used: parse_memory_mib(parts[5])?,
+        memory_free: parse_memory_mib(parts[6])?,
+        power_draw: parse_power(parts[7])?,
+        power_max: parse_power(parts[8])?,
+        temperature: parse_temperature(parts[9])?,
+        utilization: parse_utilization(parts[10])?,
+    })
 }
 
 /// Parse device index
@@ -250,6 +264,24 @@ mod tests {
         // Check second device
         assert_eq!(data.devices[1].index, 1);
         assert_eq!(data.devices[1].temperature, 39);
+    }
+
+    #[test]
+    fn an_unreadable_row_does_not_hide_the_other_cards() {
+        let row = |index: u32, power: &str| {
+            format!(
+                "{index}, UUID-{index}, HL-325L, 1.22.1, 9 MiB, 1 MiB, 8 MiB, {power}, 850 W, 36 C, 0 %\n"
+            )
+        };
+        let output = row(0, "226 W") + &row(1, "N/A") + "2, UUID-2\n" + &row(3, "230 W");
+        let data = parse_hlsmi_output(&output).unwrap();
+        let indices: Vec<u32> = data.devices.iter().map(|device| device.index).collect();
+        assert_eq!(indices, [0, 3]);
+
+        // Nothing readable is a failure, nothing at all is not.
+        assert!(parse_hlsmi_output(&row(1, "N/A")).is_err());
+        assert!(parse_hlsmi_output("2, UUID-2").is_err());
+        assert!(parse_hlsmi_output("\n").unwrap().devices.is_empty());
     }
 
     #[test]
