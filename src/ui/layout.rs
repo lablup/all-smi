@@ -18,9 +18,8 @@ use crate::cli::ViewArgs;
 use crate::device::{GpuInfo, MigGpuInfo, VgpuHostInfo};
 use crate::ui::activity_panel;
 use crate::ui::gpu_sparkline_panel;
-use crate::ui::renderers::gpu_renderer::{
-    build_mig_uuid_lookup, build_vgpu_uuid_lookup, gpu_render_line_count_with_lookup,
-};
+use crate::ui::renderers::device_lookup::DeviceLookup;
+use crate::ui::renderers::gpu_renderer::gpu_render_line_count_with_lookup;
 use crate::ui::view_state::ViewState;
 
 pub struct LayoutCalculator;
@@ -272,8 +271,8 @@ pub(crate) fn max_gpu_lines_over<'a>(
     vgpu_info: &[VgpuHostInfo],
     mig_info: &[MigGpuInfo],
 ) -> usize {
-    let vgpu_lookup = build_vgpu_uuid_lookup(vgpu_info);
-    let mig_lookup = build_mig_uuid_lookup(mig_info);
+    let vgpu_lookup = DeviceLookup::vgpu(vgpu_info);
+    let mig_lookup = DeviceLookup::mig(mig_info);
     gpus.map(|g| {
         gpu_render_line_count_with_lookup(g, vgpu_info, mig_info, &vgpu_lookup, &mig_lookup)
     })

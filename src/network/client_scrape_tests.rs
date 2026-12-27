@@ -286,25 +286,62 @@ async fn redirect_is_not_followed() {
     assert!(error.contains("redirects are not followed"), "{status:?}");
 }
 
-/// Issue #576: a host that never got a connection slot has not failed.
+/// Issue #576: a host that never got a connection slot has not failed, and is
+/// the first to get one on the next tick.
 #[tokio::test]
 async fn queued_host_is_not_backed_off() {
     let (hung_addr, _) = spawn_hung_server().await;
     let hung = format!("http://{hung_addr}");
     let healthy = format!("http://{}", spawn_healthy_server().await);
+    let hosts = [hung.clone(), healthy.clone()];
     let client = NetworkClient::with_timeouts(ScrapeTimeouts {
-        budget: Duration::from_secs(1),
+        connect: Duration::from_secs(1),
+        budget: Duration::from_secs(3),
         ..long_timeouts()
     });
+    let semaphore = Arc::new(Semaphore::new(1));
     // The first host starts at once and holds the only permit to the end.
-    let data = client
-        .fetch_remote_metrics(
-            &[hung.clone(), healthy.clone()],
-            &Arc::new(Semaphore::new(1)),
-        )
-        .await;
+    let data = client.fetch_remote_metrics(&hosts, &semaphore).await;
 
     let status = status_for(&data.connection_statuses, &healthy);
+    assert_eq!(status.connection_state.as_deref(), Some("timeout"));
+    assert!(
+        status
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("not attempted") && e.contains("queued")),
+        "{status:?}"
+    );
+    let healthy_id = http_host_identifier(&healthy);
+    assert!(client.backoff_entry(&healthy_id).is_none());
+    let entry = client.backoff_entry(&http_host_identifier(&hung));
+    assert_eq!(entry.map(|e| e.consecutive_failures), Some(1));
+
+    let data = client.fetch_remote_metrics(&hosts, &semaphore).await;
+    assert!(status_for(&data.connection_statuses, &healthy).is_connected);
+    // The statuses keep the configured order.
+    let order: Vec<_> = data
+        .connection_statuses
+        .iter()
+        .map(|s| s.url.clone())
+        .collect();
+    assert_eq!(order, hosts);
+}
+
+/// A host that got its slot with less than the connect timeout left could not
+/// have answered.
+#[tokio::test]
+async fn host_started_just_before_the_deadline_is_not_backed_off() {
+    let (hung_addr, _) = spawn_hung_server().await;
+    let hung = format!("http://{hung_addr}");
+    let client = NetworkClient::with_timeouts(ScrapeTimeouts {
+        budget: Duration::from_millis(500),
+        ..long_timeouts()
+    });
+    let data = client
+        .fetch_remote_metrics(std::slice::from_ref(&hung), &Arc::new(Semaphore::new(1)))
+        .await;
+    let status = status_for(&data.connection_statuses, &hung);
     assert_eq!(status.connection_state.as_deref(), Some("timeout"));
     assert!(
         status
@@ -313,10 +350,57 @@ async fn queued_host_is_not_backed_off() {
             .is_some_and(|e| e.contains("queued")),
         "{status:?}"
     );
-    let healthy_id = http_host_identifier(&healthy);
-    assert!(client.backoff_entry(&healthy_id).is_none());
-    let entry = client.backoff_entry(&http_host_identifier(&hung));
-    assert_eq!(entry.map(|e| e.consecutive_failures), Some(1));
+    assert!(client.backoff_entry(&http_host_identifier(&hung)).is_none());
+}
+
+/// Issue #576: a proxy also gets the requests to loopback.
+#[test]
+fn a_proxy_that_reads_the_token_to_loopback_is_reported() {
+    use hyper_util::client::proxy::matcher::Matcher;
+
+    let hosts = ["127.0.0.1:1", "localhost:2", "[::1]:3", "https://localhost"].map(str::to_string);
+    let notice = |token: Option<&str>, http: &str, all: &str, no: &str| {
+        let client = NetworkClient::with_options(ClientOptions {
+            auth_token: token.map(str::to_string),
+            proxy: Some(Matcher::builder().http(http).all(all).no(no).build()),
+            ..ClientOptions::default()
+        });
+        client.startup_notices(&hosts).pop()
+    };
+    let (token, proxy) = (Some("test-token"), "http://user:pw@proxy:3128");
+    for (http, all) in [(proxy, ""), ("", proxy)] {
+        let notice = notice(token, http, all, "").unwrap();
+        assert!(notice.contains("3 of 4 hosts"), "{notice}");
+        for secret in ["test-token", "user", "pw", "proxy:3128"] {
+            assert!(!notice.contains(secret), "{notice}");
+        }
+    }
+    let partly = notice(token, proxy, "", "localhost").unwrap();
+    assert!(partly.contains("2 of 4 hosts"), "{partly}");
+    assert_eq!(notice(token, proxy, "", "localhost,127.0.0.0/8,::1"), None);
+    assert_eq!(
+        notice(token, proxy, "", "*").map(|n| n.contains("2 of")),
+        Some(true)
+    );
+    assert_eq!(notice(token, "", "", ""), None);
+    assert_eq!(notice(None, proxy, "", ""), None);
+}
+
+#[test]
+fn local_addresses_are_noted_once_at_startup() {
+    let notices = |host: &str| {
+        NetworkClient::with_options(ClientOptions {
+            note_local_addresses: true,
+            ..ClientOptions::default()
+        })
+        .startup_notices(&[host.to_string(), host.to_string()])
+        .len()
+    };
+    for host in ["localhost:1", "10.0.0.1:1", "169.254.1.1:1", "[::1]:1"] {
+        assert_eq!(notices(host), 1, "{host}");
+    }
+    assert_eq!(notices("192.0.2.1:1"), 0);
+    assert_eq!(notices("example.com:1"), 0);
 }
 
 fn client_with_token(allow_insecure_auth: bool, timeouts: ScrapeTimeouts) -> NetworkClient {
@@ -386,8 +470,8 @@ async fn loopback_host_still_receives_the_token() {
     let router = Router::new().route(
         "/metrics",
         get(move |headers: axum::http::HeaderMap| async move {
-            let value = headers.get(axum::http::header::AUTHORIZATION).cloned();
-            recorded.lock().unwrap().push(value);
+            let values = headers.get_all(axum::http::header::AUTHORIZATION);
+            recorded.lock().unwrap().extend(values.iter().cloned());
             METRICS
         }),
     );
@@ -403,8 +487,7 @@ async fn loopback_host_still_receives_the_token() {
 
     assert!(status_for(&data.connection_statuses, &host).is_connected);
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].as_ref().unwrap(), "Bearer test-token");
+    assert_eq!(*seen, ["Bearer test-token"]);
     assert_eq!(client.token_notice(hosts), None);
 }
 

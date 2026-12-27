@@ -155,7 +155,8 @@ The HTTP client of `view` and `record --source remote` reads these:
 |---|---|
 | `ALL_SMI_AUTH_TOKEN` | Bearer token sent to every remote host. It is not sent over cleartext HTTP except to loopback; see [Bearer token](usage.md#bearer-token). |
 | `ALL_SMI_ALLOW_INSECURE_AUTH` | `1` or `true` sends the token to non-loopback `http://` hosts too. Without it these hosts are not contacted while a token is set. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Proxy for remote hosts, loopback included. The proxy can read the token in requests to `http://` hosts. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Proxy for remote hosts, loopback included. The proxy can read the token in requests to `http://` hosts, with a warning at startup when that affects a loopback host. |
+| `SUPPRESS_LOCALHOST_WARNING` | When set, hides the startup warning about loopback, private, and link-local addresses. |
 
 ### Cache paths
 

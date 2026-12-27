@@ -19,6 +19,7 @@ use tokio::sync::{Mutex, Notify, mpsc};
 use crate::app_state::AppState;
 use crate::cli::ViewArgs;
 use crate::common::config::{AppConfig, EnvConfig};
+use crate::common::http_hosts::MAX_REMOTE_HOSTS;
 use crate::network::webhook::{enqueue as enqueue_webhook, spawn_webhook_worker};
 use crate::ui::alerts::WebhookPayload;
 use crate::ui::notification::NotificationType;
@@ -61,10 +62,13 @@ impl RemoteSession {
         };
         let initial = merge_hosts(hosts, watcher.as_ref().map_or(&[], |w| w.hosts()));
         warnings.extend(initial.warnings);
-        let collector = RemoteCollectorBuilder::new()
+        let mut builder = RemoteCollectorBuilder::new()
             .with_hosts(initial.hosts)
-            .with_descriptor_limit(descriptor_limit)
-            .build();
+            .with_descriptor_limit(descriptor_limit);
+        if watcher.is_some() {
+            builder = builder.with_host_capacity(MAX_REMOTE_HOSTS);
+        }
+        let collector = builder.build();
         warnings.extend_from_slice(collector.startup_warnings());
         Ok(Self {
             cli_hosts: merge_hosts(hosts, &[]).hosts,
@@ -348,5 +352,37 @@ impl DataCollector {
                 .unwrap_or_else(|| EnvConfig::adaptive_interval(target_count.max(1)));
             tokio::time::sleep(Duration::from_secs(interval)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #576: a watched hostfile can grow to the host limit, so its
+    /// connections must fit from the start.
+    #[test]
+    fn a_watched_hostfile_is_sized_for_the_most_hosts_it_can_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hosts");
+        std::fs::write(&path, "a:9090\nb:9090\n").unwrap();
+        let hosts = ["a:9090".to_string()];
+        let session = |hostfile, limit| {
+            RemoteSession::prepare(&hosts, hostfile, Some(limit))
+                .unwrap()
+                .collector
+        };
+
+        let watched = session(path.to_str(), 100);
+        assert!(!watched.keeps_idle_connections());
+        // The hosts known now fit, so there is nothing to warn about.
+        let warned = |c: &RemoteCollector| {
+            c.startup_warnings()
+                .iter()
+                .any(|w| w.contains("open files"))
+        };
+        assert!(!warned(&watched));
+        assert!(session(path.to_str(), 1064).keeps_idle_connections());
+        assert!(session(None, 100).keeps_idle_connections());
     }
 }

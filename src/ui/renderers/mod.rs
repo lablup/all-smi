@@ -14,6 +14,7 @@
 
 pub mod chassis_renderer;
 pub mod cpu_renderer;
+pub mod device_lookup;
 pub(crate) mod dim;
 pub mod gpu_renderer;
 pub mod memory_renderer;

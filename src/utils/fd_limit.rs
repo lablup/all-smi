@@ -82,26 +82,20 @@ pub struct ScrapeConnections {
     pub max_concurrent: usize,
 }
 
-/// Fit scraping `hosts` hosts into `soft_limit`. When an idle connection per
-/// host does not fit, connections are closed after use and fewer hosts than
-/// `max_concurrent` may be contacted at once.
+/// Fit scraping up to `hosts` hosts into `soft_limit`. Connections are closed
+/// after use when an idle one per host does not fit, and never more hosts are
+/// contacted at once than descriptors are free.
 pub fn scrape_connections(
     soft_limit: Option<u64>,
     hosts: usize,
     max_concurrent: usize,
 ) -> ScrapeConnections {
-    match soft_limit {
-        Some(soft) if !fits(soft_limit, hosts) => {
-            let available = usize::try_from(soft.saturating_sub(FD_HEADROOM)).unwrap_or(usize::MAX);
-            ScrapeConnections {
-                keep_idle: false,
-                max_concurrent: max_concurrent.min(available.max(MIN_CONCURRENT_SCRAPES)),
-            }
-        }
-        _ => ScrapeConnections {
-            keep_idle: true,
-            max_concurrent,
-        },
+    let available = soft_limit.map_or(usize::MAX, |soft| {
+        usize::try_from(soft.saturating_sub(FD_HEADROOM)).unwrap_or(usize::MAX)
+    });
+    ScrapeConnections {
+        keep_idle: fits(soft_limit, hosts),
+        max_concurrent: max_concurrent.min(available.max(MIN_CONCURRENT_SCRAPES)),
     }
 }
 
@@ -139,6 +133,13 @@ mod tests {
         };
         assert_eq!(scrape_connections(None, 1000, 128), normal);
         assert_eq!(scrape_connections(Some(1064), 1000, 128), normal);
+    }
+
+    #[test]
+    fn concurrency_stays_within_the_free_descriptors_even_when_hosts_fit() {
+        let connections = scrape_connections(Some(100), 10, 128);
+        assert!(connections.keep_idle);
+        assert_eq!(connections.max_concurrent, 36);
     }
 
     #[test]

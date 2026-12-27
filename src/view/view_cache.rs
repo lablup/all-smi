@@ -20,12 +20,11 @@
 //!
 //! The cache is owned by the UI loop and lives alongside the `RenderSnapshot`.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::app_state::SortCriteria;
 use crate::device::ProcessInfo;
-use crate::view::frame_renderer::{build_mig_lookup, build_vgpu_lookup};
+use crate::ui::renderers::device_lookup::DeviceLookup;
 use crate::view::render_snapshot::RenderSnapshot;
 
 /// Key that determines whether the GPU display cache is still valid.
@@ -101,15 +100,15 @@ pub struct CachedProcessList {
     pub filtered: Option<Vec<ProcessInfo>>,
 }
 
-/// `gpu_uuid -> index` maps into the snapshot's vGPU and MIG slices.
+/// `(host_id, gpu_uuid) -> index` maps into the snapshot's vGPU and MIG slices.
 ///
 /// They depend only on collector data, so they are rebuilt when the data
 /// version changes instead of on every frame. Shared through `Arc` so a
 /// test can tell a rebuild from a reuse.
 #[derive(Clone)]
 pub struct CachedDeviceLookups {
-    pub vgpu: Arc<HashMap<String, usize>>,
-    pub mig: Arc<HashMap<String, usize>>,
+    pub vgpu: Arc<DeviceLookup<String>>,
+    pub mig: Arc<DeviceLookup<String>>,
 }
 
 /// Holds all cached derived view data with their invalidation keys.
@@ -358,8 +357,8 @@ impl ViewCache {
             return false;
         }
         self.device_lookups = Some(CachedDeviceLookups {
-            vgpu: Arc::new(build_vgpu_lookup(&snapshot.heavy.vgpu_info)),
-            mig: Arc::new(build_mig_lookup(&snapshot.heavy.mig_info)),
+            vgpu: Arc::new(DeviceLookup::vgpu(&snapshot.heavy.vgpu_info)),
+            mig: Arc::new(DeviceLookup::mig(&snapshot.heavy.mig_info)),
         });
         self.lookup_key = Some(snapshot.data_version);
         true
@@ -820,6 +819,27 @@ mod tests {
         );
     }
 
+    /// Issue #576: a host cannot put its chassis on another host's tab by
+    /// reporting that host's identifier.
+    #[test]
+    fn a_reported_hostname_does_not_place_a_chassis_on_another_tab() {
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".into(), "a:9090".into(), "b:9090".into()];
+        state.current_tab = 2;
+        state.chassis_info = ["a:9090", "b:9090"]
+            .map(|host_id| crate::device::ChassisInfo {
+                host_id: host_id.into(),
+                hostname: "b:9090".into(),
+                ..Default::default()
+            })
+            .into();
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let mut cache = ViewCache::new();
+        cache.update(&snapshot);
+        assert_eq!(cache.host_device_indices().unwrap().chassis_indices, [1]);
+    }
+
     // ------------------------------------------------------------------
     // invalidate_all
     // ------------------------------------------------------------------
@@ -892,7 +912,7 @@ mod tests {
         let mut cache = ViewCache::new();
         cache.update(&snap);
         let first = Arc::clone(&cache.device_lookups().expect("populated").vgpu);
-        assert_eq!(first.get("GPU-A"), Some(&0));
+        assert_eq!(first.get("host-a", "GPU-A"), Some(0));
 
         // Same data: the map is reused, not rebuilt.
         let again = RenderSnapshot::capture(&mut state, &mut heavy);
@@ -909,6 +929,6 @@ mod tests {
         cache.update(&changed);
         let rebuilt = &cache.device_lookups().expect("populated").vgpu;
         assert!(!Arc::ptr_eq(&first, rebuilt));
-        assert_eq!(rebuilt.get("GPU-B"), Some(&1));
+        assert_eq!(rebuilt.get("host-a", "GPU-B"), Some(1));
     }
 }

@@ -168,7 +168,13 @@ fn bounded_value(metric_name: &str, value: f64) -> f64 {
         | "cpu_s_core_utilization"
         | "cpu_p_core_utilization"
         | "cpu_e_core_utilization"
-        | "memory_utilization" => value.clamp(0.0, 100.0),
+        | "memory_utilization"
+        | "vgpu_utilization"
+        | "vgpu_memory_utilization"
+        | "mig_instance_utilization_gpu"
+        | "mig_instance_utilization_memory" => value.clamp(0.0, 100.0),
+        // 100% per core.
+        "process_cpu_percent" => value.min(100.0 * MAX_CPU_CORES as f64),
         "gpu_power_consumption_watts"
         | "cpu_power_consumption_watts"
         | "gpu_power_limit_max_watts"
@@ -266,6 +272,7 @@ impl MetricsParser {
         let Some(pid) = labels.get("pid").and_then(|s| s.parse::<u32>().ok()) else {
             return;
         };
+        let value = bounded_value(metric_name, value);
         // `gpu_index` is authoritative for the Users tab, but fall back
         // to `device_id` to stay compatible with any dashboard still
         // emitting only the legacy label.
@@ -1358,6 +1365,7 @@ impl VgpuParseState {
     }
 
     fn process(&mut self, metric_name: &str, labels: &Labels<'_>, value: f64, host: &str) {
+        let value = bounded_value(metric_name, value);
         let gpu_uuid = labels
             .get("gpu_uuid")
             .map(str::to_string)
@@ -1527,6 +1535,7 @@ impl MigParseState {
     }
 
     fn process(&mut self, metric_name: &str, labels: &Labels<'_>, value: f64, host: &str) {
+        let value = bounded_value(metric_name, value);
         let gpu_uuid = labels
             .get("gpu_uuid")
             .map(str::to_string)
@@ -3875,6 +3884,8 @@ all_smi_cpu_tier_core_count{cpu_model=\"ARM\", instance=\"node\", hostname=\"nod
         use crate::device::readers::detail_keys::CARD_POWER_WATTS_DETAIL_KEY;
 
         let gpu = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0""#;
+        let vgpu = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0",vgpu_id="0",vgpu_uuid="V""#;
+        let mig = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0",mig_instance="0""#;
         let cpu = r#"cpu_model="Apple M9",instance="n",index="0""#;
         let mut text = String::new();
         for (metric, labels, value) in [
@@ -3887,6 +3898,11 @@ all_smi_cpu_tier_core_count{cpu_model=\"ARM\", instance=\"node\", hostname=\"nod
             ("cpu_p_core_utilization", cpu, "1000"),
             ("cpu_power_consumption_watts", cpu, "1000000000"),
             ("memory_utilization", r#"instance="n",index="0""#, "1000"),
+            ("vgpu_utilization", vgpu, "1000"),
+            ("vgpu_memory_utilization", vgpu, "1000"),
+            ("mig_instance_utilization_gpu", mig, "1000"),
+            ("mig_instance_utilization_memory", mig, "1000"),
+            ("process_cpu_percent", r#"pid="7",gpu_index="0""#, "9999999"),
         ] {
             text.push_str(&format!("all_smi_{metric}{{{labels}}} {value}\n"));
         }
@@ -3908,5 +3924,12 @@ all_smi_cpu_tier_core_count{cpu_model=\"ARM\", instance=\"node\", hostname=\"nod
         let apple = cpu.apple_silicon_info.as_ref().unwrap();
         assert_eq!(apple.p_core_utilization, 100.0);
         assert_eq!(parsed.memory_info[0].utilization, 100.0);
+        let vgpu = &parsed.vgpu_info[0].vgpus[0];
+        assert_eq!(vgpu.gpu_utilization, Some(100));
+        assert_eq!(vgpu.memory_utilization, Some(100));
+        let mig = &parsed.mig_info[0].instances[0];
+        assert_eq!(mig.utilization_gpu, Some(100));
+        assert_eq!(mig.utilization_memory, Some(100));
+        assert_eq!(parsed.process_info[0].cpu_pct_tenths, 1_024_000);
     }
 }

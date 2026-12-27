@@ -24,13 +24,20 @@ pub(crate) const MAX_REMOTE_HOSTS: usize = 1000;
 #[error("{message}")]
 pub struct HttpHostError {
     message: String,
+    reason: String,
 }
 
 impl HttpHostError {
     fn new(value: &str, reason: impl Into<String>) -> Self {
-        let value = if value.is_empty() { "<empty>" } else { value };
+        Self::quoting(&redact_target_userinfo(value), reason.into())
+    }
+
+    /// `shown` must not contain credentials.
+    fn quoting(shown: &str, reason: String) -> Self {
+        let shown = if shown.is_empty() { "<empty>" } else { shown };
         Self {
-            message: format!("invalid remote host {value:?}: {}", reason.into()),
+            message: format!("invalid remote host {shown:?}: {reason}"),
+            reason,
         }
     }
 }
@@ -47,7 +54,7 @@ pub fn normalize_http_hosts(hosts: &[String]) -> Result<Vec<String>, HttpHostErr
     let mut normalized = Vec::new();
 
     for raw in hosts {
-        for element in raw.split(',') {
+        for (position, element) in raw.split(',').enumerate() {
             let host = element.trim();
             if host.is_empty() {
                 return Err(HttpHostError::new(
@@ -56,11 +63,21 @@ pub fn normalize_http_hosts(hosts: &[String]) -> Result<Vec<String>, HttpHostErr
                 ));
             }
             if normalized.len() == MAX_REMOTE_HOSTS {
+                let reason = format!("the host list has more than {MAX_REMOTE_HOSTS} entries");
                 return Err(HttpHostError {
-                    message: format!("the host list has more than {MAX_REMOTE_HOSTS} entries"),
+                    message: reason.clone(),
+                    reason,
                 });
             }
-            parse_http_host_url(host)?;
+            if let Err(error) = parse_http_host_url(host) {
+                if !raw.contains('@') {
+                    return Err(error);
+                }
+                // The entry may be a piece of a password with a comma in it.
+                let list = redact_host_list(raw);
+                let shown = list.split(',').nth(position).unwrap_or(REDACTED_HOST);
+                return Err(HttpHostError::quoting(shown, error.reason));
+            }
             normalized.push(host.to_string());
         }
     }
@@ -84,7 +101,12 @@ pub(crate) fn parse_http_host_url(host: &str) -> Result<Url, HttpHostError> {
         if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
             return Err(HttpHostError::new(
                 host,
-                format!("unsupported scheme `{scheme}`; expected http or https"),
+                // With an `@`, this may be the start of a credential.
+                if host.contains('@') && scheme_prefix_len(host) == 0 {
+                    "unsupported scheme; expected http or https".to_string()
+                } else {
+                    format!("unsupported scheme `{scheme}`; expected http or https")
+                },
             ));
         }
         if remainder.is_empty() {
@@ -498,5 +520,28 @@ mod tests {
             let url = parse_http_host_url(host).unwrap();
             assert_eq!(token_transport_is_safe(&url), safe, "{host}");
         }
+    }
+
+    /// Issue #576: errors go to stderr, hostfile warnings, and the TUI.
+    #[test]
+    fn errors_do_not_quote_credentials() {
+        for entry in [
+            "http://user:secret@node:bad",
+            "user:secret@node:bad",
+            "ftp://user:secret@node:1",
+            "user:secret://x@node:1",
+            "http:/user:secret@node:1",
+            "http://user:sec,ret@node:1",
+            "http://user:secret,x@node:1",
+            "http://user:secret@node:1,,node-b:1",
+        ] {
+            let error = normalize_http_hosts(&strings(&[entry])).unwrap_err();
+            for shown in [error.to_string(), format!("{error:?}")] {
+                assert!(!shown.contains("sec"), "{entry}: {shown}");
+                assert!(!shown.contains("user"), "{entry}: {shown}");
+            }
+        }
+        let error = parse_http_host_url("http://user:secret@node:bad").unwrap_err();
+        assert!(error.to_string().contains("***@node:bad"), "{error}");
     }
 }

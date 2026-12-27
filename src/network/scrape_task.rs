@@ -16,8 +16,8 @@
 //! host's own task so the collector loop only merges results (issue #500).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use tokio::sync::Semaphore;
 
@@ -46,8 +46,8 @@ pub(crate) struct ScrapeJob {
     pub(crate) client: reqwest::Client,
     pub(crate) auth_token: Option<String>,
     pub(crate) semaphore: Arc<Semaphore>,
-    /// Set once the job holds a permit and is about to contact its host.
-    pub(crate) started: Arc<AtomicBool>,
+    /// When the job got its permit and turned to its host.
+    pub(crate) started: Arc<OnceLock<Instant>>,
     pub(crate) host: String,
     pub(crate) host_id: String,
     pub(crate) stagger: Duration,
@@ -64,7 +64,7 @@ impl ScrapeJob {
             return ScrapeOutcome::Failed("Connection limiter closed".to_string());
         };
 
-        self.started.store(true, Ordering::Relaxed);
+        let _ = self.started.set(Instant::now());
 
         let url = match super::NetworkClient::validate_and_build_url(&self.host) {
             Ok(url) => url,
@@ -91,6 +91,15 @@ impl ScrapeJob {
         )
     }
 
+    fn request(&self, url: &str) -> reqwest::RequestBuilder {
+        let request = self.client.get(url);
+        match &self.auth_token {
+            // Marks the header as sensitive, which hides it from `Debug`.
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        }
+    }
+
     /// Fetch the metrics body. Fast failures (connection refused, HTTP 5xx)
     /// are retried up to `AppConfig::RETRY_ATTEMPTS` times; a timeout is not,
     /// because another attempt against a host that does not answer would
@@ -99,14 +108,9 @@ impl ScrapeJob {
         let attempts = AppConfig::RETRY_ATTEMPTS.max(1);
         for attempt in 1..=attempts {
             let last = attempt == attempts;
-            let mut request = self.client.get(url);
-            if let Some(ref token) = self.auth_token {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-
             // Bind the send result to a local variable to ensure
             // temporaries are dropped before surrounding locals (Rust 2024 drop order).
-            let send_result = request.send().await;
+            let send_result = self.request(url).send().await;
             match send_result {
                 Ok(response) if response.status().is_success() => {
                     match read_response_text_with_limit(response, MAX_METRICS_TEXT_BYTES).await {
@@ -155,4 +159,30 @@ async fn parse_body(text: String, host_id: String) -> Result<ParsedRemoteMetrics
     })
     .await
     .map_err(|e| format!("Metrics parse failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_token_is_not_part_of_a_request_debug_print() {
+        let job = ScrapeJob {
+            client: reqwest::Client::new(),
+            auth_token: Some("test-token".to_string()),
+            semaphore: Arc::new(Semaphore::new(1)),
+            started: Arc::default(),
+            host: "localhost:9090".to_string(),
+            host_id: "localhost:9090".to_string(),
+            stagger: Duration::ZERO,
+            request_timeout: Duration::from_secs(1),
+        };
+        let request = job
+            .request("http://localhost:9090/metrics")
+            .build()
+            .unwrap();
+        let printed = format!("{request:?}");
+        assert!(printed.contains("authorization"), "{printed}");
+        assert!(!printed.contains("test-token"), "{printed}");
+    }
 }

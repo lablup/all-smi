@@ -49,6 +49,11 @@ impl RemoteCollector {
         &self.startup_warnings
     }
 
+    #[cfg(test)]
+    pub(crate) fn keeps_idle_connections(&self) -> bool {
+        self.network_client.keep_idle
+    }
+
     /// Number of `hosts` that are never contacted because the token would
     /// cross the network in cleartext.
     pub(crate) fn refused_hosts(&self, hosts: &[String]) -> usize {
@@ -72,19 +77,15 @@ impl RemoteCollector {
     }
 
     fn deduplicate_storage_info(storage_info: Vec<StorageInfo>) -> Vec<StorageInfo> {
-        let mut deduplicated_storage: HashMap<String, StorageInfo> = HashMap::new();
+        // By configured host: two hosts may report the same hostname (#576).
+        let mut deduplicated: HashMap<(String, String), StorageInfo> = HashMap::new();
         for storage in storage_info {
-            let dedup_key = format!("{}:{}", storage.hostname, storage.mount_point);
-            deduplicated_storage.insert(dedup_key, storage);
+            let key = (storage.host_id.clone(), storage.mount_point.clone());
+            deduplicated.insert(key, storage);
         }
-        let mut final_storage_info: Vec<StorageInfo> = deduplicated_storage.into_values().collect();
-
-        // Sort by hostname first, then by mount point for consistent ordering
-        final_storage_info.sort_by(|a, b| match a.hostname.cmp(&b.hostname) {
-            std::cmp::Ordering::Equal => a.mount_point.cmp(&b.mount_point),
-            other => other,
-        });
-
+        let mut final_storage_info: Vec<StorageInfo> = deduplicated.into_values().collect();
+        final_storage_info
+            .sort_by(|a, b| (&a.host_id, &a.mount_point).cmp(&(&b.host_id, &b.mount_point)));
         final_storage_info
     }
 
@@ -283,6 +284,8 @@ pub struct RemoteCollectorBuilder {
     max_connections: Option<usize>,
     timeouts: Option<ScrapeTimeouts>,
     descriptor_limit: Option<u64>,
+    /// Hosts the list may grow to while the collector runs.
+    host_capacity: usize,
 }
 
 impl RemoteCollectorBuilder {
@@ -292,6 +295,7 @@ impl RemoteCollectorBuilder {
             max_connections: None,
             timeouts: None,
             descriptor_limit: None,
+            host_capacity: 0,
         }
     }
 
@@ -308,6 +312,13 @@ impl RemoteCollectorBuilder {
     /// `None` means no limit.
     pub fn with_descriptor_limit(mut self, limit: Option<u64>) -> Self {
         self.descriptor_limit = limit;
+        self
+    }
+
+    /// Size the connections for a host list that may grow to `hosts`, as a
+    /// watched hostfile can.
+    pub fn with_host_capacity(mut self, hosts: usize) -> Self {
+        self.host_capacity = hosts;
         self
     }
 
@@ -328,8 +339,12 @@ impl RemoteCollectorBuilder {
         let max_connections = self
             .max_connections
             .unwrap_or(AppConfig::MAX_CONCURRENT_CONNECTIONS);
-        let connections =
-            scrape_connections(self.descriptor_limit, self.hosts.len(), max_connections);
+        let known_hosts = self.hosts.len();
+        let connections = scrape_connections(
+            self.descriptor_limit,
+            known_hosts.max(self.host_capacity),
+            max_connections,
+        );
         // Tests that set time bounds must not depend on the environment.
         let mut options = match self.timeouts {
             Some(timeouts) => ClientOptions {
@@ -341,15 +356,14 @@ impl RemoteCollectorBuilder {
         options.keep_idle = connections.keep_idle;
         let client = NetworkClient::with_options(options);
 
-        let mut warnings: Vec<String> = client.token_notice(&self.hosts).into_iter().collect();
+        let mut warnings = client.startup_notices(&self.hosts);
         if let Some(limit) = self.descriptor_limit
-            && !connections.keep_idle
+            && !scrape_connections(self.descriptor_limit, known_hosts, max_connections).keep_idle
         {
             warnings.push(format!(
-                "{} hosts do not fit in this process's limit of {limit} open files. Connections \
+                "{known_hosts} hosts do not fit in this process's limit of {limit} open files. Connections \
                  are closed after each request, and at most {} hosts are contacted at once. \
                  Raise the limit with `ulimit -n`",
-                self.hosts.len(),
                 connections.max_concurrent
             ));
         }
@@ -395,5 +409,36 @@ mod tests {
             assert_eq!(collector.semaphore.available_permits(), 128);
             assert!(collector.startup_warnings().is_empty());
         }
+    }
+
+    /// Issue #576: names are what the hosts report, and may repeat.
+    #[test]
+    fn storage_rows_of_hosts_with_the_same_hostname_are_all_kept() {
+        let row = |host_id: &str, mount_point: &str, total_bytes| StorageInfo {
+            host_id: host_id.to_string(),
+            hostname: "reported".to_string(),
+            mount_point: mount_point.to_string(),
+            total_bytes,
+            available_bytes: 0,
+            index: 0,
+        };
+        let rows = RemoteCollector::deduplicate_storage_info(vec![
+            row("b:9090", "/", 1),
+            row("a:9090", "/data", 2),
+            row("a:9090", "/", 3),
+            row("a:9090", "/", 4),
+        ]);
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.host_id.as_str(), r.mount_point.as_str(), r.total_bytes))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("a:9090", "/", 4),
+                ("a:9090", "/data", 2),
+                ("b:9090", "/", 1)
+            ]
+        );
     }
 }

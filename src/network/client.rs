@@ -14,13 +14,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use hyper_util::client::proxy::matcher::Matcher as ProxyMatcher;
 use regex::Regex;
+use url::Host;
 
 use crate::app_state::ConnectionStatus;
 use crate::common::config::{AppConfig, EnvConfig};
@@ -136,6 +136,10 @@ pub struct NetworkClient {
     auth_token: Option<String>,
     /// Send the token to non-loopback `http://` hosts too.
     allow_insecure_auth: bool,
+    proxy: Option<ProxyMatcher>,
+    note_local_addresses: bool,
+    #[cfg(test)]
+    pub(crate) keep_idle: bool,
     timeouts: ScrapeTimeouts,
     /// Per-host failure history. Kept here rather than in `AppState` so
     /// `record --source=remote`, which has no `AppState`, backs off too.
@@ -147,6 +151,38 @@ struct FailureHistory {
     backoff: BackoffTable,
     /// Last error of each failing host, shown while the host backs off.
     last_errors: HashMap<String, String>,
+    /// First host that got no turn on the last tick. The next one starts
+    /// with it, so that slow hosts cannot keep the same hosts waiting.
+    next_first: Option<String>,
+}
+
+/// Whether `proxy` reads requests to `host`, a loopback `http://` target.
+fn is_proxied_loopback(proxy: &ProxyMatcher, host: &str) -> bool {
+    parse_http_host_url(host).is_ok_and(|url| {
+        url.scheme() == "http"
+            && token_transport_is_safe(&url)
+            && url
+                .as_str()
+                .parse::<axum::http::Uri>()
+                .is_ok_and(|uri| proxy.intercept(&uri).is_some())
+    })
+}
+
+/// Whether `host` is a loopback, private, or link-local address.
+fn is_local_address(host: &str) -> bool {
+    let Ok(url) = parse_http_host_url(host) else {
+        return false;
+    };
+    let ip = match url.host() {
+        Some(Host::Domain(name)) => return name == "localhost",
+        Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
+        Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
+        None => return false,
+    };
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unspecified(),
+    }
 }
 
 /// Settings of a [`NetworkClient`].
@@ -156,6 +192,11 @@ pub(crate) struct ClientOptions {
     pub(crate) timeouts: ScrapeTimeouts,
     /// Keep one idle connection per host between refreshes.
     pub(crate) keep_idle: bool,
+    /// The proxies requests go through, for the notice about the token. The
+    /// client itself reads the same settings when it is built.
+    pub(crate) proxy: Option<ProxyMatcher>,
+    /// Mention loopback and private addresses among the startup notices.
+    pub(crate) note_local_addresses: bool,
 }
 
 impl Default for ClientOptions {
@@ -166,6 +207,8 @@ impl Default for ClientOptions {
             allow_insecure_auth: ALLOW_INSECURE_AUTH_BY_DEFAULT,
             timeouts: ScrapeTimeouts::default(),
             keep_idle: true,
+            proxy: None,
+            note_local_addresses: false,
         }
     }
 }
@@ -183,6 +226,8 @@ impl ClientOptions {
         Self {
             auth_token,
             allow_insecure_auth: insecure_auth_allowed(allow.as_deref()),
+            proxy: Some(ProxyMatcher::from_system()),
+            note_local_addresses: std::env::var("SUPPRESS_LOCALHOST_WARNING").is_err(),
             ..Self::default()
         }
     }
@@ -227,6 +272,8 @@ impl NetworkClient {
             allow_insecure_auth,
             timeouts,
             keep_idle,
+            proxy,
+            note_local_addresses,
         } = options;
         let max_idle_per_host = if keep_idle {
             AppConfig::POOL_MAX_IDLE_PER_HOST
@@ -252,6 +299,10 @@ impl NetworkClient {
             client,
             auth_token,
             allow_insecure_auth,
+            proxy,
+            note_local_addresses,
+            #[cfg(test)]
+            keep_idle,
             timeouts,
             failures: Mutex::default(),
         }
@@ -273,6 +324,40 @@ impl NetworkClient {
             return 0;
         }
         self.cleartext_token_targets(hosts)
+    }
+
+    /// What the operator should know before the first scrape of `hosts`.
+    pub(crate) fn startup_notices(&self, hosts: &[String]) -> Vec<String> {
+        let mut notices: Vec<String> = self
+            .token_notice(hosts)
+            .into_iter()
+            .chain(self.proxy_notice(hosts))
+            .collect();
+        if self.note_local_addresses && hosts.iter().any(|h| is_local_address(h)) {
+            notices.push(
+                "some hosts have loopback, private, or link-local addresses \
+                 (set SUPPRESS_LOCALHOST_WARNING=1 to hide this)"
+                    .to_string(),
+            );
+        }
+        notices
+    }
+
+    /// A proxy setting also covers loopback, where the token is sent over
+    /// plain HTTP because it should not leave the machine.
+    fn proxy_notice(&self, hosts: &[String]) -> Option<String> {
+        let proxy = self.proxy.as_ref().filter(|_| self.auth_token.is_some())?;
+        let proxied = hosts
+            .iter()
+            .filter(|h| is_proxied_loopback(proxy, h))
+            .count();
+        (proxied > 0).then(|| {
+            format!(
+                "requests to {proxied} of {} hosts are loopback, but go through the configured \
+                 HTTP proxy, which can read the token. Add these hosts to NO_PROXY",
+                hosts.len()
+            )
+        })
     }
 
     /// What the operator should know about the token before the first scrape.
@@ -302,46 +387,6 @@ impl NetworkClient {
         // retries cannot reinterpret an endpoint that was accepted earlier.
         let mut url = crate::common::http_hosts::parse_http_host_url(host)
             .map_err(|error| error.to_string())?;
-
-        // Validate host is not localhost or private IP (unless explicitly allowed)
-        if let Some(host_str) = url.host_str() {
-            // Check for localhost
-            if host_str == "localhost" || host_str == "127.0.0.1" || host_str == "::1" {
-                // Allow localhost for local testing, but log it once unless suppressed
-                static LOCALHOST_WARNING: Once = Once::new();
-                if std::env::var("SUPPRESS_LOCALHOST_WARNING").is_err() {
-                    LOCALHOST_WARNING.call_once(|| {
-                        eprintln!("Warning: Connecting to localhost address (subsequent warnings suppressed)");
-                    });
-                }
-            }
-
-            // Check for private IP ranges
-            if let Ok(addr) = IpAddr::from_str(host_str) {
-                match addr {
-                    IpAddr::V4(ipv4) => {
-                        if ipv4.is_private() || ipv4.is_loopback() || ipv4.is_link_local() {
-                            static PRIVATE_IP_WARNING: Once = Once::new();
-                            if std::env::var("SUPPRESS_LOCALHOST_WARNING").is_err() {
-                                PRIVATE_IP_WARNING.call_once(|| {
-                                    eprintln!("Warning: Connecting to private/local IP addresses (subsequent warnings suppressed)");
-                                });
-                            }
-                        }
-                    }
-                    IpAddr::V6(ipv6) => {
-                        if ipv6.is_loopback() || ipv6.is_unspecified() {
-                            static IPV6_WARNING: Once = Once::new();
-                            if std::env::var("SUPPRESS_LOCALHOST_WARNING").is_err() {
-                                IPV6_WARNING.call_once(|| {
-                                    eprintln!("Warning: Connecting to loopback/unspecified IPv6 addresses (subsequent warnings suppressed)");
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // Set the path to /metrics
         url.set_path("/metrics");
@@ -452,6 +497,11 @@ impl NetworkClient {
                     None => to_scrape.push(index),
                 }
             }
+            if let Some(first) = history.next_first.take()
+                && let Some(position) = to_scrape.iter().position(|&i| host_ids[i] == first)
+            {
+                to_scrape.rotate_left(position);
+            }
         }
 
         if cleartext_targets > 0 {
@@ -467,7 +517,7 @@ impl NetworkClient {
         // Parallel data collection with concurrency limiting and retries
         let mut fetch_futures = FuturesUnordered::new();
         let spawn_count = to_scrape.len();
-        let started: Vec<Arc<AtomicBool>> = hosts.iter().map(|_| Arc::default()).collect();
+        let started: Vec<Arc<OnceLock<Instant>>> = hosts.iter().map(|_| Arc::default()).collect();
         for (spawn_index, &index) in to_scrape.iter().enumerate() {
             let job = ScrapeJob {
                 client: self.client.clone(),
@@ -507,18 +557,26 @@ impl NetworkClient {
         )
         .await;
 
-        // A host still waiting for a connection slot was never contacted, so
-        // it has not failed.
+        // A host that waited for a connection slot until the deadline, or got
+        // one too late to even connect, has not failed.
+        let ended = Instant::now();
         let queued: HashSet<usize> = pending
             .iter()
             .copied()
-            .filter(|&index| deadline_hit && !started[index].load(Ordering::Relaxed))
+            .filter(|&index| {
+                deadline_hit
+                    && started[index]
+                        .get()
+                        .is_none_or(|start| ended.duration_since(*start) < self.timeouts.connect)
+            })
             .collect();
         for &index in &pending {
             let budget_ms = self.timeouts.budget.as_millis();
             let mut status = ConnectionStatus::new(host_ids[index].clone(), hosts[index].clone());
-            status.mark_failure(if queued.contains(&index) {
+            status.mark_failure(if started[index].get().is_none() && deadline_hit {
                 format!("timeout: not attempted within {budget_ms} ms (queued)")
+            } else if queued.contains(&index) {
+                format!("timeout: started too late within {budget_ms} ms (queued)")
             } else if deadline_hit {
                 format!("timeout: no response within {budget_ms} ms")
             } else {
@@ -528,10 +586,14 @@ impl NetworkClient {
         }
 
         // Feed this tick's results into the backoff table. Hosts skipped
-        // while backing off, or never contacted, keep their schedule untouched.
+        // while backing off, or queued, keep their schedule untouched.
         {
             let now = Instant::now();
             let mut history = self.lock_failures();
+            history.next_first = to_scrape
+                .iter()
+                .find(|i| queued.contains(i))
+                .map(|&i| host_ids[i].clone());
             for &index in to_scrape.iter().filter(|i| !queued.contains(i)) {
                 let Some(status) = statuses[index].as_mut() else {
                     continue;
@@ -615,7 +677,7 @@ mod scrape_tests;
 #[cfg(test)]
 mod tests {
     use std::future::pending;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

@@ -212,6 +212,15 @@ mod tests {
     }
 
     #[test]
+    fn host_filter_ignores_the_hostname_another_host_reports() {
+        let mut other = mk_gpu(0, "h1", Some(0));
+        other.hostname = "h2".to_string();
+        let filtered = filter_host_gpus(&[other, mk_gpu(1, "h2", Some(0))], "h2");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].host_id, "h2");
+    }
+
+    #[test]
     fn renders_topology_tab_without_panic() {
         let gpus: Vec<_> = (0..4).map(|i| mk_gpu(i, "h1", Some(0))).collect();
         let mut buf = BufferWriter::new();
