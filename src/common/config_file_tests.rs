@@ -406,9 +406,12 @@ fn load_with_skips_untrusted_candidates_and_warns() {
     let _guard = crate::common::test_env::lock_env();
     clear_env();
     let tmp = tempfile::tempdir().unwrap();
-    let missing = tmp.path().join("missing.toml");
-    let rejected = tmp.path().join("rejected.toml");
-    let accepted = tmp.path().join("accepted.toml");
+    // `trust` gets resolved paths, and macOS has its temporary directory
+    // behind a link.
+    let tmp = tmp.path().canonicalize().unwrap();
+    let missing = tmp.join("missing.toml");
+    let rejected = tmp.join("rejected.toml");
+    let accepted = tmp.join("accepted.toml");
     std::fs::write(&rejected, "[api]\nport = 19191\n").unwrap();
     std::fs::write(&accepted, "[api]\nport = 19292\n").unwrap();
     let trust = |path: &Path| {
@@ -436,6 +439,37 @@ fn load_with_skips_untrusted_candidates_and_warns() {
     assert_eq!(outcome.settings.api.port, Settings::default().api.port);
     assert_eq!(outcome.settings.source_path, None);
     assert_eq!(outcome.warnings, [expected]);
+}
+
+/// Someone who can change a link above the file must not be able to swap the
+/// file between the check and the read.
+#[cfg(unix)]
+#[test]
+fn the_file_that_was_checked_is_the_one_that_is_read() {
+    use std::os::unix::fs::symlink;
+    let _guard = crate::common::test_env::lock_env();
+    clear_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    for (dir, port) in [("checked", 19191), ("swapped", 19292)] {
+        std::fs::create_dir(base.join(dir)).unwrap();
+        let text = format!("[api]\nport = {port}\n");
+        std::fs::write(base.join(dir).join("config.toml"), text).unwrap();
+    }
+    let link = base.join("link");
+    symlink(base.join("checked"), &link).unwrap();
+    let candidate = link.join("config.toml");
+
+    let outcome = load_from(None, vec![candidate.clone()], &|path| {
+        assert_eq!(path, base.join("checked").join("config.toml"));
+        std::fs::remove_file(&link).unwrap();
+        symlink(base.join("swapped"), &link).unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(outcome.settings.api.port, 19191);
+    assert_eq!(outcome.settings.source_path, Some(candidate));
 }
 
 #[test]

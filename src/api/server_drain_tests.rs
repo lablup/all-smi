@@ -98,7 +98,7 @@ async fn shut_down_with_open_requests<S>(
 
 #[tokio::test]
 async fn an_open_event_stream_does_not_keep_the_wal_from_being_flushed() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let wal_path = dir.path().join("energy-wal.bin");
     let (app, state, starts) = app();
     let key = EnergyKey::gpu("test-host", "uuid-drain");
@@ -151,7 +151,7 @@ async fn a_server_without_open_requests_does_not_wait_for_the_limit() {
 async fn an_open_event_stream_does_not_block_the_unix_socket_or_both_listeners() {
     use tokio::net::{UnixListener, UnixStream};
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::common::test_env::trusted_tempdir().unwrap();
     let socket_only = async {
         let path = dir.path().join("one.sock");
         let (app, _state, starts) = app();

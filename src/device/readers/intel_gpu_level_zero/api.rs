@@ -51,6 +51,33 @@ pub struct LoadedLibrary {
     pub(crate) api: LzApi,
 }
 
+/// Open the loader. On Windows only System32 is searched, for the loader and
+/// for the DLLs it depends on, so a file in the application directory, the
+/// current directory, or on `PATH` is never used.
+///
+/// # Safety
+///
+/// Loading a library runs its initialisers. `path` must name a Level Zero
+/// loader.
+#[cfg(windows)]
+unsafe fn open_loader(path: &str) -> Result<Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WinLibrary};
+    // SAFETY: upheld by this function's contract.
+    unsafe { WinLibrary::load_with_flags(path, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map(Library::from)
+}
+
+/// Open the loader through the system's dynamic linker.
+///
+/// # Safety
+///
+/// Loading a library runs its initialisers. `path` must name a Level Zero
+/// loader.
+#[cfg(not(windows))]
+unsafe fn open_loader(path: &str) -> Result<Library, libloading::Error> {
+    // SAFETY: upheld by this function's contract.
+    unsafe { Library::new(path) }
+}
+
 /// Attempt to load the Level Zero loader at the given path and resolve symbols.
 ///
 /// Required symbols cover process init, driver/device enumeration, and PCI BDF
@@ -59,7 +86,7 @@ pub struct LoadedLibrary {
 pub unsafe fn try_load_library(path: &str) -> Option<LoadedLibrary> {
     unsafe {
         debug!("Level Zero: trying to load loader at {path}");
-        let lib = match Library::new(path) {
+        let lib = match open_loader(path) {
             Ok(l) => l,
             Err(e) => {
                 debug!("Level Zero: failed to load {path}: {e}");

@@ -75,6 +75,30 @@ fn secs(n: u64) -> Duration {
 }
 
 #[test]
+fn init_is_not_attempted_when_a_required_pin_fails() {
+    let fake = FakeInit::new(true);
+    let missing = || "not found".to_string();
+
+    let result = init_after_pin(false, true, missing, || fake.init());
+
+    assert_eq!(result.err().as_deref(), Some("not found"));
+    assert_eq!(fake.calls(), 0);
+
+    assert!(init_after_pin(true, true, missing, || fake.init()).is_ok());
+    assert_eq!(fake.calls(), 1);
+}
+
+#[test]
+fn init_runs_when_the_pin_is_optional() {
+    let fake = FakeInit::new(true);
+    for pinned in [false, true] {
+        let result = init_after_pin(pinned, false, || "not found".to_string(), || fake.init());
+        assert!(result.is_ok());
+    }
+    assert_eq!(fake.calls(), 2);
+}
+
+#[test]
 fn failed_init_runs_once_per_backoff_window() {
     let slot = NvmlSlot::new();
     let fake = FakeInit::new(false);

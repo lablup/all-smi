@@ -27,6 +27,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::utils::path_trust::reject_untrusted_path;
+
 /// A detected ROCm version and where it came from, for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RocmVersion {
@@ -62,21 +64,45 @@ pub fn detect_rocm_version() -> Option<RocmVersion> {
 /// Tries the copy under the install root first so `ROCM_PATH` wins, then the
 /// soname through the system loader path (ROCm registers it with ldconfig).
 fn query_rocm_core(root: &Path) -> Option<RocmVersion> {
-    let candidates = [
-        root.join("lib").join(ROCM_CORE_SONAME),
-        root.join("core/lib").join(ROCM_CORE_SONAME),
-        PathBuf::from(ROCM_CORE_SONAME),
-    ];
-    candidates.iter().find_map(|candidate| {
-        if candidate.is_absolute() && !candidate.is_file() {
-            return None;
-        }
-        let (major, minor, patch) = call_get_rocm_version(candidate)?;
-        Some(RocmVersion {
-            version: format!("{major}.{minor}.{patch}"),
-            source: format!("{} getROCmVersion", candidate.display()),
+    rocm_core_copies(root, &reject_untrusted_path)
+        .into_iter()
+        .flatten()
+        .chain([PathBuf::from(ROCM_CORE_SONAME)])
+        .find_map(|candidate| {
+            let (major, minor, patch) = call_get_rocm_version(&candidate)?;
+            Some(RocmVersion {
+                version: format!("{major}.{minor}.{patch}"),
+                source: format!("{} getROCmVersion", candidate.display()),
+            })
         })
-    })
+}
+
+/// Why each copy of `librocm-core` under the install root that was not loaded
+/// was refused. For diagnostics.
+pub fn refused_rocm_core() -> Vec<String> {
+    rocm_core_copies(&rocm_root(), &reject_untrusted_path)
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
+}
+
+/// The copies of `librocm-core` under `root` as canonical paths, or the
+/// reason why `trust` refuses one. What was checked is what gets loaded.
+fn rocm_core_copies(
+    root: &Path,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Vec<Result<PathBuf, String>> {
+    ["lib", "core/lib"]
+        .iter()
+        .filter_map(|dir| {
+            let path = root.join(dir).join(ROCM_CORE_SONAME);
+            let canonical = path.canonicalize().ok().filter(|path| path.is_file())?;
+            Some(match trust(&canonical) {
+                Ok(()) => Ok(canonical),
+                Err(reason) => Err(format!("not loading {}: {reason}", canonical.display())),
+            })
+        })
+        .collect()
 }
 
 fn call_get_rocm_version(library: &Path) -> Option<(u32, u32, u32)> {
@@ -195,6 +221,49 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write_version(&root.path().join("core-7.14"), "  \n");
         assert_eq!(version_from_files(root.path()), None);
+    }
+
+    /// `<root>/lib/librocm-core.so.1`, a link to a versioned file as in a real
+    /// install. Returns the canonical path of that file.
+    fn write_rocm_core(root: &Path) -> PathBuf {
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let real = lib.join("librocm-core.so.1.0.70200");
+        std::fs::write(&real, b"not a library").unwrap();
+        std::os::unix::fs::symlink(&real, lib.join(ROCM_CORE_SONAME)).unwrap();
+        real.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn an_accepted_rocm_core_is_loaded_from_the_path_that_was_checked() {
+        let root = tempfile::tempdir().unwrap();
+        let real = write_rocm_core(root.path());
+        let seen = std::cell::RefCell::new(Vec::new());
+        let paths = rocm_core_copies(root.path(), &|path| {
+            seen.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert_eq!(paths, [Ok(real.clone())]);
+        assert_eq!(*seen.borrow(), [real]);
+    }
+
+    #[test]
+    fn a_rocm_core_in_a_group_writable_directory_is_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let real = write_rocm_core(root.path());
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let lib = root.path().join("lib");
+        let gid = crate::common::test_env::make_group_writable(&lib);
+
+        let copies = rocm_core_copies(root.path(), &reject_untrusted_path);
+
+        let [Err(reason)] = copies.as_slice() else {
+            panic!("expected one refusal: {copies:?}");
+        };
+        let lib = lib.canonicalize().unwrap();
+        let expected = format!("{} is group-writable by gid {gid}", lib.display());
+        assert!(reason.contains(&expected), "{reason}");
     }
 
     #[test]
