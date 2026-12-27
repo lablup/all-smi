@@ -31,6 +31,9 @@ serde_json = "1.0"
 reqwest = { version = "0.13", features = ["json"], optional = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"], optional = true }
+# Daily log files, for the Windows service (which has no console) and for
+# `ALL_SMI_LOG_DIR` (launchd does not rotate what it captures).
+tracing-appender = { version = "0.2.6", optional = true }
 regex = "1.13.2"
 unicode-width = { version = "0.2", optional = true }
 # The `gpu` default added in 0.40 is left out on purpose: it makes
@@ -120,10 +123,6 @@ windows = { version = "0.101", features = [
 # would have to scrape, and over a WinSW/NSSM wrapper so the signed
 # release archive still ships a single binary.
 windows-service = { version = "0.8.1", optional = true }
-# Rolling file logging for the service context. Under the SCM there is
-# no console, so `all-smi service run` writes to
-# %PROGRAMDATA%\all-smi\logs instead of stdout.
-tracing-appender = { version = "0.2.6", optional = true }
 
 # macOS-specific dependencies
 [target.'cfg(target_os = "macos")'.dependencies]

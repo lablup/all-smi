@@ -30,10 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::template::{self, RenderParams};
-use super::{
-    SERVICE_NAME, Scope, ServiceBackend, ServiceError, ServiceStatus, current_exe_canonical,
-    require_elevation,
-};
+use super::{SERVICE_NAME, Scope, ServiceBackend, ServiceError, ServiceStatus, require_elevation};
 use crate::utils::command::new_command;
 
 /// Unit file name, identical in both scopes.
@@ -298,19 +295,23 @@ pub fn parse_show_output(raw: &str) -> ServiceStatus {
 }
 
 impl ServiceBackend for SystemdBackend {
-    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
         require_systemd()?;
-        if spec.scope == Scope::System {
+        if scope == Scope::System {
             require_elevation("install")?;
         }
+        Ok(())
+    }
+
+    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
+        self.preflight(spec.scope)?;
 
         let path = unit_path(spec.scope)?;
         guard_managed(&path, spec.force, "overwrite")?;
 
-        let exec = current_exe_canonical()?;
         let unit = template::render_unit(&RenderParams {
             scope: spec.scope,
-            exec_path: &exec,
+            exec_path: &spec.exe,
             service_user: spec.service_user.as_deref(),
         })
         .map_err(|e| ServiceError::Conflict(e.to_string()))?;

@@ -20,6 +20,8 @@
 //! frames instead of silently missing them.
 
 use std::convert::Infallible;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
@@ -60,25 +62,79 @@ pub const MAX_INTERVAL_SECS: u64 = 86_400;
 /// cap via `ALL_SMI_API_MAX_SSE_SUBSCRIBERS`.
 pub const DEFAULT_MAX_SSE_SUBSCRIBERS: usize = 256;
 
-/// Read the SSE subscriber cap from the environment, falling back to
-/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. A parse failure logs a warning and
-/// keeps the default so misconfiguration never disables the cap
-/// silently; setting the value to `0` explicitly disables the cap.
+/// The SSE subscriber cap from the environment, or
+/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. `0` disables the cap. Read once, so that
+/// an invalid value is reported once and not for every request.
 fn configured_max_subscribers() -> usize {
-    match std::env::var("ALL_SMI_API_MAX_SSE_SUBSCRIBERS") {
-        Ok(v) => match v.trim().parse::<usize>() {
-            Ok(n) => n,
-            Err(e) => {
-                tracing::warn!(
-                    value = %v,
-                    error = %e,
-                    "ALL_SMI_API_MAX_SSE_SUBSCRIBERS is not a valid usize;                      falling back to default"
-                );
-                DEFAULT_MAX_SSE_SUBSCRIBERS
-            }
-        },
-        Err(_) => DEFAULT_MAX_SSE_SUBSCRIBERS,
+    static CAP: LazyLock<usize> = LazyLock::new(|| {
+        let value = std::env::var("ALL_SMI_API_MAX_SSE_SUBSCRIBERS").unwrap_or_default();
+        parse_max_subscribers(&value).unwrap_or_else(|error| {
+            tracing::warn!(
+                %value,
+                %error,
+                "ALL_SMI_API_MAX_SSE_SUBSCRIBERS is not a valid number; using the default of \
+                 {DEFAULT_MAX_SSE_SUBSCRIBERS}"
+            );
+            DEFAULT_MAX_SSE_SUBSCRIBERS
+        })
+    });
+    *CAP
+}
+
+/// An empty value counts as unset, as in the shipped environment file.
+fn parse_max_subscribers(value: &str) -> Result<usize, std::num::ParseIntError> {
+    match value.trim() {
+        "" => Ok(DEFAULT_MAX_SSE_SUBSCRIBERS),
+        value => value.parse(),
     }
+}
+
+/// Shortest time between two warnings about rejected subscriptions.
+const REJECTION_LOG_INTERVAL_SECS: u64 = 60;
+
+/// Limits the warning about rejected subscriptions. A client that keeps
+/// reconnecting would otherwise add a line for every attempt (issue #578).
+struct RejectionLog {
+    /// Time of the last warning plus one, or 0 before the first.
+    last: AtomicU64,
+    suppressed: AtomicU64,
+}
+
+static REJECTION_LOG: RejectionLog = RejectionLog::new();
+
+impl RejectionLog {
+    const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            suppressed: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether to log a rejection at `now_secs`: `Some` with the number of
+    /// rejections left out since the last line, or `None` to leave this one
+    /// out as well.
+    fn should_log_rejection(&self, now_secs: u64) -> Option<u64> {
+        let last = self.last.load(Ordering::Relaxed);
+        let now = now_secs.saturating_add(1);
+        let is_due = last == 0 || now.abs_diff(last) >= REJECTION_LOG_INTERVAL_SECS;
+        // Of several threads that find it due, one wins the exchange.
+        if is_due
+            && self
+                .last
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            return Some(self.suppressed.swap(0, Ordering::Relaxed));
+        }
+        self.suppressed.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+}
+
+/// Seconds on a clock that never goes backwards.
+fn monotonic_secs() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_secs()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -116,15 +172,20 @@ pub async fn events_handler(
     // the producer is non-blocking regardless of subscriber count.
     let cap = configured_max_subscribers();
     if cap > 0 && bus.subscriber_count() >= cap {
-        tracing::warn!(
-            current_subscribers = bus.subscriber_count(),
-            cap,
-            "rejecting SSE subscription: subscriber cap reached. Tune              ALL_SMI_API_MAX_SSE_SUBSCRIBERS or 0 to disable the cap."
-        );
+        if let Some(suppressed) = REJECTION_LOG.should_log_rejection(monotonic_secs()) {
+            tracing::warn!(
+                current_subscribers = bus.subscriber_count(),
+                cap,
+                suppressed,
+                "rejecting SSE subscriptions: subscriber cap reached. Raise \
+                 ALL_SMI_API_MAX_SSE_SUBSCRIBERS, or set it to 0 to disable the cap. Repeated at \
+                 most once a minute; `suppressed` counts the rejections since the last line."
+            );
+        }
         let body = serde_json::json!({
             "error": "subscriber_cap_exceeded",
             "message": format!(
-                "SSE subscriber cap {cap} reached; retry later or tune                  ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
+                "SSE subscriber cap {cap} reached; retry later or tune ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
             ),
         })
         .to_string();
@@ -384,6 +445,62 @@ mod tests {
         // simply must not panic. Returning the saturated ceiling is the
         // documented degraded behaviour.
         assert!(d <= Duration::from_secs(MAX_INTERVAL_SECS));
+    }
+
+    #[test]
+    fn an_empty_subscriber_cap_means_the_default() {
+        for value in ["", " "] {
+            let cap = parse_max_subscribers(value);
+            assert_eq!(cap, Ok(DEFAULT_MAX_SSE_SUBSCRIBERS));
+        }
+        assert_eq!(parse_max_subscribers(" 12 "), Ok(12));
+        assert_eq!(parse_max_subscribers("0"), Ok(0));
+        assert!(parse_max_subscribers("many").is_err());
+    }
+
+    #[test]
+    fn rejections_are_logged_once_a_minute_with_a_count() {
+        let log = RejectionLog::new();
+        assert_eq!(log.should_log_rejection(0), Some(0));
+        assert_eq!(log.should_log_rejection(0), None);
+        assert_eq!(log.should_log_rejection(59), None);
+        assert_eq!(log.should_log_rejection(60), Some(2));
+        assert_eq!(log.should_log_rejection(119), None);
+        assert_eq!(log.should_log_rejection(500), Some(1));
+        assert_eq!(log.should_log_rejection(560), Some(0));
+    }
+
+    /// A thread can arrive with a slightly older time than the one that
+    /// logged last. A much older one means that the clock was set back.
+    #[test]
+    fn an_older_time_neither_repeats_the_line_nor_silences_it() {
+        let log = RejectionLog::new();
+        assert_eq!(log.should_log_rejection(1000), Some(0));
+        assert_eq!(log.should_log_rejection(999), None);
+        assert_eq!(log.should_log_rejection(10), Some(1));
+        assert_eq!(log.should_log_rejection(70), Some(0));
+    }
+
+    #[test]
+    fn concurrent_rejections_log_one_line() {
+        let log = RejectionLog::new();
+        let logged = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..100)
+                            .filter(|_| log.should_log_rejection(5).is_some())
+                            .count()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .sum::<usize>()
+        });
+        assert_eq!(logged, 1);
+        assert_eq!(log.should_log_rejection(65), Some(799));
     }
 
     #[tokio::test]

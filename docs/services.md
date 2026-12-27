@@ -5,7 +5,7 @@
 `all-smi api` is the data source behind `all-smi view --hosts/--hostfile`, so on a cluster it wants to start at boot, restart on failure, and log to the platform's journal. The `all-smi service` subcommand installs and controls it:
 
 ```bash
-all-smi service install   [--user] [--service-user NAME] [--now] [--force]
+all-smi service install   [--user] [--service-user NAME] [--now] [--force] [--allow-untrusted-path]
 all-smi service uninstall [--user] [--force]
 all-smi service start     [--user]
 all-smi service stop      [--user]
@@ -16,6 +16,30 @@ all-smi service status    [--user] [--json]
 The default scope is system-wide and requires root on Unix or Administrator rights on Windows. On Linux and macOS, `--user` installs a per-user service with no elevation. `status` exits `0` when the service is running and `3` when it is stopped or not installed, mirroring `systemctl is-active`; every other failure exits `1`.
 
 There are deliberately no `--port` or `--interval` flags on `install`. Runtime configuration lives in the environment file and the TOML config file, so changing a setting never means regenerating and reinstalling the service definition.
+
+### Where the executable must live
+
+`install` registers the path of the `all-smi` that you run. A system service runs that file at every start, by default as root or LocalSystem, so a system-wide `install` refuses an executable that anyone but an administrator could replace. The refusal names the file or directory at fault and how to fix it.
+
+- **Linux and macOS:** the file and every directory above it must belong to root and must not be writable by others, or by a group other than gid 0 (on macOS also `admin`). A sticky directory such as `/nix/store` may be group-writable.
+- **Windows:** the file and its folder must be owned by the system, Administrators, or TrustedInstaller, and no other account may be able to change them. No other account may be able to replace a folder further up either.
+
+On Linux and macOS the check reads owners and mode bits, not access control lists.
+
+A binary from `cargo install`, a build tree, or an archive unpacked in your home directory does not pass. Install from a copy that only root can replace:
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo install -m 0755 "$(command -v all-smi)" /usr/local/bin/
+sudo /usr/local/bin/all-smi service install --now
+```
+
+- On glibc Linux with AMD GPUs, copy `liball_smi_amd.so` along with it. See [AMD companion library location](installation.md#amd-companion-library-location).
+- The copy is not updated with the original. Repeat the `install` command after an upgrade, then restart the service.
+- Use `/opt/all-smi/bin` instead where `/usr/local` or `/usr/local/bin` belongs to a user, as with Homebrew on an Intel Mac, or is group-writable, as on some Debian installations.
+- `--allow-untrusted-path` installs anyway and prints a warning. `--force` does not imply it. On Linux it does not help for a file below `/home`, `/root`, `/run/user`, `/tmp`, or `/var/tmp`, because the unit cannot see those directories.
+- `--user` installs are not checked, because such a service has no more rights than the user who owns the file. The exception is root, whose user services are checked as well.
+- Services installed by an earlier release keep running from the path they were registered with. If that path does not pass, install again from a protected copy.
 
 ## Linux (systemd)
 
@@ -35,7 +59,8 @@ The package also creates a dedicated `all-smi` system account and installs `/etc
 **From a tarball, `cargo install`, or a local build.** Use the subcommand:
 
 ```bash
-# System-wide, started immediately.
+# System-wide, started immediately. The binary must be in a place that
+# only root can write to; see "Where the executable must live" above.
 sudo all-smi service install --now
 all-smi service status
 
@@ -53,6 +78,24 @@ sudo all-smi service uninstall
 The subcommand default is root, not a dedicated account, because vendor CLIs (`hl-smi`, `rbln-stat`, `furiosa-smi`) differ in what permissions they need, and a wrong guess yields a silently empty metrics page. The Debian package can take the opposite default because its unit is tested against the `all-smi` account.
 
 `install` refuses to run when a package manager already owns the binary (`dpkg` at `/usr/bin/all-smi`, or a Homebrew prefix) and points at that package manager's own command instead. Both `install` and `uninstall` also refuse to touch a unit file that lacks the `# Managed by 'all-smi service'` marker. Pass `--force` to override either refusal.
+
+`--service-user` accepts ASCII letters, digits, `_`, `-`, and `.`. For an account whose name has other characters, such as `user@domain`, add a drop-in with `sudo systemctl edit all-smi` that sets `User=` and `Group=`.
+
+**Sandbox and limits.** The unit makes the filesystem and kernel settings read-only, limits system calls to systemd's `@system-service` set and sockets to IP, Unix, and netlink, and caps the service at 1 GiB of memory, 1024 tasks, and 4096 open files. The packaged unit, and an install with `--service-user`, also run without any capability. An install that runs as root keeps its capabilities and may also call `perf_event_open`, which the Intel GPU engine counters need. A filtered system call fails with `EPERM`, so a vendor tool that needs one loses its own metrics and the exporter goes on. If metrics that `sudo all-smi api` shows are missing from the service, relax the directive in a drop-in. This one allows more system calls and more memory:
+
+```ini
+# sudo systemctl edit all-smi
+[Service]
+SystemCallFilter=@debug
+MemoryMax=2G
+```
+
+- For isolation, use the packaged unit or `--service-user`. The sandbox of a service that runs as root limits accidents, but does not contain a compromised process.
+- A drop-in that sets `AmbientCapabilities=` must also list the same capabilities in `CapabilityBoundingSet=`.
+- If the service exceeds the memory limit, the kernel stops one of its processes. systemd restarts the service only if that was the exporter itself.
+- After a change of the hostname, restart the service to see the new one.
+- Older systemd versions ignore the directives they do not know, with a warning in the journal.
+- A user service keeps the system call, socket, and resource limits, but not the directives that need privileges. Its memory and task limits need cgroup v2.
 
 **Configuration.** The system service reads `/etc/all-smi/config.toml`; a user service reads your usual per-user config path. Environment variables from `/etc/default/all-smi` take precedence over the TOML file:
 
@@ -95,6 +138,8 @@ The two invocations are not interchangeable. Without `sudo`, `brew services` tar
 
 ```bash
 # System-wide LaunchDaemon at /Library/LaunchDaemons, started immediately.
+# The binary must be in a place that only root can write to; see "Where the
+# executable must live" above.
 sudo all-smi service install --now
 all-smi service status
 sudo all-smi service uninstall
@@ -104,7 +149,15 @@ all-smi service install --user --now
 all-smi service status --user
 ```
 
-Logs go to `/var/log/all-smi/all-smi.log` for the daemon and `~/Library/Logs/all-smi/all-smi.log` for the agent, through `StandardOutPath` and `StandardErrorPath`. `uninstall` boots the job out and removes the plist but leaves the log behind, so you can still read why you removed it.
+A Homebrew installation belongs to the user who installed it, so it is also refused as a system service when `--force` lifts the Homebrew refusal. Use `sudo brew services start all-smi`, or copy the binary as described above. `sudo brew services` runs the binary as root from a prefix that this user can change, so prefer the copy where that matters.
+
+**Logs.** The service writes `all-smi.<date>.log` in `/var/log/all-smi` for the daemon and `~/Library/Logs/all-smi` for the agent. It starts a new file every day (UTC) and keeps the last 14. The plist sets this directory through `ALL_SMI_LOG_DIR`. `all-smi.log` in the same directory is what launchd captures: startup messages, warnings of the device readers, and, after a crash, the panic message. With `--service-user NAME`, `install` creates `/var/log/all-smi/NAME` for the dated files and gives it to that account. If the dated files cannot be written, a warning goes to `all-smi.log` and so does the log itself, without rotation.
+
+```bash
+tail -f /var/log/all-smi/all-smi.*.log
+```
+
+A service installed by an earlier release logs everything to `all-smi.log` until you run `service install --now` again. That file is never rotated, so delete it afterwards if it has grown large. `uninstall` boots the job out and removes the plist but leaves the logs behind, so you can still read why you removed it.
 
 **launchd has no separate "enabled" state.** A plist sitting in `LaunchDaemons` or `LaunchAgents` is bootstrapped automatically at boot or login, and `RunAtLoad` starts it from there. So `install` without `--now` writes the plist and stops, which is precisely "enabled at boot, not running yet"; `install --now` additionally boots the job out and back in, because launchd caches a loaded job's definition and bootstrapping over it fails rather than replacing it. `stop` boots the job out of its domain and leaves the plist, so the service returns at the next boot, matching `systemctl stop`. `install` also runs `launchctl enable` to clear a persistent disable override, which otherwise outlives both the plist and a reboot; `uninstall` deliberately does not `disable`, for the same reason.
 
@@ -119,6 +172,8 @@ Logs go to `/var/log/all-smi/all-smi.log` for the daemon and `~/Library/Logs/all
 `all-smi service` registers a native Windows service through the Service Control Manager. Nothing is shelled out to `sc.exe`, and the release zip needs no extra files: the same `all-smi.exe` is both the CLI and the service host.
 
 Every mutating action needs Administrator rights. Run them from an elevated Command Prompt, Windows Terminal, or PowerShell (right-click, "Run as administrator"); an unelevated attempt exits `1` with an explanation rather than a bare `os error 5`. `all-smi service status` works without elevation.
+
+Put `all-smi.exe` in a folder that only administrators can change, such as `C:\Program Files\all-smi`, before you install. Copy it there rather than moving it, so that it gets the permissions of the folder. See [Where the executable must live](#where-the-executable-must-live).
 
 ```powershell
 # Register and start. Starts automatically at boot from then on,
@@ -200,6 +255,10 @@ Leave out the last grant for a service that runs as LocalSystem.
 netsh advfirewall firewall add rule name="all-smi" dir=in action=allow protocol=TCP localport=9090
 netsh advfirewall firewall delete rule name="all-smi"
 ```
+
+## Log level
+
+`all-smi api` and the services log at `all_smi=info,tower_http=warn` by default, which leaves out individual requests. Set `RUST_LOG=all_smi=debug,tower_http=debug` to log them. Rejected `/events` subscriptions are reported at most once a minute, with a count.
 
 ## Troubleshooting and readiness
 

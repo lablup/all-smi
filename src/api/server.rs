@@ -22,9 +22,12 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnFailure, TraceLayer};
+use tracing::Level;
+use tracing::subscriber::NoSubscriber;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+use crate::api::file_log;
 use crate::api::latch::Latch;
 use crate::api::shutdown::{mark_serving, request_fatal_shutdown, serve_until, shutdown_signal};
 
@@ -45,6 +48,7 @@ use crate::api::server_state::ApiState;
 use crate::app_state::AppState;
 use crate::cli::ApiArgs;
 use crate::common::config_file::Settings;
+use crate::common::secure_write::create_trusted_dir;
 
 /// Get the default Unix domain socket path for the current platform.
 /// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
@@ -107,26 +111,41 @@ fn set_socket_permissions(path: &std::path::Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, permissions)
 }
 
-/// Run the API server with TCP and optionally Unix Domain Socket listeners.
-pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
-    // `try_init` rather than `init`: a host may have installed a
-    // subscriber already, and `init` panics in that case. The Windows
-    // service host does exactly that, because stdout is void under the
-    // Service Control Manager and its logs have to reach a file under
-    // %PROGRAMDATA% instead (issue #311). On every other entry point
-    // nothing has registered a subscriber yet, so this still installs
-    // the stdout layer as before.
+/// Log to daily files in `ALL_SMI_LOG_DIR` when that is set and usable, and
+/// to standard output otherwise.
+fn init_logging() {
+    // A host may have installed a subscriber already. The Windows service
+    // host does, because stdout is void under the Service Control Manager
+    // and its logs have to reach a file under %PROGRAMDATA% instead (issue
+    // #311). Do not create a log file next to it that would stay empty.
+    let has_subscriber = tracing::dispatcher::get_default(|current| !current.is::<NoSubscriber>());
+    if !has_subscriber && let Some(dir) = file_log::dir_from_env() {
+        // Root must not write through a directory another user controls.
+        let opened = create_trusted_dir(&dir)
+            .map_err(|e| format!("could not use the log directory {}: {e}", dir.display()))
+            .and_then(|dir| file_log::init(&dir));
+        match opened {
+            Ok(_) => return,
+            Err(e) => eprintln!(
+                "warning: {e} (from {}); logging to standard output instead",
+                file_log::LOG_DIR_ENV
+            ),
+        }
+    }
+    // `try_init` rather than `init`, which panics when there already is one.
     if tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "all_smi=debug,tower_http=debug".into()),
-        )
+        .with(super::log_filter())
         .with(tracing_subscriber::fmt::layer())
         .try_init()
         .is_err()
     {
         tracing::debug!("a tracing subscriber is already installed; keeping the host's");
     }
+}
+
+/// Run the API server with TCP and optionally Unix Domain Socket listeners.
+pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
+    init_logging();
 
     println!("Starting API mode...");
     // Build the state with the merged energy config so the integrator's
@@ -306,7 +325,10 @@ pub fn build_router(state: ApiState) -> Router {
         .route("/snapshot", get(snapshot_handler))
         .with_state(state)
         .layer(build_cors_layer())
-        .layer(TraceLayer::new_for_http())
+        // Not at `ERROR`, the default, because a 503 is an expected answer
+        // of `/-/ready` and of `/events` at the subscriber cap. Handlers log
+        // the failures that matter themselves (issue #578).
+        .layer(TraceLayer::new_for_http().on_failure(DefaultOnFailure::new().level(Level::DEBUG)))
 }
 
 /// Run only the TCP listener
@@ -610,6 +632,10 @@ fn build_cors_layer() -> CorsLayer {
             HeaderName::from_static("last-event-id"),
         ])
 }
+
+#[cfg(test)]
+#[path = "server_log_tests.rs"]
+mod log_tests;
 
 #[cfg(test)]
 #[path = "server_drain_tests.rs"]

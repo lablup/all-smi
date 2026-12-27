@@ -24,7 +24,6 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Security::Authorization::{
@@ -44,6 +43,7 @@ use super::verdict::{EntryKind, OwnerClass};
 use super::*;
 use crate::service_cmd::ServiceError;
 use crate::service_cmd::scm_dirs::prepare_then_register;
+use crate::utils::command::new_command;
 
 const USERS_SID: &str = "S-1-5-32-545";
 const READ: u32 = 0x1200a9;
@@ -165,7 +165,7 @@ fn sddl_of(path: &Path) -> String {
 }
 
 fn run(program: &str, args: &[&str]) {
-    let out = Command::new(program).args(args).output().unwrap();
+    let out = new_command(program).args(args).output().unwrap();
     assert!(out.status.success(), "{program} {args:?}: {out:?}");
 }
 

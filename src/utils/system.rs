@@ -14,6 +14,8 @@
 
 use crate::utils::command::new_command;
 use once_cell::sync::Lazy;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+use std::io::IsTerminal;
 use std::io::{self, Write};
 use std::sync::Mutex;
 use sysinfo::System;
@@ -107,6 +109,16 @@ pub fn ensure_sudo_permissions() {
     }
 }
 
+/// Whether to run `sudo` to find out if the user may use it.
+///
+/// Without a terminal nobody reads the answer: that is a service, a
+/// container, or CI, where every start would only add a child process and
+/// an entry in the authentication log.
+#[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
+fn should_probe_sudo(is_root: bool, stdin_is_tty: bool) -> bool {
+    !is_root && stdin_is_tty
+}
+
 pub fn ensure_sudo_permissions_for_api() -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -131,6 +143,10 @@ pub fn ensure_sudo_permissions_for_api() -> bool {
             {
                 println!("✅ Running as root, no sudo required.");
                 return true;
+            }
+
+            if !should_probe_sudo(false, io::stdin().is_terminal()) {
+                return false;
             }
 
             // Check if we already have sudo privileges cached
@@ -341,6 +357,14 @@ mod tests {
             !hostname.contains('\r'),
             "Hostname should not contain carriage returns"
         );
+    }
+
+    #[test]
+    fn sudo_is_probed_only_for_a_user_at_a_terminal() {
+        assert!(should_probe_sudo(false, true));
+        assert!(!should_probe_sudo(false, false));
+        assert!(!should_probe_sudo(true, true));
+        assert!(!should_probe_sudo(true, false));
     }
 
     #[cfg(target_os = "macos")]

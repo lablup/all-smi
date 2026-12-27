@@ -298,7 +298,12 @@ jobs:
           # terminating error by default. This job asserts on exit codes 1
           # and 3 as documented behaviour, so that has to stay off.
           $PSNativeCommandUseErrorActionPreference = $false
-          $bin = Join-Path $PWD "target\debug\all-smi.exe"
+          # `service install` refuses the build tree, which an ordinary account
+          # can change (#578). A copy inherits the permissions of its folder.
+          $installDir = Join-Path $env:ProgramFiles "all-smi"
+          New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+          Copy-Item (Join-Path $PWD "target\debug\all-smi.exe") $installDir -Force
+          $bin = Join-Path $installDir "all-smi.exe"
           $programData = [Environment]::GetFolderPath("CommonApplicationData")
           $appDir = Join-Path $programData "all-smi"
           $logDir = Join-Path $appDir "logs"
@@ -481,6 +486,7 @@ jobs:
           & sc.exe stop all-smi 2>&1 | Out-Null
           Start-Sleep -Seconds 3
           & sc.exe delete all-smi 2>&1 | Out-Null
+          Remove-Item (Join-Path $env:ProgramFiles "all-smi") -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $appDir "config.toml") -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $appDir "logs") -Recurse -Force -ErrorAction SilentlyContinue
           $remaining = & sc.exe query all-smi 2>&1 | Out-String

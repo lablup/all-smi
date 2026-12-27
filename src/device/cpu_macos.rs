@@ -21,6 +21,7 @@ use crate::device::macos_native::smc::{RetryingSmc, SMC};
 use crate::device::apple_core_layout::{CoreLayout, gpu_core_count_from_ioreg};
 use crate::device::common::command_executor::{CommandOptions, execute_command};
 use crate::device::common::constants::macos_tools;
+use crate::device::common::warn_throttled;
 use crate::device::cpu_macos_intel::IntelCpuHardware;
 use crate::device::{
     AppleSiliconCpuInfo, CoreType, CoreUtilization, CpuInfo, CpuPlatformType, CpuReader,
@@ -817,7 +818,7 @@ impl CpuReader for MacOsCpuReader {
                 vec![cpu_info]
             }
             Err(e) => {
-                eprintln!("Error reading CPU info: {e}");
+                warn_throttled("macos.cpu", || format!("Error reading CPU info: {e}"));
                 vec![]
             }
         }
