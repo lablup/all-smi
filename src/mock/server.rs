@@ -16,10 +16,10 @@
 
 use anyhow::Result;
 use futures_util::future::join_all;
+use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
-use hyper_util::rt::TokioIo;
-use hyper_util::server::conn::auto::Builder;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use rand::{RngExt, rng};
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -34,7 +34,9 @@ use tokio::sync::Semaphore;
 use tokio::time::interval;
 
 use crate::mock::Args;
-use crate::mock::constants::{MAX_CONNECTIONS_PER_SERVER, UPDATE_INTERVAL_SECS};
+use crate::mock::constants::{
+    CONNECTION_IDLE_TIMEOUT_SECS, MAX_CONNECTIONS_PER_SERVER, UPDATE_INTERVAL_SECS,
+};
 use crate::mock::metrics::PlatformType;
 use crate::mock::node::MockNode;
 
@@ -157,39 +159,62 @@ async fn start_server(
     let listener = TcpListener::bind(addr).await?;
     println!("Listening on http://{addr}");
 
-    Ok(tokio::spawn(async move {
-        // Create builder once per server, not per connection
-        let builder = Arc::new(Builder::new(hyper_util::rt::TokioExecutor::new()));
-        // Limit concurrent connections per server
-        let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS_PER_SERVER));
+    Ok(tokio::spawn(serve(
+        listener,
+        port,
+        nodes,
+        Duration::from_secs(CONNECTION_IDLE_TIMEOUT_SECS),
+    )))
+}
 
-        loop {
-            match listener.accept().await {
-                Ok((tcp, _)) => {
-                    let io = TokioIo::new(tcp);
-                    let nodes_clone = Arc::clone(&nodes);
-                    let builder_clone = Arc::clone(&builder);
-                    let permit = semaphore.clone().acquire_owned().await.unwrap();
+/// Serve `nodes[port]` on `listener` until the task is dropped.
+///
+/// A connection that sends no complete request header within `idle_timeout`,
+/// whether it is new or kept alive after a response, is closed. Otherwise
+/// `MAX_CONNECTIONS_PER_SERVER` idle clients would block the port for good.
+async fn serve(
+    listener: TcpListener,
+    port: u16,
+    nodes: Arc<Mutex<HashMap<u16, MockNode>>>,
+    idle_timeout: Duration,
+) {
+    // Create builder once per server, not per connection. HTTP/1 only: the
+    // protocol-detecting builder waits for the first bytes with no timeout.
+    let mut builder = http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(idle_timeout);
+    // Limit concurrent connections per server
+    let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS_PER_SERVER));
 
-                    let service =
-                        service_fn(move |req| handle_request(req, Arc::clone(&nodes_clone), port));
+    loop {
+        // Taken before accepting, so connections over the limit wait in the
+        // listen backlog.
+        let permit = Arc::clone(&semaphore)
+            .acquire_owned()
+            .await
+            .expect("the semaphore is never closed");
+        match listener.accept().await {
+            Ok((tcp, _)) => {
+                let nodes = Arc::clone(&nodes);
+                let service = service_fn(move |req| handle_request(req, Arc::clone(&nodes), port));
+                let conn = builder.serve_connection(TokioIo::new(tcp), service);
 
-                    tokio::spawn(async move {
-                        let conn = builder_clone.serve_connection(io, service);
-
-                        if let Err(err) = conn.await {
-                            eprintln!("Connection failed: {err:?}");
-                        }
-                        drop(permit); // Release semaphore permit
-                    });
-                }
-                Err(e) => {
-                    eprintln!("Failed to accept connection: {e}");
-                    tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-                }
+                tokio::spawn(async move {
+                    if let Err(err) = conn.await
+                        && !err.is_timeout()
+                    {
+                        eprintln!("Connection failed: {err:?}");
+                    }
+                    drop(permit); // Release semaphore permit
+                });
+            }
+            Err(e) => {
+                eprintln!("Failed to accept connection: {e}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-    }))
+    }
 }
 
 /// The device name a node of `platform` serves: the requested name, or the
@@ -275,6 +300,7 @@ pub async fn start_servers(args: Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mock::constants::DEFAULT_NVIDIA_GPU_NAME;
 
     #[test]
     fn test_parse_port_range_single() {
@@ -295,5 +321,48 @@ mod tests {
         assert!(parse_port_range("invalid").is_err());
         assert!(parse_port_range("80-70").is_ok()); // Range validation happens elsewhere
         assert!(parse_port_range("").is_err());
+    }
+
+    /// Idle clients beyond the connection limit delay a request, they do not
+    /// block the port for good.
+    #[tokio::test]
+    async fn idle_connections_do_not_block_later_requests() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpStream;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let node = MockNode::new(
+            "node-0001".to_string(),
+            DEFAULT_NVIDIA_GPU_NAME.to_string(),
+            PlatformType::Nvidia,
+        );
+        let nodes = Arc::new(Mutex::new(HashMap::from([(addr.port(), node)])));
+        let server = tokio::spawn(serve(
+            listener,
+            addr.port(),
+            nodes,
+            Duration::from_millis(200),
+        ));
+
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS_PER_SERVER + 5 {
+            idle.push(TcpStream::connect(addr).await.unwrap());
+        }
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut status = [0u8; 15];
+        tokio::time::timeout(Duration::from_secs(10), client.read_exact(&mut status))
+            .await
+            .expect("the request was never served")
+            .unwrap();
+        assert_eq!(&status, b"HTTP/1.1 200 OK");
+
+        drop(idle);
+        server.abort();
     }
 }
