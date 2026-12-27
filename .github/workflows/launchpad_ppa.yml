@@ -226,18 +226,16 @@ jobs:
         chmod +x debian/rules
         export GNUPGHOME=/home/runner/.gnupg
 
-        if [ -n "${{ secrets.GPG_PASSPHRASE }}" ]; then
-          echo "Building and signing source package with passphrase..."
-          cat > /tmp/gpg-sign.sh << 'EOSCRIPT'
-        #!/bin/bash
-        echo "$GPG_PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 --pinentry-mode loopback "$@"
-        EOSCRIPT
-          chmod +x /tmp/gpg-sign.sh
-          export GPG_PASSPHRASE="${{ secrets.GPG_PASSPHRASE }}"
-          dpkg-buildpackage -S -sa -k"$GPG_FINGERPRINT" -d --sign-command="/tmp/gpg-sign.sh"
+        # Sign with debsign after the build. dpkg-buildpackage 1.23+ (Ubuntu
+        # 26.04) no longer passes gpg options to --sign-command.
+        dpkg-buildpackage -S -sa -d -us -uc
+        CHANGES_FILE=$(ls ../*_source.changes | head -1)
+        if [ -f "$GNUPGHOME/passphrase" ]; then
+          debsign -k"$GPG_FINGERPRINT" \
+            -p"gpg --batch --pinentry-mode loopback --passphrase-file $GNUPGHOME/passphrase" \
+            "$CHANGES_FILE"
         else
-          echo "Building and signing source package without passphrase..."
-          dpkg-buildpackage -S -sa -k"$GPG_FINGERPRINT" -d
+          debsign -k"$GPG_FINGERPRINT" "$CHANGES_FILE"
         fi
         echo "Source package built and signed successfully"
 

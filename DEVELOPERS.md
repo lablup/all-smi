@@ -456,14 +456,14 @@ make docker-test-container-api
 make docker-test-container-view
 ```
 
-> **Note:** These targets run all-smi inside a stock `rust:1.88` container with the source bind-mounted, to exercise its container-awareness code paths. The project does not build or publish a container image of its own. See [Installation](README.md#installation) for the supported ways to install all-smi.
+> **Note:** These targets run all-smi inside a stock `rust:1.97` container with the source bind-mounted, to exercise its container-awareness code paths. The project does not build or publish a container image of its own. See [Installation](README.md#installation) for the supported ways to install all-smi.
 
 ### Docker Development Tips
 
 1. **Cache Management**: The Makefile creates `.cargo-cache` for faster rebuilds
 2. **Resource Limits**: Containers are limited to 2-4GB RAM and 1.5-2.5 CPUs
 3. **Volume Mounts**: Source code is mounted for live development
-4. **Base Image**: Uses `rust:1.88` for consistency
+4. **Base Image**: Uses `rust:1.97` for consistency
 
 ## CI/CD Process
 
