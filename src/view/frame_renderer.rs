@@ -435,7 +435,7 @@ impl FrameRenderer {
             // flash we prefix/postfix the row with red marker characters.
             // The marker blinks at 1 Hz from wall time, independent of the
             // render rate.
-            let flashing = snapshot.heavy.alerter.flash_visible(gpu_info.uuid.as_str());
+            let flashing = snapshot.heavy.alerter.flash_visible(gpu_info);
 
             if matched && !flashing {
                 // Fast path: no filter mismatch, no flash — emit directly.

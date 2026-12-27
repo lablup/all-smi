@@ -255,6 +255,33 @@ pub fn format_ram_value(gb_value: f64) -> String {
     }
 }
 
+/// Cells of a memory size with its unit, such as `1023.9GB`.
+pub const SIZE_CELL_WIDTH: usize = 8;
+
+/// Render a size in the smallest unit from `GB` up whose text fits in `width`
+/// cells. `render` gets the number of GB in the unit and the unit's name.
+pub fn fit_size_unit(width: usize, render: impl Fn(f64, &str) -> String) -> String {
+    let mut text = render(1.0, "GB");
+    let mut gb_per_unit = 1.0;
+    for unit in ["TB", "PB", "EB"] {
+        if text.len() <= width {
+            break;
+        }
+        gb_per_unit *= 1024.0;
+        text = render(gb_per_unit, unit);
+    }
+    text
+}
+
+/// `gb` in at most [`SIZE_CELL_WIDTH`] cells: in GB with `decimals`, or with
+/// one decimal in the next unit that is short enough.
+pub fn format_size_cell(gb: f64, decimals: usize) -> String {
+    fit_size_unit(SIZE_CELL_WIDTH, |gb_per_unit, unit| {
+        let decimals = if unit == "GB" { decimals } else { 1 };
+        format!("{:.decimals$}{unit}", gb / gb_per_unit)
+    })
+}
+
 /// Write colored text to a terminal buffer.
 ///
 /// When `width` is `None` (the common hot-path case), the text is printed
@@ -605,6 +632,22 @@ mod tests {
     fn test_truncate_ansi_to_width_borrows_when_text_fits() {
         let input = "\x1b[32mok\x1b[0m";
         assert!(matches!(truncate_ansi_to_width(input, 2), Cow::Borrowed(_)));
+    }
+
+    // -----------------------------------------------------------------------
+    // format_size_cell
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn size_cells_change_the_unit_instead_of_overflowing() {
+        assert_eq!(format_size_cell(16.0, 0), "16GB");
+        assert_eq!(format_size_cell(9999.9, 1), "9999.9GB");
+        assert_eq!(format_size_cell(10240.0, 1), "10.0TB");
+        assert_eq!(format_size_cell(999_999.0, 0), "999999GB");
+        assert_eq!(format_size_cell(1024.0 * 1024.0, 0), "1024.0TB");
+        let largest = u64::MAX as f64 / (1024.0 * 1024.0 * 1024.0);
+        assert_eq!(format_size_cell(largest, 0), "16.0EB");
+        assert_eq!(format_size_cell(largest, 1), "16.0EB");
     }
 
     // -----------------------------------------------------------------------

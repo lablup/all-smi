@@ -25,3 +25,18 @@ pub mod prometheus;
 // (issue #187) and any future consumer can produce NDJSON frames without
 // duplicating the sanitization logic.
 pub use json::write_frame_json;
+
+/// Print the reader failures of a snapshot on stderr, for the formats that
+/// have no place for them.
+fn report_errors(errors: &[super::SnapshotError]) {
+    use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text};
+
+    for err in errors {
+        eprintln!(
+            "snapshot: {section} reader {kind}: {message}",
+            section = err.section,
+            kind = err.kind,
+            message = sanitize_text(&err.message, MAX_TEXT_BYTES)
+        );
+    }
+}

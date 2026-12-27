@@ -68,31 +68,3 @@ pub fn try_exec(cmd: &str, args: &[&str], timeout: Duration) -> Option<ExecOutpu
         Err(_) => None,
     }
 }
-
-/// Return `true` when `cmd` resolves to an existing executable on PATH or
-/// is an absolute/relative path that exists on disk. Bounded by a tiny
-/// internal timeout via the probe-command approach (`which cmd` /
-/// `where cmd`).
-pub fn which(cmd: &str) -> Option<String> {
-    // Absolute or relative paths: resolve directly, no spawn needed.
-    let p = std::path::Path::new(cmd);
-    if p.is_absolute() || p.components().count() > 1 {
-        return if p.exists() {
-            Some(cmd.to_string())
-        } else {
-            None
-        };
-    }
-
-    #[cfg(unix)]
-    let probe = ("which", cmd);
-    #[cfg(windows)]
-    let probe = ("where", cmd);
-
-    let out = try_exec(probe.0, &[probe.1], Duration::from_millis(500))?;
-    if out.success() {
-        out.stdout.lines().next().map(|l| l.trim().to_string())
-    } else {
-        None
-    }
-}

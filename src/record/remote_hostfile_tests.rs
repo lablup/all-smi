@@ -47,6 +47,7 @@ async fn hostfile_only_recording_scrapes_the_hostfile_hosts() {
     let output = dir.path().join("rec.ndjson");
 
     let opts = RecorderOptions {
+        default_output_dir: false,
         output: output.clone(),
         interval: Duration::from_millis(300),
         duration: Some(Duration::from_millis(700)),

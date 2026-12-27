@@ -20,6 +20,9 @@ use crate::device::common::warn_throttled;
 /// `-l` value used when the configured one is not acceptable.
 const DEFAULT_INTERVAL_SECS: u64 = 3;
 
+/// The `-l` values hl-smi is started with, in seconds.
+const INTERVAL_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=60;
+
 /// Shortest [`HlsmiConfig::silent_after`].
 const MIN_SILENT_AFTER: Duration = Duration::from_secs(300);
 
@@ -57,10 +60,14 @@ impl Default for HlsmiConfig {
 }
 
 impl HlsmiConfig {
-    /// Create a new configuration with the specified interval in seconds
+    /// Create a new configuration for a collection interval in seconds.
+    ///
+    /// hl-smi runs with the closest interval it is allowed to have. A longer
+    /// collection interval then reads values that are at most that old.
     pub fn with_interval_secs(interval_secs: u64) -> Self {
         Self {
-            interval_secs,
+            interval_secs: interval_secs
+                .clamp(*INTERVAL_RANGE_SECS.start(), *INTERVAL_RANGE_SECS.end()),
             ..Default::default()
         }
     }
@@ -78,7 +85,7 @@ impl HlsmiConfig {
     /// Validate and sanitize the configuration
     fn validate(&self) -> Result<(), String> {
         // Validate interval is reasonable
-        if self.interval_secs < 1 || self.interval_secs > 60 {
+        if !INTERVAL_RANGE_SECS.contains(&self.interval_secs) {
             return Err(format!(
                 "Invalid interval: {}s. Must be between 1s and 60s",
                 self.interval_secs
@@ -168,12 +175,21 @@ mod tests {
     }
 
     #[test]
+    fn an_interval_outside_the_range_is_clamped() {
+        for (interval, used) in [(0, "1"), (1, "1"), (60, "60"), (61, "60"), (u64::MAX, "60")] {
+            let config = HlsmiConfig::with_interval_secs(interval);
+            let args = config.get_hlsmi_args();
+            assert_eq!(args.last().map(String::as_str), Some(used), "{interval}");
+        }
+    }
+
+    #[test]
     fn staleness_follows_the_interval_hlsmi_runs_with() {
         let stale_after = |interval| HlsmiConfig::with_interval_secs(interval).stale_after();
         assert_eq!(stale_after(2), Duration::from_secs(15));
         assert_eq!(stale_after(10), Duration::from_secs(30));
-        // Rejected by `validate`, so hl-smi runs with `-l 3`.
-        assert_eq!(stale_after(3600), Duration::from_secs(15));
+        // Clamped, so hl-smi runs with `-l 60`.
+        assert_eq!(stale_after(3600), Duration::from_secs(180));
     }
 
     #[test]
@@ -181,7 +197,7 @@ mod tests {
         let silent_after = |interval| HlsmiConfig::with_interval_secs(interval).silent_after();
         assert_eq!(silent_after(2), Duration::from_secs(300));
         assert_eq!(silent_after(10), Duration::from_secs(400));
-        assert_eq!(silent_after(3600), Duration::from_secs(300));
+        assert_eq!(silent_after(3600), Duration::from_secs(2400));
     }
 
     #[test]

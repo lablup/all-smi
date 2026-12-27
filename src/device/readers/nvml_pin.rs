@@ -83,6 +83,17 @@ fn is_absolute_drive_path(path: &str) -> bool {
         && matches!(bytes[2], b'\\' | b'/')
 }
 
+/// The directory in `value`, a `ProgramFiles` environment value, without a
+/// trailing separator. `None` when it is not an [absolute drive
+/// path](is_absolute_drive_path).
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn program_files_dir(value: Option<&str>) -> Option<&str> {
+    value
+        .map(str::trim)
+        .filter(|dir| is_absolute_drive_path(dir))
+        .map(|dir| dir.trim_end_matches(['\\', '/']))
+}
+
 /// The places the Windows pin tries, given the `ProgramFiles` environment
 /// value: System32 first, then `<ProgramFiles>\NVIDIA Corporation\NVSMI`
 /// when `ProgramFiles` is set to an absolute path. Pure, so every platform
@@ -90,10 +101,7 @@ fn is_absolute_drive_path(path: &str) -> bool {
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn windows_dll_candidates(program_files: Option<&str>) -> Vec<DllCandidate> {
     let mut candidates = vec![DllCandidate::System32];
-    if let Some(dir) = program_files.map(str::trim)
-        && is_absolute_drive_path(dir)
-    {
-        let dir = dir.trim_end_matches(['\\', '/']);
+    if let Some(dir) = program_files_dir(program_files) {
         candidates.push(DllCandidate::Absolute(format!(
             "{dir}\\NVIDIA Corporation\\NVSMI\\{NVML_DLL}"
         )));

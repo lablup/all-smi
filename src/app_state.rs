@@ -28,6 +28,7 @@ use crate::ui::filter_dsl::Expr as FilterExpr;
 use crate::ui::notification::NotificationManager;
 use crate::ui::topology::TopologyViewMode;
 use crate::utils::RuntimeEnvironment;
+use crate::utils::units::compare_readings;
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -838,9 +839,7 @@ impl SortCriteria {
             }
             SortCriteria::Utilization => {
                 // Sort by utilization (descending), then by hostname and index
-                b.utilization
-                    .partial_cmp(&a.utilization)
-                    .unwrap_or(Ordering::Equal)
+                compare_readings(b.utilization, a.utilization)
                     .then_with(|| a.hostname.cmp(&b.hostname))
                     .then_with(|| {
                         let a_index = a
@@ -877,9 +876,7 @@ impl SortCriteria {
             }
             SortCriteria::Power => {
                 // Sort by power consumption (descending), then by hostname and index
-                b.power_consumption
-                    .partial_cmp(&a.power_consumption)
-                    .unwrap_or(Ordering::Equal)
+                compare_readings(b.power_consumption, a.power_consumption)
                     .then_with(|| a.hostname.cmp(&b.hostname))
                     .then_with(|| {
                         let a_index = a
@@ -956,20 +953,13 @@ impl SortCriteria {
                 .cmp(&b.memory_rss)
                 .then_with(|| a.pid.cmp(&b.pid)),
             SortCriteria::State => a.state.cmp(&b.state).then_with(|| a.pid.cmp(&b.pid)),
-            SortCriteria::CpuPercent => a
-                .cpu_percent
-                .partial_cmp(&b.cpu_percent)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.pid.cmp(&b.pid)),
-            SortCriteria::MemoryPercent => a
-                .memory_percent
-                .partial_cmp(&b.memory_percent)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.pid.cmp(&b.pid)),
-            SortCriteria::GpuPercent => a
-                .gpu_utilization
-                .partial_cmp(&b.gpu_utilization)
-                .unwrap_or(Ordering::Equal)
+            SortCriteria::CpuPercent => {
+                compare_readings(a.cpu_percent, b.cpu_percent).then_with(|| a.pid.cmp(&b.pid))
+            }
+            SortCriteria::MemoryPercent => {
+                compare_readings(a.memory_percent, b.memory_percent).then_with(|| a.pid.cmp(&b.pid))
+            }
+            SortCriteria::GpuPercent => compare_readings(a.gpu_utilization, b.gpu_utilization)
                 .then_with(|| a.pid.cmp(&b.pid)),
             SortCriteria::GpuMemoryUsage => a
                 .used_memory
@@ -1148,6 +1138,55 @@ mod tests {
             ppid: 1,
             threads: 1,
             uses_gpu: used_memory > 0,
+        }
+    }
+
+    #[test]
+    fn rows_without_a_reading_sort_last_when_descending() {
+        for (criteria, set) in [
+            (
+                SortCriteria::CpuPercent,
+                (|p, v| p.cpu_percent = v) as fn(&mut ProcessInfo, f64),
+            ),
+            (SortCriteria::MemoryPercent, |p, v| p.memory_percent = v),
+            (SortCriteria::GpuPercent, |p, v| p.gpu_utilization = v),
+        ] {
+            let mut rows: Vec<ProcessInfo> = [f64::NAN, 5.0, f64::NAN, 90.0, 0.0]
+                .into_iter()
+                .zip(1..)
+                .map(|(value, pid)| {
+                    let mut row = create_test_process(pid, 0);
+                    set(&mut row, value);
+                    row
+                })
+                .collect();
+            rows.sort_by(|a, b| criteria.sort_processes(a, b, SortDirection::Descending));
+            let pids: Vec<u32> = rows.iter().map(|p| p.pid).collect();
+            assert_eq!(pids, [4, 2, 5, 3, 1]);
+        }
+    }
+
+    #[test]
+    fn devices_without_a_reading_sort_last() {
+        for (criteria, set) in [
+            (
+                SortCriteria::Utilization,
+                (|g, v| g.utilization = v) as fn(&mut GpuInfo, f64),
+            ),
+            (SortCriteria::Power, |g, v| g.power_consumption = v),
+        ] {
+            let mut rows: Vec<GpuInfo> = [f64::NAN, -1.0, 90.0, 0.0]
+                .into_iter()
+                .zip(["nan", "absent", "busy", "idle"])
+                .map(|(value, host)| {
+                    let mut row = crate::view::render_snapshot::tests::test_gpu("u", "gpu", host);
+                    set(&mut row, value);
+                    row
+                })
+                .collect();
+            rows.sort_by(|a, b| criteria.sort_gpus(a, b));
+            let hosts: Vec<&str> = rows.iter().map(|g| g.hostname.as_str()).collect();
+            assert_eq!(hosts, ["busy", "idle", "absent", "nan"]);
         }
     }
 

@@ -87,14 +87,7 @@ pub fn render(snapshots: &[Snapshot]) -> Result<String> {
     let out = render_prometheus_exposition(&inputs);
 
     // Surface reader errors on stderr rather than polluting the exposition.
-    for err in &snap.errors {
-        eprintln!(
-            "snapshot: {section} reader {kind}: {message}",
-            section = err.section,
-            kind = err.kind,
-            message = err.message
-        );
-    }
+    super::report_errors(&snap.errors);
 
     Ok(out)
 }

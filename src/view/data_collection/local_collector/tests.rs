@@ -282,11 +282,7 @@ async fn collect_reference(collector: &LocalCollector) -> CollectionData {
 
     let all_processes = full_process_pass(collector, &gpu_pids);
     let mut all_processes = merge_gpu_processes(all_processes, gpu_processes);
-    all_processes.sort_by(|a, b| {
-        b.cpu_percent
-            .partial_cmp(&a.cpu_percent)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sort_by_cpu_usage(&mut all_processes);
     all_processes.truncate(MAX_DISPLAY_PROCESSES);
 
     let all_storage_info = LocalCollector::collect_storage_info(&collector.disk_cache);

@@ -308,6 +308,26 @@ fn modify_access_for_users_is_not_trusted() {
 }
 
 #[test]
+fn a_config_file_needs_a_trusted_directory_too() {
+    if !elevated("a_config_file_needs_a_trusted_directory_too") {
+        return;
+    }
+    assert!(process_is_elevated());
+    let tmp = tempfile::tempdir().unwrap();
+    let open_dir = dir_with(tmp.path().join("open"), LEGACY_DIR);
+    let good_file = file_with(open_dir.join("config.toml"), &log_file_sddl(None));
+    assert!(verify_config_file(&good_file).is_err());
+
+    let dir = tmp.path().join("secured");
+    ensure_secure_dir(&dir, DirRole::AppData, None).unwrap();
+    let good_file = file_with(dir.join("config.toml"), &log_file_sddl(None));
+    verify_config_file(&good_file).unwrap();
+    let open_file = file_with(dir.join("open.toml"), USERS_MODIFY);
+    let reason = verify_config_file(&open_file).unwrap_err();
+    assert!(reason.contains(USERS_SID), "{reason}");
+}
+
+#[test]
 fn service_start_creates_and_repairs_as_local_system_only() {
     if !elevated("service_start_creates_and_repairs_as_local_system_only") {
         return;
