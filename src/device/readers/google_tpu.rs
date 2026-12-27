@@ -41,7 +41,7 @@ use crate::device::GpuReader;
 #[cfg(target_os = "linux")]
 use crate::device::common::constants::google_tpu::is_libtpu_available;
 #[cfg(target_os = "linux")]
-use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
+use crate::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo, RetryGate};
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_grpc;
 #[cfg(target_os = "linux")]
@@ -49,8 +49,6 @@ use crate::device::readers::tpu_info_runner;
 #[cfg(target_os = "linux")]
 use crate::device::readers::tpu_sysfs;
 use crate::device::types::{GpuInfo, ProcessInfo};
-#[cfg(target_os = "linux")]
-use crate::utils::cached_probe::CachedProbe;
 #[cfg(target_os = "linux")]
 use crate::utils::get_hostname;
 #[cfg(target_os = "linux")]
@@ -63,7 +61,7 @@ use std::io;
 #[cfg(target_os = "linux")]
 use std::process::Output;
 #[cfg(target_os = "linux")]
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
@@ -236,28 +234,99 @@ struct TpuDeviceInfo {
 #[cfg(target_os = "linux")]
 const TPU_INFO_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long to wait before asking a `tpu-info` that timed out again. Each
-/// attempt can hold up a collection tick for [`TPU_INFO_TIMEOUT`].
+/// How long to wait before asking a `tpu-info` that timed out again.
 #[cfg(target_os = "linux")]
 const TPU_INFO_RETRY: Duration = Duration::from_secs(60);
 
-/// Ask `tpu-info -v` through `cache`. `Some` is final, also when the tool is
-/// missing or names no type. `None` means it timed out, and it is asked again
-/// after [`TPU_INFO_RETRY`].
+/// How long the first caller waits for the answer: [`TPU_INFO_TIMEOUT`] and
+/// the time it can take to clean up after it.
 #[cfg(target_os = "linux")]
-fn cached_accelerator_type(
-    cache: &Mutex<CachedProbe<Option<String>>>,
-    now: Instant,
-    run: impl FnOnce() -> io::Result<Output>,
-) -> Option<Option<String>> {
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cache.get_or_try(now, None, TPU_INFO_RETRY, || match run() {
-        Ok(output) if output.status.success() => Some(parse_accelerator_type_line(
-            &String::from_utf8_lossy(&output.stdout),
-        )),
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => None,
-        _ => Some(None),
-    })
+const FIRST_ANSWER_WAIT: Duration = Duration::from_secs(11);
+
+/// Asks `tpu-info -v` for the accelerator type on a thread of its own.
+///
+/// Only the first caller waits, because a one-shot command has no later
+/// collection that could use the answer. While a tool that timed out is asked
+/// again, collection goes on without it.
+#[cfg(target_os = "linux")]
+struct AcceleratorProbe {
+    state: Mutex<AcceleratorState>,
+    /// Signalled when a run has ended.
+    ended: Condvar,
+    /// Blocks for [`TPU_INFO_RETRY`] after a timeout.
+    retry: RetryGate,
+}
+
+#[cfg(target_os = "linux")]
+struct AcceleratorState {
+    /// `Some` is final, also when the tool is missing or names no type.
+    answer: Option<Option<String>>,
+    running: bool,
+    /// Some caller has done the one-time wait.
+    waited: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl AcceleratorProbe {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(AcceleratorState {
+                answer: None,
+                running: false,
+                waited: false,
+            }),
+            ended: Condvar::new(),
+            retry: RetryGate::new(),
+        }
+    }
+
+    /// The answer, or `None` while there is none.
+    fn get(
+        &'static self,
+        now: Instant,
+        run: impl FnOnce() -> io::Result<Output> + Send + 'static,
+    ) -> Option<Option<String>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.answer.is_some() {
+            return state.answer.clone();
+        }
+        if !state.running && !self.retry.is_blocked(now) {
+            state.running = true;
+            let spawned = std::thread::Builder::new()
+                .name("tpu-info-version".to_string())
+                .spawn(move || self.finish(run()));
+            if spawned.is_err() {
+                state.running = false;
+                self.retry.fail(now, TPU_INFO_RETRY);
+            }
+        }
+        if !state.waited {
+            state.waited = true;
+            state = self
+                .ended
+                .wait_timeout_while(state, FIRST_ANSWER_WAIT, |state| state.running)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        state.answer.clone()
+    }
+
+    fn finish(&self, result: io::Result<Output>) {
+        let answer = match result {
+            Ok(output) if output.status.success() => Some(parse_accelerator_type_line(
+                &String::from_utf8_lossy(&output.stdout),
+            )),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => None,
+            _ => Some(None),
+        };
+        if answer.is_none() {
+            self.retry.fail(Instant::now(), TPU_INFO_RETRY);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.answer = answer;
+        state.running = false;
+        self.ended.notify_all();
+    }
 }
 
 /// The type in `tpu-info -v` output, whose lines look like
@@ -693,9 +762,9 @@ impl GoogleTpuReader {
         use crate::utils::command::new_command;
         use crate::utils::command_timeout::run_prepared_with_timeout;
 
-        static CACHE: Mutex<CachedProbe<Option<String>>> = Mutex::new(CachedProbe::new());
+        static PROBE: AcceleratorProbe = AcceleratorProbe::new();
 
-        let answer = cached_accelerator_type(&CACHE, Instant::now(), || {
+        let answer = PROBE.get(Instant::now(), || {
             let mut cmd = new_command(TPU_INFO.require()?);
             cmd.arg("-v");
             run_prepared_with_timeout(cmd, "tpu-info", TPU_INFO_TIMEOUT)
@@ -1003,37 +1072,63 @@ mod tests {
         })
     }
 
+    fn probe() -> &'static AcceleratorProbe {
+        Box::leak(Box::new(AcceleratorProbe::new()))
+    }
+
+    const V6E: &str = "- tpu-info version: 0.8.0\n- accelerator type: v6e\n";
+
     #[test]
-    fn a_tpu_info_timeout_is_asked_again_after_the_retry_interval() {
-        let cache = Mutex::new(CachedProbe::new());
+    fn a_tpu_info_timeout_is_asked_again_without_waiting() {
+        let probe = probe();
+        // The first caller waits for the run and sees it time out.
         let t0 = Instant::now();
         let timed_out = || Err(io::Error::from(io::ErrorKind::TimedOut));
-        let answered = || exited(0, "- tpu-info version: 0.8.0\n- accelerator type: v6e\n");
-
-        assert_eq!(cached_accelerator_type(&cache, t0, timed_out), None);
+        assert_eq!(probe.get(t0, timed_out), None);
         let early = t0 + TPU_INFO_RETRY - Duration::from_secs(1);
-        assert_eq!(cached_accelerator_type(&cache, early, answered), None);
+        assert_eq!(probe.get(early, || unreachable!("backed off")), None);
 
-        let v6e = Some(Some("v6e".to_string()));
-        let later = t0 + TPU_INFO_RETRY;
-        assert_eq!(cached_accelerator_type(&cache, later, answered), v6e);
+        // Later ones are not held up by the next run, nor start a second one.
+        let later = Instant::now() + TPU_INFO_RETRY;
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let slow = move || {
+            let _ = answered.recv();
+            exited(0, V6E)
+        };
+        assert_eq!(probe.get(later, slow), None);
+        assert_eq!(probe.get(later, || unreachable!("already running")), None);
+
+        drop(answer);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while probe.state.lock().unwrap().running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         // An answer is kept.
         let much_later = later + TPU_INFO_RETRY * 10;
-        assert_eq!(cached_accelerator_type(&cache, much_later, timed_out), v6e);
+        assert_eq!(
+            probe.get(much_later, || unreachable!("answered")),
+            Some(Some("v6e".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_first_caller_gets_the_answer_of_a_slow_tpu_info() {
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(100));
+            exited(0, V6E)
+        };
+        assert_eq!(
+            probe().get(Instant::now(), slow),
+            Some(Some("v6e".to_string()))
+        );
     }
 
     #[test]
     fn a_missing_or_failing_tpu_info_is_final() {
+        let now = Instant::now();
         let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
-        let t0 = Instant::now();
-        let cache = Mutex::new(CachedProbe::new());
-        assert_eq!(cached_accelerator_type(&cache, t0, missing), Some(None));
-
-        let cache = Mutex::new(CachedProbe::new());
-        assert_eq!(
-            cached_accelerator_type(&cache, t0, || exited(1, "")),
-            Some(None)
-        );
+        assert_eq!(probe().get(now, missing), Some(None));
+        assert_eq!(probe().get(now, || exited(1, "")), Some(None));
     }
 
     #[test]

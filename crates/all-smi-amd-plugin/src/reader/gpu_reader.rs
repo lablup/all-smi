@@ -26,10 +26,12 @@ impl GpuReader for AmdGpuReader {
             let ext_info = match device.device_handle.device_info() {
                 Ok(info) => info,
                 Err(e) => {
-                    eprintln!(
-                        "Warning: Failed to get device info for AMD GPU {}: {e}",
-                        device.device_path.pci
-                    );
+                    warn_throttled("amd.device_info", || {
+                        format!(
+                            "Warning: Failed to get device info for AMD GPU {}: {e}",
+                            device.device_path.pci
+                        )
+                    });
                     continue; // Skip this GPU if we can't get device info
                 }
             };
@@ -49,10 +51,12 @@ impl GpuReader for AmdGpuReader {
                     Err(poisoned) => {
                         // Mutex was poisoned - recover by getting fresh memory info
                         // This prevents denial of service from panics in other threads
-                        eprintln!(
-                            "Warning: VramUsage mutex was poisoned for device {}, recovering...",
-                            device.device_path.pci
-                        );
+                        warn_throttled("amd.vram_poisoned", || {
+                            format!(
+                                "Warning: VramUsage mutex was poisoned for device {}, recovering...",
+                                device.device_path.pci
+                            )
+                        });
 
                         // Try to get fresh memory info from the device
                         match device.device_handle.memory_info() {
@@ -73,16 +77,20 @@ impl GpuReader for AmdGpuReader {
                                     }
                                     Err(_) => {
                                         // Recovery failed - skip this GPU
-                                        eprintln!(
-                                            "Critical: Failed to recover poisoned mutex for device {}, skipping",
-                                            device.device_path.pci
-                                        );
+                                        warn_throttled("amd.vram_recovery", || {
+                                            format!(
+                                                "Critical: Failed to recover poisoned mutex for device {}, skipping",
+                                                device.device_path.pci
+                                            )
+                                        });
                                         continue;
                                     }
                                 }
                             }
                             Err(e) => {
-                                eprintln!("Failed to get fresh memory info during recovery: {e}");
+                                warn_throttled("amd.memory_info", || {
+                                    format!("Failed to get fresh memory info during recovery: {e}")
+                                });
                                 continue; // Skip this GPU if we can't recover
                             }
                         }

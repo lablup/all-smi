@@ -157,7 +157,7 @@ static UNFINISHED_RUNS: Mutex<Vec<UnfinishedRun>> = Mutex::new(Vec::new());
 ///
 /// Callers running the same command at the same time can pass together, so the
 /// limit can be exceeded by the number of concurrent callers.
-fn check_unfinished_runs(label: &str) -> io::Result<()> {
+pub(crate) fn check_unfinished_runs(label: &str) -> io::Result<()> {
     let mut runs = UNFINISHED_RUNS.lock().unwrap_or_else(|e| e.into_inner());
     runs.retain_mut(|run| !run.is_over());
     if runs.iter().filter(|run| run.label == label).count() < MAX_UNFINISHED_RUNS {
@@ -177,6 +177,12 @@ fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>>
         .into_iter()
         .map(|drain| drain.finish(deadline.saturating_duration_since(Instant::now())))
         .unzip();
+    remember_unfinished(label, child, drains);
+    outputs
+}
+
+/// Count what a run left behind against `label` until it is gone.
+fn remember_unfinished(label: &str, child: Option<Child>, drains: Vec<Receiver<()>>) {
     let mut run = UnfinishedRun {
         label: label.to_string(),
         child,
@@ -189,7 +195,14 @@ fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>>
             .unwrap_or_else(|e| e.into_inner())
             .push(run);
     }
-    outputs
+}
+
+/// Stop a long-running child that leads its own process group and has not
+/// been reaped. Returns after [`REAP_GRACE`] at the latest; a child that is
+/// still there then is remembered, and [`check_unfinished_runs`] counts it.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_child(label: &str, child: Child) {
+    remember_unfinished(label, kill_tree_and_reap(child), Vec::new());
 }
 
 /// Kill a child that has not been reaped, with everything in its process
@@ -197,7 +210,7 @@ fn settle(label: &str, child: Option<Child>, drains: Vec<Drain>) -> Vec<Vec<u8>>
 ///
 /// The group is signalled first: once the child is reaped its PID, and with
 /// it the group ID, may belong to an unrelated process.
-fn kill_tree_and_reap(mut child: Child) -> Option<Child> {
+pub(crate) fn kill_tree_and_reap(mut child: Child) -> Option<Child> {
     #[cfg(unix)]
     if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: `killpg` takes plain integers. The child leads the group

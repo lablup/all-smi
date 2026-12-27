@@ -16,7 +16,13 @@ use std::sync::Mutex;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use std::time::{Duration, Instant};
+
 use super::parser::{GaudiMetricsData, parse_hlsmi_output};
+
+/// Shortest age at which data stops being reported as current. Same value as
+/// the `neuron-monitor` stream.
+pub(super) const MIN_STALE_AFTER: Duration = Duration::from_secs(15);
 
 /// The most recent complete hl-smi CSV section and its sequence number.
 ///
@@ -26,48 +32,91 @@ use super::parser::{GaudiMetricsData, parse_hlsmi_output};
 #[derive(Debug, Default)]
 struct LatestSnapshot {
     seq: u64,
-    section: Option<String>,
+    /// The section and when it arrived.
+    section: Option<(String, Instant)>,
 }
 
-/// The parse of the snapshot whose sequence number is `seq`.
+/// The last good parse, after looking at every snapshot up to `seq`.
 #[derive(Debug, Default)]
 struct ParsedSnapshot {
     seq: u64,
-    data: Option<GaudiMetricsData>,
+    /// The data and when the section it came from arrived. A later section
+    /// that does not parse leaves both alone, so the data still ages out.
+    data: Option<(GaudiMetricsData, Instant)>,
 }
 
 /// Latest-slot store for hl-smi output.
 ///
 /// The reader thread pushes complete sections; `get_latest_data` parses a
 /// section only once, however many collection ticks read it (issue #501).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MetricsStore {
     latest: Mutex<LatestSnapshot>,
     parsed: Mutex<ParsedSnapshot>,
+    /// Data older than this is reported as missing.
+    stale_after: Duration,
     /// Number of `parse_hlsmi_output` calls, for the reparse tests.
     #[cfg(test)]
     parse_count: AtomicUsize,
 }
 
 impl MetricsStore {
-    /// Create an empty store.
+    /// Create an empty store with the shortest staleness limit.
+    #[cfg(test)]
     pub fn new() -> Self {
-        Self::default()
+        Self::with_stale_after(MIN_STALE_AFTER)
+    }
+
+    /// Create an empty store that reports data older than `stale_after` as
+    /// missing.
+    pub fn with_stale_after(stale_after: Duration) -> Self {
+        Self {
+            latest: Mutex::default(),
+            parsed: Mutex::default(),
+            stale_after,
+            #[cfg(test)]
+            parse_count: AtomicUsize::new(0),
+        }
+    }
+
+    pub(super) fn stale_after(&self) -> Duration {
+        self.stale_after
     }
 
     /// Replace the latest snapshot with a newly completed section.
     pub fn push_section(&self, section: String) {
+        self.push_section_at(section, Instant::now());
+    }
+
+    /// [`Self::push_section`] for a section that arrived at `now`.
+    pub(super) fn push_section_at(&self, section: String, now: Instant) {
         let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
         latest.seq = latest.seq.wrapping_add(1);
-        latest.section = Some(section);
+        latest.section = Some((section, now));
+    }
+
+    /// When the latest section arrived; `None` when there has been none since
+    /// the store was created or cleared.
+    pub(super) fn last_push(&self) -> Option<Instant> {
+        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        latest.section.as_ref().map(|(_, at)| *at)
     }
 
     /// Parse of the latest snapshot.
     ///
     /// A snapshot that was already parsed returns the cached result without
     /// cloning or reparsing it. When the newest section does not parse, the
-    /// last good result is returned instead, as before.
+    /// last good result is returned instead, until it is stale.
     pub fn get_latest_data(&self) -> Result<GaudiMetricsData, Box<dyn std::error::Error>> {
+        self.get_latest_data_at(Instant::now())
+    }
+
+    /// [`Self::get_latest_data`] as seen at `now`. Stale data is an error but
+    /// is kept, and a newer section replaces it.
+    pub(super) fn get_latest_data_at(
+        &self,
+        now: Instant,
+    ) -> Result<GaudiMetricsData, Box<dyn std::error::Error>> {
         // Lock order: `parsed` then `latest`. The reader thread only takes
         // `latest`, so this cannot deadlock.
         let mut parsed = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
@@ -79,11 +128,11 @@ impl MetricsStore {
         if let Some((seq, section)) = fresh {
             parsed.seq = seq;
             match section {
-                Some(section) => {
+                Some((section, received)) => {
                     #[cfg(test)]
                     self.parse_count.fetch_add(1, Ordering::Relaxed);
                     if let Ok(data) = parse_hlsmi_output(&section) {
-                        parsed.data = Some(data);
+                        parsed.data = Some((data, received));
                     }
                 }
                 // `clear` emptied the slot: forget the old parse too.
@@ -91,10 +140,13 @@ impl MetricsStore {
             }
         }
 
-        parsed
-            .data
-            .clone()
-            .ok_or_else(|| "No hl-smi data available".into())
+        match &parsed.data {
+            None => Err("No hl-smi data available".into()),
+            Some((_, received)) if now.saturating_duration_since(*received) > self.stale_after => {
+                Err("hl-smi data is stale".into())
+            }
+            Some((data, _)) => Ok(data.clone()),
+        }
     }
 
     /// Clear all stored data
@@ -172,7 +224,39 @@ mod tests {
         store.push_section(section("UUID-A"));
         assert!(store.get_latest_data().is_ok());
         store.clear();
-        assert!(store.get_latest_data().is_err());
+        let error = store.get_latest_data().unwrap_err();
+        assert_eq!(error.to_string(), "No hl-smi data available");
+        assert_eq!(store.last_push(), None);
+    }
+
+    #[test]
+    fn data_goes_stale_and_a_newer_push_brings_it_back() {
+        let stale_after = Duration::from_secs(20);
+        let store = MetricsStore::with_stale_after(stale_after);
+        let t0 = Instant::now();
+        store.push_section_at(section("UUID-A"), t0);
+        assert!(store.get_latest_data_at(t0 + stale_after).is_ok());
+
+        let late = t0 + stale_after + Duration::from_secs(1);
+        let error = store.get_latest_data_at(late).unwrap_err();
+        assert_eq!(error.to_string(), "hl-smi data is stale");
+        assert_eq!(store.last_push(), Some(t0));
+
+        store.push_section_at(section("UUID-B"), late);
+        let data = store.get_latest_data_at(late).unwrap();
+        assert_eq!(data.devices[0].uuid, "UUID-B");
+    }
+
+    #[test]
+    fn unparsable_sections_do_not_keep_old_data_alive() {
+        let store = MetricsStore::new();
+        let t0 = Instant::now();
+        store.push_section_at(section("UUID-A"), t0);
+        assert!(store.get_latest_data_at(t0).is_ok());
+
+        let late = t0 + MIN_STALE_AFTER + Duration::from_secs(1);
+        store.push_section_at(section("UUID-B").replacen('0', "x", 1), late);
+        assert!(store.get_latest_data_at(late).is_err());
     }
 
     #[test]

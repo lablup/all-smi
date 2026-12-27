@@ -12,6 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::time::Duration;
+
+use super::store::MIN_STALE_AFTER;
+use crate::device::common::warn_throttled;
+
+/// `-l` value used when the configured one is not acceptable.
+const DEFAULT_INTERVAL_SECS: u64 = 3;
+
 /// Configuration for the hl-smi monitoring system
 #[derive(Debug, Clone)]
 pub struct HlsmiConfig {
@@ -26,7 +34,7 @@ pub struct HlsmiConfig {
 impl Default for HlsmiConfig {
     fn default() -> Self {
         Self {
-            interval_secs: 3, // Default 3 seconds
+            interval_secs: DEFAULT_INTERVAL_SECS,
             monitor_interval_secs: 5,
             query_fields: vec![
                 "index".to_string(),
@@ -86,11 +94,23 @@ impl HlsmiConfig {
         Ok(())
     }
 
+    /// How old hl-smi data may get before it is reported as missing: three
+    /// of the intervals hl-smi is started with, but not under 15 s.
+    pub fn stale_after(&self) -> Duration {
+        let interval_secs = match self.validate() {
+            Ok(()) => self.interval_secs,
+            Err(_) => DEFAULT_INTERVAL_SECS,
+        };
+        Duration::from_secs(3 * interval_secs).max(MIN_STALE_AFTER)
+    }
+
     /// Get the command-line arguments for hl-smi
     pub fn get_hlsmi_args(&self) -> Vec<String> {
         // Validate configuration before generating arguments
         if let Err(e) = self.validate() {
-            eprintln!("hl-smi config validation failed: {e}");
+            warn_throttled("hlsmi.config", || {
+                format!("hl-smi config validation failed: {e}")
+            });
             // Return safe defaults
             return vec![
                 "-Q".to_string(),
@@ -98,7 +118,7 @@ impl HlsmiConfig {
                 "--format".to_string(),
                 "csv,noheader".to_string(),
                 "-l".to_string(),
-                "3".to_string(),
+                DEFAULT_INTERVAL_SECS.to_string(),
             ];
         }
 
@@ -111,12 +131,6 @@ impl HlsmiConfig {
             self.interval_secs.to_string(),
         ]
     }
-}
-
-/// Command types for the reader thread
-#[derive(Debug)]
-pub enum ReaderCommand {
-    Shutdown,
 }
 
 #[cfg(test)]
@@ -135,6 +149,15 @@ mod tests {
     fn test_config_with_interval() {
         let config = HlsmiConfig::with_interval_secs(5);
         assert_eq!(config.interval_secs, 5);
+    }
+
+    #[test]
+    fn staleness_follows_the_interval_hlsmi_runs_with() {
+        let stale_after = |interval| HlsmiConfig::with_interval_secs(interval).stale_after();
+        assert_eq!(stale_after(2), Duration::from_secs(15));
+        assert_eq!(stale_after(10), Duration::from_secs(30));
+        // Rejected by `validate`, so hl-smi runs with `-l 3`.
+        assert_eq!(stale_after(3600), Duration::from_secs(15));
     }
 
     #[test]

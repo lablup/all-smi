@@ -9,6 +9,14 @@
 - Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
 - `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
 - A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Fixed Intel Gaudi devices never appearing, with memory growing for as long as all-smi ran, when the first device index `hl-smi` prints is not 0 (#562).
+- Intel Gaudi and Google TPU values are no longer exported forever after `hl-smi` or `tpu-info` stopped answering. Gaudi devices disappear after 15 seconds (or three collection intervals, if longer) without new data, and `tpu-info` values after 90 seconds. Both return without a restart (#562).
+- `hl-smi` is now started again when an earlier start failed, when it is installed after all-smi started, and when it runs without reporting devices. Repeated failures are retried after 5 seconds, doubling to 5 minutes (#562).
+- A failing `furiosa-smi`, `rbln-stat`, or `neuron-ls` is now retried after 5 seconds, doubling to 5 minutes, instead of costing a timeout on every collection (#562).
+- Fixed Furiosa RNGD devices staying hidden until restart after the first `furiosa-smi` call failed (#562).
+- A hanging `tpu-info` no longer delays every collection for 10 seconds about once a minute (#562).
+- Repeated reader warnings are printed at most once per 5 minutes each, with a count of the ones left out (#562).
+- Exiting no longer hangs on an `hl-smi` that is stuck in the driver (#562).
 - Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
 - EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).

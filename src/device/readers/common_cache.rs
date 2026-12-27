@@ -151,9 +151,20 @@ impl<T> CoalescedSlot<T> {
     }
 }
 
+/// First delay after a failed run of a per-tick vendor CLI. Shorter than the
+/// 30 s of the `nvidia-smi` fallback: these tools are the only source for
+/// their device, and one transient failure should not hide it for that long.
+pub const CLI_INITIAL_BACKOFF: Duration = Duration::from_secs(5);
+/// Ceiling [`CLI_INITIAL_BACKOFF`] doubles up to.
+pub const CLI_MAX_BACKOFF: Duration = Duration::from_secs(300);
+
 #[derive(Debug)]
 pub struct RetryGate {
     state: Mutex<RetryState>,
+    /// A clock a test has frozen; [`Self::run_cli`] reads it instead of
+    /// `Instant::now`.
+    #[cfg(test)]
+    test_now: Mutex<Option<Instant>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -161,6 +172,18 @@ struct RetryState {
     retry_at: Option<Instant>,
     /// Delay the next [`RetryGate::fail_with_backoff`] will apply.
     next_backoff: Option<Duration>,
+    /// Outcomes recorded so far, so [`RetryGate::run`] can tell whether
+    /// another caller recorded one while it was running.
+    outcomes: u64,
+}
+
+impl RetryState {
+    fn back_off(&mut self, now: Instant, initial: Duration, max: Duration) {
+        let delay = self.next_backoff.unwrap_or(initial).min(max);
+        self.retry_at = now.checked_add(delay);
+        self.next_backoff = Some(delay.saturating_mul(2).min(max));
+        self.outcomes = self.outcomes.wrapping_add(1);
+    }
 }
 
 impl Default for RetryGate {
@@ -175,7 +198,10 @@ impl RetryGate {
             state: Mutex::new(RetryState {
                 retry_at: None,
                 next_backoff: None,
+                outcomes: 0,
             }),
+            #[cfg(test)]
+            test_now: Mutex::new(None),
         }
     }
 
@@ -196,10 +222,59 @@ impl RetryGate {
     /// Record a failure with a delay that starts at `initial` and doubles on
     /// each consecutive failure up to `max`. [`Self::clear`] resets it.
     pub fn fail_with_backoff(&self, now: Instant, initial: Duration, max: Duration) {
-        let mut state = self.lock();
-        let delay = state.next_backoff.unwrap_or(initial).min(max);
-        state.retry_at = now.checked_add(delay);
-        state.next_backoff = Some(delay.saturating_mul(2).min(max));
+        self.lock().back_off(now, initial, max);
+    }
+
+    /// Run `op` unless blocked at `now`. `None` starts or lengthens the
+    /// back-off; `Some` clears it. An `op` whose work succeeded without
+    /// finding anything must therefore return `Some` of an empty value.
+    ///
+    /// No lock is held while `op` runs, so callers that arrive together all
+    /// run it. When they fail together the back-off is lengthened once, not
+    /// once per caller.
+    pub fn run<T>(
+        &self,
+        now: Instant,
+        initial: Duration,
+        max: Duration,
+        op: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        let outcomes_before = {
+            let state = self.lock();
+            if state.retry_at.is_some_and(|deadline| now < deadline) {
+                return None;
+            }
+            state.outcomes
+        };
+        let value = op();
+        if value.is_some() {
+            self.clear();
+        } else {
+            let mut state = self.lock();
+            if state.outcomes == outcomes_before {
+                state.back_off(now, initial, max);
+            }
+        }
+        value
+    }
+
+    /// [`Self::run`] with the schedule of the per-tick vendor CLIs.
+    pub fn run_cli<T>(&self, op: impl FnOnce() -> Option<T>) -> Option<T> {
+        #[cfg(not(test))]
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = self
+            .test_now
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(Instant::now);
+        self.run(now, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, op)
+    }
+
+    /// Freeze the clock [`Self::run_cli`] sees at `now`.
+    #[cfg(test)]
+    pub(crate) fn set_test_now(&self, now: Instant) {
+        *self.test_now.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
     }
 
     /// Record a success: unblock and forget the accumulated back-off.
@@ -207,6 +282,7 @@ impl RetryGate {
         let mut state = self.lock();
         state.retry_at = None;
         state.next_backoff = None;
+        state.outcomes = state.outcomes.wrapping_add(1);
     }
 }
 
@@ -509,6 +585,66 @@ mod tests {
         gate.clear();
         gate.fail_with_backoff(t0, initial, max);
         assert!(!gate.is_blocked(t0 + Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn retry_gate_run_skips_the_operation_and_doubles_the_delay() {
+        let gate = RetryGate::new();
+        let calls = std::cell::Cell::new(0);
+        let run = |now, answer: Option<u32>| {
+            gate.run(now, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, || {
+                calls.set(calls.get() + 1);
+                answer
+            })
+        };
+        let mut now = Instant::now();
+        for (failures, delay) in [5, 10, 20, 40, 80, 160, 300, 300].into_iter().enumerate() {
+            assert_eq!(run(now, None), None);
+            assert_eq!(calls.get(), failures + 1);
+            // Blocked until the deadline: the operation is not called.
+            assert_eq!(run(now + Duration::from_secs(delay - 1), Some(1)), None);
+            assert_eq!(calls.get(), failures + 1);
+            now += Duration::from_secs(delay);
+        }
+
+        // A success resets the schedule, also when it found nothing.
+        assert_eq!(run(now, Some(0)), Some(0));
+        assert_eq!(run(now, None), None);
+        assert!(!gate.is_blocked(now + CLI_INITIAL_BACKOFF));
+    }
+
+    #[test]
+    fn retry_gate_counts_callers_that_fail_together_once() {
+        let gate = RetryGate::new();
+        let t0 = Instant::now();
+        let fail =
+            |op: &dyn Fn() -> Option<()>| gate.run(t0, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, op);
+        // Three callers inside one another are three that overlap in time.
+        fail(&|| fail(&|| fail(&|| None)));
+        assert!(gate.is_blocked(t0));
+        assert!(!gate.is_blocked(t0 + CLI_INITIAL_BACKOFF));
+
+        // The next failure is the second one, not the fourth.
+        let t1 = t0 + CLI_INITIAL_BACKOFF;
+        gate.run(t1, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, || None::<()>);
+        assert!(!gate.is_blocked(t1 + CLI_INITIAL_BACKOFF * 2));
+
+        // A caller that fails while another succeeds does not hide the tool.
+        let t2 = t1 + CLI_INITIAL_BACKOFF * 2;
+        gate.run(t2, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, || {
+            gate.run(t2, CLI_INITIAL_BACKOFF, CLI_MAX_BACKOFF, || Some(()));
+            None::<()>
+        });
+        assert!(!gate.is_blocked(t2));
+    }
+
+    #[test]
+    fn retry_gate_does_not_hold_its_lock_while_running() {
+        let gate = RetryGate::new();
+        gate.run_cli(|| {
+            assert!(gate.state.try_lock().is_ok());
+            Some(())
+        });
     }
 
     #[test]

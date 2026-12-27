@@ -99,6 +99,18 @@ all-smi shares one NVML handle for the whole process and keeps `libnvidia-ml` lo
 
 After you fix the cause, expect NVML data to return within 5 minutes without restarting all-smi. Restarting the process retries at once. `all-smi doctor` (`nvidia.nvml.loadable`) shows the underlying NVML error and a fix hint.
 
+## NPU rows disappear or come back late
+
+all-smi stops showing a device when the vendor tool behind it stops answering, and tries the tool again on its own. No restart is needed after you fix the cause.
+
+| Tool | Devices or values disappear | Tried again |
+|---|---|---|
+| `hl-smi` | at the latest 15 seconds or three collection intervals after the last output, whichever is longer | 5 seconds after a failure, doubling to 5 minutes |
+| `furiosa-smi`, `rbln-stat`, `neuron-ls` | on the first failed run | 5 seconds after a failure, doubling to 5 minutes |
+| `tpu-info` | 90 seconds after the last successful run (values only, the device row stays) | every 30 seconds |
+
+A tool that was not installed is looked for again after 60 seconds at the earliest, on top of these delays. Repeated warnings are printed once per 5 minutes, ending in `(N similar messages suppressed)`.
+
 ## Wrong or missing CPU temperature on Linux
 
 all-smi picks the CPU temperature file once per process, at the first sample, and then reads only that file. The first readable candidate in this order wins:

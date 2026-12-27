@@ -53,9 +53,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::device::GpuReader;
-use crate::device::common::execute_command_default;
+use crate::device::common::{execute_command_default, warn_throttled};
 use crate::device::readers::common_cache::{
-    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, MAX_DEVICES,
+    COALESCE_WINDOW, CoalescedSlot, DetailBuilder, MAX_DEVICES, RetryGate,
 };
 use crate::device::types::{GPU_METRIC_UNAVAILABLE, GpuInfo, ProcessInfo};
 use crate::utils::get_hostname;
@@ -238,13 +238,15 @@ struct StaticSysfs {
     core_arch_types: Vec<Option<String>>,
 }
 
-/// Runs `neuron-ls --json-output` and returns its stdout, or `None` when no
-/// device is visible.
+/// Runs `neuron-ls --json-output` and returns its stdout, or `None` when the
+/// run failed.
 type LsRunner = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 pub struct NeuronReader {
     /// Runs `neuron-ls`; replaced by a counting fake in tests.
     ls_runner: LsRunner,
+    /// Holds `neuron-ls` back after a failed run.
+    ls_gate: RetryGate,
     /// This tick's parsed `neuron-ls` inventory. `get_gpu_info` and
     /// `get_process_info` read the same output, so whichever runs second
     /// within the window reuses the first one's.
@@ -274,6 +276,7 @@ impl NeuronReader {
     pub fn new() -> Self {
         Self {
             ls_runner: Box::new(run_neuron_ls),
+            ls_gate: RetryGate::new(),
             ls_devices: CoalescedSlot::new(),
             sysfs_root: PathBuf::from(SYSFS_NEURON_ROOT),
             driver_version_path: PathBuf::from(SYSFS_DRIVER_VERSION),
@@ -289,6 +292,7 @@ impl NeuronReader {
     fn new_with_roots(ls_runner: LsRunner, sysfs_root: &Path, driver_version_path: &Path) -> Self {
         Self {
             ls_runner,
+            ls_gate: RetryGate::new(),
             ls_devices: CoalescedSlot::new(),
             sysfs_root: sysfs_root.to_path_buf(),
             driver_version_path: driver_version_path.to_path_buf(),
@@ -299,10 +303,12 @@ impl NeuronReader {
     }
 
     /// This tick's `neuron-ls` inventory, shared by both entry points. A
-    /// failed run is not cached.
+    /// failed run is not cached, and backs the tool off.
     fn devices(&self) -> Option<Arc<Vec<NeuronLsDevice>>> {
         self.ls_devices.get_or_fetch(COALESCE_WINDOW, || {
-            (self.ls_runner)().map(|stdout| parse_neuron_ls_devices(&stdout))
+            self.ls_gate
+                .run_cli(&self.ls_runner)
+                .map(|stdout| parse_neuron_ls_devices(&stdout))
         })
     }
 
@@ -410,8 +416,8 @@ struct MonitorSnapshot {
     hardware: Option<MonitorHardwareInfo>,
 }
 
-/// Run `neuron-ls --json-output` and return its stdout, or `None` when
-/// no device is visible.
+/// Run `neuron-ls --json-output` and return its stdout, or `None` when the
+/// run failed. An empty answer with status 0 is a success without devices.
 ///
 /// Measured failure modes on real hardware:
 /// * device absent — exit 1, stdout empty and clean, one logfmt line on
@@ -421,7 +427,7 @@ struct MonitorSnapshot {
 /// * tools not installed / not on `PATH` — exit 127.
 fn run_neuron_ls() -> Option<String> {
     let output = execute_command_default(NEURON_LS_BIN, &["--json-output"]).ok()?;
-    if output.status != 0 || output.stdout.trim().is_empty() {
+    if output.status != 0 {
         return None;
     }
     Some(output.stdout)
@@ -440,7 +446,9 @@ fn parse_neuron_ls_devices(stdout: &str) -> Vec<NeuronLsDevice> {
     let values = match serde_json::from_str::<Vec<Value>>(trimmed) {
         Ok(values) => values,
         Err(error) => {
-            eprintln!("Failed to parse neuron-ls JSON output: {error}");
+            warn_throttled("neuron.ls_json", || {
+                format!("Failed to parse neuron-ls JSON output: {error}")
+            });
             return Vec::new();
         }
     };
@@ -450,7 +458,9 @@ fn parse_neuron_ls_devices(stdout: &str) -> Vec<NeuronLsDevice> {
         .filter_map(|value| match serde_json::from_value(value) {
             Ok(device) => Some(device),
             Err(error) => {
-                eprintln!("Skipping malformed neuron-ls device: {error}");
+                warn_throttled("neuron.ls_device", || {
+                    format!("Skipping malformed neuron-ls device: {error}")
+                });
                 None
             }
         })
