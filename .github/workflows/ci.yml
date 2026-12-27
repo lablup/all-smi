@@ -31,6 +31,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -38,7 +43,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -193,6 +198,10 @@ jobs:
       # issue #364.
       - name: Run tests
         run: cargo test --verbose
+
+      # The mock server is behind a feature, so the step above skips it.
+      - name: Test the mock server
+        run: cargo test --locked --features mock --bin all-smi-mock-server
 
       - name: Check formatting
         run: cargo fmt --check
@@ -384,6 +393,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -391,7 +405,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -850,6 +864,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: osx-aarch_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       # Its own key: `launchd-service` saves the same paths under the plain
       # `-cargo-` key, and only the first job to finish gets to save it.
       - name: Cache cargo
@@ -859,7 +878,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-unit-tests-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-unit-tests-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-unit-tests-
             ${{ runner.os }}-cargo-
@@ -911,6 +930,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: osx-aarch_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -918,7 +942,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -1175,6 +1199,11 @@ jobs:
           version: ${{ env.PROTOC_VERSION }}
           platform: linux-x86_64
 
+      - name: Install Rust toolchain
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
+
       - name: Cache cargo
         uses: actions/cache@v6
         with:
@@ -1182,7 +1211,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -1284,9 +1313,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+        # Reads rust-toolchain.toml. The first command fails only when the
+        # pinned toolchain is not installed yet.
+        run: rustup show active-toolchain || rustup toolchain install
 
       - name: Setup clang
         uses: ./.github/actions/setup-clang-windows-arm64
@@ -1298,7 +1327,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-arm64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-arm64-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-arm64-cargo-
 
