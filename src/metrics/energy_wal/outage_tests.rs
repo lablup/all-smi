@@ -26,11 +26,14 @@ use tokio::sync::RwLock;
 
 use super::faults::{self, Fault};
 use super::{
-    Cycle, LATE_DELTAS, MAX_REPLAY_RECORDS, RECORD_LEN, WAL_MAX_BYTES, WalReplayIndex, WalSession,
-    WalWriter, flush_cycle, replace_wal, replay_at_startup, replay_from_path, spawn_wal_flush_task,
+    Cycle, EVICTION_CLOCK_AHEAD, LATE_DELTAS, MAX_REPLAY_RECORDS, RECORD_LEN, WAL_MAX_BYTES,
+    WalReplayIndex, WalSession, WalWriter, flush_cycle, replace_wal, replay_at_startup,
+    replay_from_path, spawn_wal_flush_task,
 };
 use crate::app_state::AppState;
-use crate::metrics::energy::{EnergyKey, PowerIntegrator};
+use crate::metrics::energy::{
+    EVICT_PRESSURE, EnergyKey, IDLE_EVICT_AFTER, MAX_DEVICES, PowerIntegrator,
+};
 
 const TICK: Duration = Duration::from_millis(20);
 /// Far above anything these tests wait for, so only a hang reaches it.
@@ -923,4 +926,190 @@ mod held_file {
         assert_eq!(replayed(&path, &key()), 2_000.0);
         assert_eq!(replayed(&path, &earlier_key()), 5_000.0);
     }
+}
+
+/// Move the eviction clock ahead, so that [`key`] is idle, and fill the
+/// integrator up to the pressure threshold with devices that are not.
+async fn make_the_device_idle_under_pressure(meter: &Meter) {
+    EVICTION_CLOCK_AHEAD.set(IDLE_EVICT_AFTER * 2);
+    let fresh = meter.origin + IDLE_EVICT_AFTER * 2;
+    let mut state = meter.state.write().await;
+    for i in 1..EVICT_PRESSURE {
+        let filler = EnergyKey::gpu("test-host", format!("uuid-filler-{i}"));
+        state
+            .energy
+            .integrator_mut()
+            .record_sample(filler, fresh, 100.0);
+    }
+}
+
+async fn is_tracked(meter: &Meter) -> bool {
+    let state = meter.state.read().await;
+    state.energy.integrator().has_samples(&key())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_evicted_device_keeps_its_total_across_compaction_and_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    make_compaction_due(&path);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    meter.add_1000_joules(1).await;
+    make_the_device_idle_under_pressure(&meter).await;
+    let mut session = open_session(&path);
+
+    meter.flush(&mut session, &path).await;
+    assert!(!is_tracked(&meter).await, "the idle device is evicted");
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+
+    // A later compaction carries the total as well.
+    drop(session);
+    make_compaction_due(&path);
+    let mut session = open_session(&path);
+    meter.flush(&mut session, &path).await;
+    assert!(is_compacted(&path));
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+
+    // The device returns to this process, through the API mode feeder's
+    // sequence, and continues from its total.
+    {
+        let mut state = meter.state.write().await;
+        let state = &mut *state;
+        let integrator = state.energy.integrator_mut();
+        let back = meter.origin + IDLE_EVICT_AFTER * 3;
+        state.energy_wal_replay.seed_if_matches(&key(), integrator);
+        integrator.record_sample(key(), back, 100.0);
+        assert_eq!(integrator.lifetime_joules(&key()), 1_000.0);
+        integrator.record_sample(key(), back + Duration::from_secs(10), 100.0);
+    }
+    assert_eq!(meter.integrated().await, 2_000.0);
+    meter.flush(&mut session, &path).await;
+    assert_eq!(replayed(&path, &key()), 2_000.0, "counted once");
+
+    // A restarted process finds the same total.
+    let mut restarted = PowerIntegrator::default();
+    let mut index = replay_from_path(&path, &mut restarted).unwrap();
+    assert_eq!(index.seed_if_matches(&key(), &mut restarted), 2_000.0);
+}
+
+/// A crash right after the eviction, before any compaction.
+#[tokio::test(flavor = "current_thread")]
+async fn an_evicted_total_is_in_the_file_before_the_next_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let meter = Meter::new(replay_at_startup(path.clone()).await).await;
+    meter.add_1000_joules(1).await;
+    make_the_device_idle_under_pressure(&meter).await;
+    let mut session = open_session(&path);
+
+    meter.flush(&mut session, &path).await;
+    assert!(!is_tracked(&meter).await);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_write_evicts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let meter = Meter::new(WalReplayIndex::default()).await;
+    let mut session = open_session(&path);
+    meter.add_1000_joules(1).await;
+    make_the_device_idle_under_pressure(&meter).await;
+
+    for fault in [Fault::Write, Fault::Sync] {
+        faults::inject(&path, fault, 1);
+        meter.flush(&mut session, &path).await;
+        assert_eq!(faults::remaining(&path, fault), 0);
+        assert!(is_tracked(&meter).await, "{fault:?}");
+    }
+
+    meter.flush(&mut session, &path).await;
+    assert!(!is_tracked(&meter).await);
+    assert_eq!(replayed(&path, &key()), 1_000.0);
+}
+
+#[test]
+fn the_device_cap_is_logged_once_until_there_is_room() {
+    let log = Log::capture();
+    let warning = ["WARN", "energy: tracking 10000 devices, the maximum"];
+    let mut integ = PowerIntegrator::default();
+    let origin = Instant::now();
+    let fill = |integ: &mut PowerIntegrator, name: &str, at: Instant| {
+        for i in 0..MAX_DEVICES + 100 {
+            integ.record_sample(EnergyKey::gpu("host", format!("{name}-{i}")), at, 100.0);
+        }
+    };
+    fill(&mut integ, "first", origin);
+    assert_eq!(log.count(&warning), 1);
+
+    let later = origin + IDLE_EVICT_AFTER;
+    integ.evict_idle(later, false, |_, _| true);
+    fill(&mut integ, "second", later);
+    assert_eq!(log.count(&warning), 2, "a new episode is logged again");
+}
+
+/// Two servers on one WAL: the second starts from the recorded totals and
+/// does not write.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_second_server_replays_the_wal_but_does_not_persist() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    append_earlier(&path, 500.0);
+    let log = Log::capture();
+    let recorded = |startup: &super::WalStartup| {
+        let key = earlier_key();
+        startup.replay.lookup(key.host_hash(), key.device_hash())
+    };
+
+    let first = super::start(&path).await;
+    assert!(first.persist);
+    assert_eq!(recorded(&first), Some(500.0));
+
+    let second = super::start(&path).await;
+    assert!(!second.persist);
+    assert_eq!(recorded(&second), Some(500.0));
+    let shown = path.display().to_string();
+    assert_eq!(log.count(&["WARN", "another all-smi is using", &shown]), 1);
+
+    drop(first);
+    assert!(super::start(&path).await.persist);
+}
+
+/// More totals than the replay index holds: the ones it had to skip are not
+/// deleted from the file by a compaction.
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_with_too_many_devices_is_not_compacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = wal_in(&dir);
+    let mut writer = WalWriter::open(&path).unwrap();
+    for i in 1..=MAX_DEVICES as u64 {
+        writer.write_record(i, i, 1.0).unwrap();
+    }
+    writer.flush_and_fsync().unwrap();
+    drop(writer);
+    append_earlier(&path, 500.0);
+    make_compaction_due(&path);
+
+    let log = Log::capture();
+    // Not `replay_at_startup`, which logs on another thread.
+    let replay = replay_from_path(&path, &mut PowerIntegrator::default()).unwrap();
+    assert_eq!(replay.len(), MAX_DEVICES);
+    assert_eq!(log.count(&["WARN", "totals of more than 10000 devices"]), 1);
+    let meter = Meter::new(replay).await;
+    let mut session = open_session(&path);
+    meter.add_1000_joules(1).await;
+    meter.flush(&mut session, &path).await;
+
+    assert!(len(&path) > WAL_MAX_BYTES);
+    let earlier = earlier_key().device_hash().to_le_bytes();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(
+        bytes
+            .as_chunks::<RECORD_LEN>()
+            .0
+            .iter()
+            .any(|record| record[8..16] == earlier)
+    );
 }

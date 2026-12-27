@@ -142,15 +142,23 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     //
     // Path resolution flows through `resolve_wal_path` (issue #229) so
     // the same precedence rules — operator override → platform cache
-    // dir → in-memory only — apply both here and at the flush task
-    // below.
+    // dir → in-memory only — apply everywhere.
+    //
+    // `wal_to_persist` is the file the flush task below writes. It stays
+    // `None` when another instance holds the WAL lock; this one then only
+    // starts from the recorded totals (issue #568).
+    let mut wal_to_persist = None;
+    let mut wal_lock = None;
     if initial_state.energy_config.wal_enabled {
         match crate::metrics::energy_wal::resolve_wal_path(
             initial_state.energy_config.wal_path.as_deref(),
         ) {
             Some(wal_path) => {
-                initial_state.energy_wal_replay =
-                    crate::metrics::energy_wal::replay_at_startup(wal_path).await;
+                let startup = crate::metrics::energy_wal::start(&wal_path).await;
+                initial_state.energy_wal_replay = startup.replay;
+                initial_state.energy_wal_persisting = startup.persist;
+                wal_lock = startup.lock;
+                wal_to_persist = startup.persist.then_some(wal_path);
             }
             None => {
                 tracing::warn!(
@@ -178,34 +186,17 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     // passed `None`.
     let interval = args.interval.unwrap_or(3);
 
-    // Spawn the WAL flush task if enabled. The returned handle owns a
-    // oneshot sender used by the Ctrl+C / SIGTERM path so the task can
+    // Spawn the WAL flush task if this instance persists. The returned
+    // handle owns a oneshot sender used by the Ctrl+C / SIGTERM path so the task can
     // perform a final `flush_and_fsync` before the process exits
     // (issue #191).
-    let wal_flush_handle = {
-        let state = state.clone();
-        let state_read = state.read().await;
-        let cfg = state_read.energy_config.clone();
-        drop(state_read);
-        if cfg.wal_enabled {
-            match crate::metrics::energy_wal::resolve_wal_path(cfg.wal_path.as_deref()) {
-                Some(path) => Some(crate::metrics::energy_wal::spawn_wal_flush_task(
-                    state,
-                    path,
-                    crate::metrics::energy_wal::DEFAULT_FLUSH_INTERVAL,
-                )),
-                None => {
-                    tracing::warn!(
-                        "energy WAL: no cache directory available in environment; \
-                         skipping flush task (counters remain in-memory only)"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        }
-    };
+    let wal_flush_handle = wal_to_persist.map(|path| {
+        crate::metrics::energy_wal::spawn_wal_flush_task(
+            state.clone(),
+            path,
+            crate::metrics::energy_wal::DEFAULT_FLUSH_INTERVAL,
+        )
+    });
 
     // Publish one frame per collection cycle onto a shared broadcast
     // bus (issue #193). The SSE `/events` and one-shot `/snapshot`
@@ -293,6 +284,8 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     if let Some(handle) = wal_flush_handle {
         handle.shutdown().await;
     }
+    // Only now may another instance write the file.
+    drop(wal_lock);
 }
 
 /// Run only the TCP listener

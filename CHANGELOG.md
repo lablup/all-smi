@@ -12,6 +12,10 @@
 - Fixed `all-smi record --max-files 1` exiting with "File exists" at the first rollover. The active file is now removed and started again (#569).
 - `record` now flushes its output about every 5 seconds, so a killed recorder loses seconds of frames instead of everything still in its buffers (#569).
 - `view --replay` now plays a `.zst` or `.gz` recording that was cut off by a crash up to its last complete frame and then says that it is cut off, instead of ending with a read error. A file without any frame or header is refused with an error, also when it is not compressed (#569).
+- Fixed devices getting no energy accounting for the rest of the run once 10,000 had been seen. Devices idle for an hour are now dropped when 5,000 or more are tracked, API mode keeps their totals in the WAL, and reaching the limit is logged (#568).
+- Fixed a recorded energy total being lost on restart when the device limit was reached before its device appeared (#568).
+- Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
+- On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It logs a warning and starts from the recorded totals (#568).
 
 ## v0.31.3 (2026/12/27)
 

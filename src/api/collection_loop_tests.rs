@@ -287,3 +287,19 @@ fn unread_power_does_not_advance_the_energy_counters() {
         assert_eq!(integrator.lifetime_joules(&key), 0.0, "{key:?}");
     }
 }
+
+/// The flush task evicts while it persists, because only it knows what the
+/// WAL holds. Without one, the collection loop does.
+/// Unix only: on Windows an `Instant` an hour ago may not exist.
+#[cfg(unix)]
+#[test]
+fn a_cycle_evicts_idle_devices_unless_their_totals_are_persisted() {
+    use crate::metrics::energy::EVICT_PRESSURE;
+    for (persisting, left) in [(true, EVICT_PRESSURE), (false, 0)] {
+        let mut state = AppState::new();
+        state.energy_wal_persisting = persisting;
+        state.fill_energy_with_idle_devices();
+        integrate_power_samples(&mut state, &[], &[], &[]);
+        assert_eq!(state.energy.integrator().iter_stats().count(), left);
+    }
+}

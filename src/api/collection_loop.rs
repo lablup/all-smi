@@ -374,6 +374,7 @@ pub(crate) fn integrate_power_samples(
         }
         integrator.record_sample(key, now, watts);
     }
+    state.evict_unpersisted_energy(now);
 }
 
 #[cfg(test)]
