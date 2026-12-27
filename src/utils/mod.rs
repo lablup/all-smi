@@ -19,6 +19,7 @@ pub mod cached_probe;
 pub mod command;
 pub mod command_timeout;
 pub mod disk_filter;
+pub mod fd_limit;
 pub mod path_trust;
 pub mod profiling;
 pub mod runtime_environment;

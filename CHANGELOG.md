@@ -86,6 +86,16 @@
 - Podman containers are now recognised also when they have a cgroup namespace of their own, so `podman run --memory` and `--cpus` limits are reported (#571).
 - Fixed used memory wrapping to a huge value when `/proc/meminfo` reports more available than total memory, and a malformed cpuset range using gigabytes of memory (#571).
 - Library: removed `NativeMetricsManager::start` on macOS, which never delivered data and made `shutdown` hang. Use `collect_once` (#571).
+- **Breaking:** with `ALL_SMI_AUTH_TOKEN` set, `view` and `record --source remote` no longer contact `http://` or bare `host:port` hosts other than loopback, because the shared token would cross the network in cleartext. Their tabs show `insecure-auth`, and `record` stops with an error when no other host is left. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to restore the old behavior (#576).
+- **Breaking:** `view` and `record --source remote` no longer follow HTTP redirects. A host that answers with one is shown as disconnected with a message to configure the final URL (#576).
+- **Breaking:** more than 1000 entries in `--hosts` are now an error, and `--hosts` and a hostfile together are cut at 1000 with a warning (#576).
+- A remote host can no longer change the connection state on another host's tab, or put chassis, topology, vGPU, or MIG rows there, by reporting that host's name or GPU UUIDs. Disks of hosts that report the same hostname no longer hide each other. GPU and CPU energy of remote hosts is now counted per configured endpoint. The view keeps these totals only in memory, so no recorded total changes (#576).
+- Utilization and power readings from remote hosts, over HTTP and SSH, are limited to 100% and 100 kW, so a broken exporter can no longer fill the TUI with digits (#576).
+- Remote modes now raise the limit of open files as far as the hard limit allows. With more HTTP hosts than fit, or a hostfile that could grow past the limit, connections are closed after use and fewer hosts are contacted at once. A warning is printed before the TUI starts when the hosts known then do not fit. `view --ssh` exits with an error that names the limit (#576).
+- Hosts that were still waiting for a connection slot at the end of a refresh are no longer counted as failing and backed off, and the next refresh starts with them (#576).
+- `view` and `record --source remote` warn at startup when a configured proxy would read the token on its way to a loopback host (#576).
+- Errors about invalid remote hosts no longer print credentials in the URL, and the warning about loopback and private addresses is printed before the TUI starts instead of into it (#576).
+- The tab of an HTTP host that is not connected now shows the reason, also while all-smi backs off from it. Hostfile errors and warnings are printed before the TUI starts, and an unreadable `--hostfile` exits with an error (#576).
 
 ## v0.31.3 (2026/12/27)
 

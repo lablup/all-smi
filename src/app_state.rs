@@ -135,8 +135,8 @@ pub struct ConnectionStatus {
     /// "not applicable" (local mode, replay mode).
     pub transport_chip: Option<String>,
     /// Short connection-state tag (`connecting`, `connected`,
-    /// `auth-failed`, `host-key-rejected`, `no-key`, `timeout`,
-    /// `backing-off`, `disconnected`). Used by the TUI to
+    /// `auth-failed`, `host-key-rejected`, `no-key`, `insecure-auth`,
+    /// `timeout`, `backing-off`, `disconnected`). Used by the TUI to
     /// render a per-host status chip. `None` when the status has not
     /// yet been set.
     pub connection_state: Option<String>,
@@ -178,8 +178,9 @@ impl ConnectionStatus {
         // Classify the error into a compact state chip. The error
         // messages the SSH client produces carry the chip label as
         // the prefix — parse it out rather than re-deriving. The HTTP
-        // scraper uses the same convention for `timeout` and for
-        // `backing-off` (a host skipped after repeated failures, #500).
+        // scraper uses the same convention for `timeout`, for
+        // `backing-off` (a host skipped after repeated failures, #500), and
+        // for `insecure-auth` (a host the token must not be sent to, #576).
         let error = self.last_error.as_deref().unwrap_or("");
         let chip = if error.starts_with("auth-failed") {
             "auth-failed"
@@ -189,6 +190,8 @@ impl ConnectionStatus {
             "host-key-rejected"
         } else if error.starts_with("no-key") {
             "no-key"
+        } else if error.starts_with("insecure-auth") {
+            "insecure-auth"
         } else if error.starts_with("backing-off") {
             "backing-off"
         } else {
@@ -325,7 +328,11 @@ pub struct AppState {
     // Connection status tracking for remote mode
     pub connection_status: HashMap<String, ConnectionStatus>,
     pub known_hosts: Vec<String>,
-    // Reverse lookup: actual_hostname -> host_id for efficient connection status retrieval
+    /// Reverse lookup: actual_hostname -> host_id.
+    ///
+    /// The keys are names the remote hosts report for themselves, so one host
+    /// can claim another's. Do not use this map to select a connection
+    /// status: look up `connection_status` by the configured host instead.
     pub hostname_to_host_id: HashMap<String, String>,
     // Mode tracking - true for local monitoring, false for remote monitoring
     pub is_local_mode: bool,
@@ -1008,6 +1015,8 @@ mod tests {
         assert_eq!(cs.connection_state.as_deref(), Some("backing-off"));
         cs.mark_failure("no-key: no usable SSH private key found".into());
         assert_eq!(cs.connection_state.as_deref(), Some("no-key"));
+        cs.mark_failure("insecure-auth: token not sent over cleartext HTTP".into());
+        assert_eq!(cs.connection_state.as_deref(), Some("insecure-auth"));
         cs.mark_failure("other: stuff".into());
         assert_eq!(cs.connection_state.as_deref(), Some("disconnected"));
         cs.mark_success();

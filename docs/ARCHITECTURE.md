@@ -307,16 +307,17 @@ pub mod cpu_windows_arm;
 ### Connection Management
 
 #### Connection Pool Configuration
-- **Pool Size**: 200 idle connections per host
+- **Pool Size**: 1 idle connection per host, because each refresh makes one request per host
 - **Keep-Alive**: TCP keepalive for persistent connections
 - **Timeouts**: 1-second connect timeout and 3-second request timeout per attempt, inside a 4-second budget for the whole scrape tick, so one attempt always ends before the tick deadline
 - **Concurrency**: Limited to 128 simultaneous connections; each tick spawns one task per configured host, so concurrency follows hostfile reloads
+- **Open files** (`utils/fd_limit.rs`): `view` with `--hosts`, `--hostfile`, or `--ssh` and `record --source remote` first raise the soft `RLIMIT_NOFILE` toward the hard limit, up to 65,536 (10,240 on macOS). The HTTP client never contacts more hosts at once than descriptors are free, with 64 kept in reserve. If an idle connection per host does not fit, it keeps none. With a watched hostfile that is decided for 1000 hosts, because the list can grow. A warning is printed before the TUI starts when the hosts known then do not fit. SSH mode, which holds one connection per target, exits with an error instead
 
 #### Resilience Features
 
 1. **Retry Logic**
    - Fast failures (connection refused, HTTP 5xx) retry up to 3 attempts with 50ms and 100ms pauses; a timeout is not retried
-   - Hosts still pending at the tick deadline are reported `timeout` (not left at their previous status) and count as failures
+   - Hosts still pending at the tick deadline are reported `timeout` (not left at their previous status) and count as failures, except hosts that got no connection slot, or got one with less than the connect timeout left: they are reported as queued, do not back off, and the next tick starts with the first of them
 
 2. **Per-host Backoff** (`network/host_backoff.rs`)
    - After the second consecutive failure a host is skipped for `min(2 s * 2^(failures - 2), 60 s)` and reported `backing-off`; one success clears it
@@ -344,17 +345,18 @@ pub mod cpu_windows_arm;
 
 1. **SSRF Prevention**
    - Only `http` and `https` endpoints are accepted
-   - Localhost and private addresses are allowed, with a one-time warning
+   - Localhost and private addresses are allowed, with a warning before the first scrape unless `SUPPRESS_LOCALHOST_WARNING` is set
    - The path is always `/metrics`; query and fragment are dropped
+   - Redirects are not followed, so a monitored host cannot make the viewer send requests elsewhere
 
 2. **Authentication**
    - Bearer token support via `ALL_SMI_AUTH_TOKEN`
-   - Automatic header injection
-   - Secure credential handling
+   - With a token set, a non-loopback `http://` host is not contacted and reports `insecure-auth`, unless `ALL_SMI_ALLOW_INSECURE_AUTH` is set. The default is one constant in `network/client.rs`
+   - A proxy that would read the token on its way to a loopback host is reported at startup. The check uses the same proxy matcher as the HTTP client
 
-3. **Rate Limiting**
-   - 10 requests/second per host
-   - One-second window that restarts after it expires
+3. **Untrusted Endpoints**
+   - Connection status, the rows on host tabs (devices, storage, vGPU, MIG, chassis, topology), and energy totals are keyed by the configured endpoint, never by the name or GPU UUID a host reports. Recorded rows without an endpoint fall back to the hostname
+   - Utilization is clamped to 0-100% and power to 100 kW as they are parsed, also for SSH rows, and process CPU to 100% for each of 1024 cores. DLA, CPU tier, and PE readings out of range are dropped, and so is a line whose value is too large for a 64-bit float
 
 ## Terminal UI Implementation
 
@@ -668,7 +670,7 @@ The trait defines a unified interface for all data collection strategies, enabli
 ###### RemoteCollector
 - Fetches metrics from remote All-SMI instances via HTTP
 - Parses Prometheus format metrics
-- Implements connection pooling and rate limiting
+- Implements connection pooling and limits concurrent connections
 - Features:
   - Concurrent connection management (semaphore-based)
   - Line parsing without regular expressions or per-line allocation

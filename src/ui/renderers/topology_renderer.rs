@@ -100,7 +100,7 @@ fn filter_host_gpus(gpu_info: &[GpuInfo], host_id: &str) -> Vec<GpuInfo> {
     }
     gpu_info
         .iter()
-        .filter(|g| g.host_id == host_id || g.hostname == host_id)
+        .filter(|g| crate::ui::tabs::row_is_on_host_tab(host_id, &g.host_id, &g.hostname))
         .cloned()
         .collect()
 }
@@ -207,6 +207,15 @@ mod tests {
     fn host_filter_narrows_to_single_host_in_remote() {
         let gpus = vec![mk_gpu(0, "h1", Some(0)), mk_gpu(1, "h2", Some(0))];
         let filtered = filter_host_gpus(&gpus, "h2");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].host_id, "h2");
+    }
+
+    #[test]
+    fn host_filter_ignores_the_hostname_another_host_reports() {
+        let mut other = mk_gpu(0, "h1", Some(0));
+        other.hostname = "h2".to_string();
+        let filtered = filter_host_gpus(&[other, mk_gpu(1, "h2", Some(0))], "h2");
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].host_id, "h2");
     }

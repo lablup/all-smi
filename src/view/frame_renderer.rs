@@ -19,7 +19,6 @@
 //! This means the `AppState` mutex is not held during any of this work.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::io::Write;
 
 use crossterm::{
@@ -45,9 +44,10 @@ use crate::ui::renderer::{
     print_storage_info, print_vgpu_section,
 };
 use crate::ui::renderers::chassis_renderer::print_chassis_energy_row_for_host;
+use crate::ui::renderers::device_lookup::DeviceLookup;
 use crate::ui::renderers::gpu_renderer::print_gpu_diagnostic_rows;
 use crate::ui::tabs::draw_tabs;
-use crate::ui::tabs::is_users_tab_active;
+use crate::ui::tabs::{is_users_tab_active, row_is_on_host_tab};
 use crate::ui::text::{display_width, marquee_offset, print_colored_text, truncate_to_width};
 use crate::view::render_snapshot::RenderSnapshot;
 use crate::view::view_cache::ViewCache;
@@ -405,8 +405,8 @@ impl FrameRenderer {
             Some(lookups) => (&*lookups.vgpu, &*lookups.mig),
             None => {
                 fallback_lookups = (
-                    build_vgpu_lookup(&snapshot.heavy.vgpu_info),
-                    build_mig_lookup(&snapshot.heavy.mig_info),
+                    DeviceLookup::vgpu(&snapshot.heavy.vgpu_info),
+                    DeviceLookup::mig(&snapshot.heavy.mig_info),
                 );
                 (&fallback_lookups.0, &fallback_lookups.1)
             }
@@ -453,14 +453,11 @@ impl FrameRenderer {
                         true,
                     );
                 }
-                if let Some(vgpu_host) =
-                    lookup_vgpu_host(vgpu_lookup, &snapshot.heavy.vgpu_info, gpu_info)
+                if let Some(vgpu_host) = vgpu_lookup.find_vgpu(&snapshot.heavy.vgpu_info, gpu_info)
                 {
                     print_vgpu_section(buffer, vgpu_host, cols as usize);
                 }
-                if let Some(mig_host) =
-                    lookup_mig_gpu(mig_lookup, &snapshot.heavy.mig_info, gpu_info)
-                {
+                if let Some(mig_host) = mig_lookup.find_mig(&snapshot.heavy.mig_info, gpu_info) {
                     print_mig_section(buffer, mig_host, cols as usize);
                 }
             } else {
@@ -482,14 +479,11 @@ impl FrameRenderer {
                         true,
                     );
                 }
-                if let Some(vgpu_host) =
-                    lookup_vgpu_host(vgpu_lookup, &snapshot.heavy.vgpu_info, gpu_info)
+                if let Some(vgpu_host) = vgpu_lookup.find_vgpu(&snapshot.heavy.vgpu_info, gpu_info)
                 {
                     print_vgpu_section(&mut scratch, vgpu_host, cols as usize);
                 }
-                if let Some(mig_host) =
-                    lookup_mig_gpu(mig_lookup, &snapshot.heavy.mig_info, gpu_info)
-                {
+                if let Some(mig_host) = mig_lookup.find_mig(&snapshot.heavy.mig_info, gpu_info) {
                     print_mig_section(&mut scratch, mig_host, cols as usize);
                 }
 
@@ -568,7 +562,7 @@ impl FrameRenderer {
                 .heavy
                 .chassis_info
                 .iter()
-                .filter(|c| c.host_id == *current_host || c.hostname == *current_host)
+                .filter(|c| row_is_on_host_tab(current_host, &c.host_id, &c.hostname))
                 .collect()
         } else {
             snapshot.heavy.chassis_info.iter().collect()
@@ -611,26 +605,12 @@ impl FrameRenderer {
 
         let current_hostname = &snapshot.tabs[snapshot.current_tab];
 
-        // Check connection status for the current node
-        let is_connected =
-            if let Some(host_id) = snapshot.heavy.hostname_to_host_id.get(current_hostname) {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(host_id)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(false)
-            } else {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(current_hostname)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(true)
-            };
-
-        if !is_connected {
-            Self::render_disconnection_notification(buffer, current_hostname, width, None);
+        // Tab names are the configured identifiers that key the status map. A
+        // name a host reports for itself must not select a status (#576).
+        if let Some(status) = snapshot.heavy.connection_status.get(current_hostname)
+            && !status.is_connected
+        {
+            Self::render_disconnection_notification(buffer, current_hostname, width, Some(status));
             return;
         }
 
@@ -718,14 +698,14 @@ impl FrameRenderer {
             .collect()
     }
 
-    /// `ssh_status` is the status of an SSH host. Its error names what the
-    /// operator has to fix (a rejected key, an unknown host key), and the TUI
-    /// has no log that would show it.
+    /// The error in `status` names what the operator has to fix (a rejected
+    /// key, a token that must not be sent), and the TUI has no log that would
+    /// show it.
     fn render_disconnection_notification(
         buffer: &mut BufferWriter,
         hostname: &str,
         width: usize,
-        ssh_status: Option<&ConnectionStatus>,
+        status: Option<&ConnectionStatus>,
     ) {
         writeln!(buffer).unwrap();
         writeln!(buffer).unwrap();
@@ -738,7 +718,7 @@ impl FrameRenderer {
         let margin = width.saturating_sub(box_width) / 2;
         let margin_str = " ".repeat(margin);
 
-        let state = ssh_status.map(|s| (s.is_connected, s.connection_state.as_deref()));
+        let state = status.map(|s| (s.is_connected, s.connection_state.as_deref()));
         let (title, accent, no_cause) = match state {
             Some((true, _)) => ("NO DEVICE DATA", Color::Yellow, ""),
             Some((_, Some("connecting"))) => {
@@ -770,7 +750,7 @@ impl FrameRenderer {
         // Content rows: title, blank, hostname, status or cause, blank
         let node = format!("Node: {hostname}");
         // `mark_failure` has made the text safe to print.
-        let cause = ssh_status
+        let cause = status
             .and_then(|s| s.last_error.as_deref())
             .map(|e| wrap_words(e, inner_width, MAX_CAUSE_ROWS))
             .unwrap_or_default();
@@ -994,83 +974,10 @@ fn topology_target_host(snapshot: &RenderSnapshot) -> String {
     String::new()
 }
 
-/// Locate the [`crate::device::VgpuHostInfo`] record matching a given GPU row.
-///
-/// Build an O(1) lookup map from `gpu_uuid` to index in the vGPU info slice.
-/// The view cache calls this once per data version.
-pub(crate) fn build_vgpu_lookup(
-    vgpu_info: &[crate::device::VgpuHostInfo],
-) -> HashMap<String, usize> {
-    let mut map = HashMap::with_capacity(vgpu_info.len());
-    for (i, host) in vgpu_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.clone()).or_insert(i);
-    }
-    map
-}
-
-/// Build an O(1) lookup map from `gpu_uuid` to index in the MIG info slice.
-/// The view cache calls this once per data version.
-pub(crate) fn build_mig_lookup(mig_info: &[crate::device::MigGpuInfo]) -> HashMap<String, usize> {
-    let mut map = HashMap::with_capacity(mig_info.len());
-    for (i, host) in mig_info.iter().enumerate() {
-        map.entry(host.gpu_uuid.clone()).or_insert(i);
-    }
-    map
-}
-
-/// O(1) vGPU host lookup by UUID with hostname+gpu_name fallback.
-///
-/// Matching precedence:
-/// 1. Exact `gpu_uuid` match via HashMap (authoritative, O(1)).
-/// 2. Fallback: same `hostname` + matching `gpu_name` — used when UUID
-///    propagation is missing (e.g. remote mode with incomplete metrics).
-///    This path is a rare linear scan only hit for entries not found by UUID.
-///
-/// Returns `None` when no match is found, which keeps the vGPU section from
-/// appearing under unrelated GPU rows.
-fn lookup_vgpu_host<'a>(
-    lookup: &HashMap<String, usize>,
-    vgpu_info: &'a [crate::device::VgpuHostInfo],
-    gpu: &crate::device::GpuInfo,
-) -> Option<&'a crate::device::VgpuHostInfo> {
-    if let Some(&idx) = lookup.get(gpu.uuid.as_str())
-        && let Some(info) = vgpu_info.get(idx)
-    {
-        return Some(info);
-    }
-    // Fallback: hostname + gpu_name linear scan for entries without UUID match.
-    vgpu_info
-        .iter()
-        .find(|v| v.hostname == gpu.hostname && v.gpu_name == gpu.name)
-}
-
-/// O(1) MIG GPU lookup by UUID with hostname+gpu_name fallback.
-///
-/// Same precedence as [`lookup_vgpu_host`]:
-/// 1. Exact `gpu_uuid` match via HashMap (authoritative, O(1)).
-/// 2. Fallback: same `hostname` + matching `gpu_name` — used when UUID
-///    propagation is missing (e.g. remote mode with incomplete metrics).
-///
-/// Returns `None` when no match is found, keeping the MIG section from
-/// appearing under unrelated GPU rows.
-fn lookup_mig_gpu<'a>(
-    lookup: &HashMap<String, usize>,
-    mig_info: &'a [crate::device::MigGpuInfo],
-    gpu: &crate::device::GpuInfo,
-) -> Option<&'a crate::device::MigGpuInfo> {
-    if let Some(&idx) = lookup.get(gpu.uuid.as_str())
-        && let Some(info) = mig_info.get(idx)
-    {
-        return Some(info);
-    }
-    // Fallback: hostname + gpu_name linear scan for entries without UUID match.
-    mig_info
-        .iter()
-        .find(|m| m.hostname == gpu.hostname && m.gpu_name == gpu.name)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::app_state::AppState;
     use crate::device::MemoryInfo;
@@ -1647,21 +1554,66 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn lookup_vgpu_host_stale_index_falls_back_to_none() {
+    fn device_lookup_with_a_stale_index_finds_nothing() {
         // A cached map whose index points past the (shorter) info slice must
         // be treated as not found instead of panicking.
-        let mut lookup = HashMap::new();
-        lookup.insert("GPU-X".to_string(), 3usize);
         let gpu = make_gpu("GPU-X", "A100");
-        assert!(lookup_vgpu_host(&lookup, &[], &gpu).is_none());
+        let mig = mig_record(&gpu.host_id);
+        let lookup = DeviceLookup::<String>::mig(std::slice::from_ref(&mig));
+        assert!(lookup.find_mig(std::slice::from_ref(&mig), &gpu).is_some());
+        assert!(lookup.find_mig(&[], &gpu).is_none());
+        assert!(lookup.find_vgpu(&[], &gpu).is_none());
     }
 
+    fn mig_record(host_id: &str) -> crate::device::MigGpuInfo {
+        crate::device::MigGpuInfo {
+            host_id: host_id.to_string(),
+            hostname: "testhost".to_string(),
+            instance: "testhost".to_string(),
+            gpu_index: 0,
+            gpu_uuid: "GPU-X".to_string(),
+            gpu_name: "A100".to_string(),
+            mig_mode: true,
+            instances: Vec::new(),
+        }
+    }
+
+    /// Issue #576: two hosts that report the same UUID and hostname.
     #[test]
-    fn lookup_mig_gpu_stale_index_falls_back_to_none() {
-        let mut lookup = HashMap::new();
-        lookup.insert("GPU-X".to_string(), 3usize);
-        let gpu = make_gpu("GPU-X", "A100");
-        assert!(lookup_mig_gpu(&lookup, &[], &gpu).is_none());
+    fn mig_section_comes_from_the_host_of_the_gpu() {
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".into(), "a:9090".into(), "b:9090".into()];
+        state.current_tab = 2;
+        let mut gpu = make_gpu("GPU-X", "A100");
+        gpu.host_id = "b:9090".to_string();
+        state.gpu_info = vec![gpu];
+        let mut other = mig_record("a:9090");
+        other.instances = vec![crate::device::MigInstanceInfo {
+            instance_id: 0,
+            gpu_instance_id: Some(1),
+            compute_instance_id: Some(0),
+            uuid: "MIG-0".to_string(),
+            profile_name: "7g.other".to_string(),
+            utilization_gpu: None,
+            utilization_memory: None,
+            memory_used_bytes: 0,
+            memory_total_bytes: 1 << 30,
+        }];
+        let mut own = other.clone();
+        own.host_id = "b:9090".to_string();
+        own.instances[0].profile_name = "1g.own".to_string();
+        let render = |state: &mut AppState| {
+            let snapshot = RenderSnapshot::capture(state, &mut HeavyCache::default());
+            FrameRenderer::render_main(&snapshot, &make_local_args(), 120, 40, None).0
+        };
+
+        state.mig_info = vec![other.clone()];
+        assert!(!render(&mut state).contains("7g.other"));
+        state.mig_info = vec![other, own];
+        let output = render(&mut state);
+        assert!(output.contains("1g.own"), "{output}");
+        assert!(!output.contains("7g.other"), "{output}");
     }
 
     fn make_gpu(uuid: &str, name: &str) -> crate::device::GpuInfo {
@@ -1832,5 +1784,35 @@ mod tests {
         // Pointer equality only holds for the cached `&'static str`; a
         // per-call lookup would hand back a fresh allocation each time.
         assert!(std::ptr::eq(current_username(), current_username()));
+    }
+
+    /// Issue #576: a host's tab shows that host's status, whatever name
+    /// another host reports for itself.
+    #[test]
+    fn a_reported_hostname_does_not_select_another_tabs_status() {
+        let (a, b) = ("host-a:9090", "host-b:9090");
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.loading = false;
+        state.tabs = vec!["All".into(), a.into(), b.into()];
+        state.current_tab = 2;
+        let mut first = ConnectionStatus::new(a.into(), format!("http://{a}"));
+        first.mark_success();
+        first.actual_hostname = Some(b.into());
+        let mut second = ConnectionStatus::new(b.into(), format!("http://{b}"));
+        second.mark_failure("HTTP 500 Internal Server Error".into());
+        state.hostname_to_host_id.insert(b.into(), a.into());
+        state.connection_status.insert(a.into(), first);
+        state.connection_status.insert(b.into(), second);
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let mut args = make_local_args();
+        args.hosts = Some(vec![a.into(), b.into()]);
+
+        let (output, _) = FrameRenderer::render_main(&snapshot, &args, 100, 40, None);
+        assert!(output.contains("CONNECTION LOST"), "{output}");
+        assert!(
+            output.contains("HTTP 500 Internal Server Error"),
+            "{output}"
+        );
     }
 }
