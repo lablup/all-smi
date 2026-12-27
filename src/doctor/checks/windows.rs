@@ -16,6 +16,8 @@
 //! LibreHardwareMonitor availability. On non-Windows hosts these all
 //! Skip with a clear message.
 
+#[cfg(target_os = "windows")]
+use crate::device::readers::nvml_pin::program_files_dir;
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&WMI, &GPU_PERF_COUNTERS, &RYZEN_MASTER, &INTEL_WMI, &LHM];
@@ -184,13 +186,13 @@ fn check_gpu_perf_counters(_ctx: &CheckCtx) -> CheckResult {
 fn check_ryzen_master(_ctx: &CheckCtx) -> CheckResult {
     #[cfg(target_os = "windows")]
     {
-        let paths = [
-            "C:\\Program Files\\AMD\\RyzenMaster\\Platform\\bin\\AMDRyzenMasterDriver.sys",
-            "C:\\Program Files\\AMD\\RyzenMaster\\bin\\AMDRyzenMasterDriver.sys",
-        ];
-        for p in &paths {
-            if std::path::Path::new(p).exists() {
-                return CheckResult::Pass(format!("SDK driver at {p}"));
+        let program_files = std::env::var("ProgramFiles").ok();
+        if let Some(root) = program_files_dir(program_files.as_deref()) {
+            for dir in ["Platform\\bin", "bin"] {
+                let p = format!("{root}\\AMD\\RyzenMaster\\{dir}\\AMDRyzenMasterDriver.sys");
+                if std::path::Path::new(&p).exists() {
+                    return CheckResult::Pass(format!("SDK driver at {p}"));
+                }
             }
         }
         CheckResult::Skip("AMD Ryzen Master SDK not installed".to_string())

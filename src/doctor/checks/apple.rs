@@ -19,6 +19,8 @@
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
+use crate::device::common::constants::macos_tools;
+#[cfg(target_os = "macos")]
 use crate::doctor::exec::try_exec;
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
@@ -49,8 +51,11 @@ static SMC_ROOT: Check = Check {
 fn check_macos_version(_ctx: &CheckCtx) -> CheckResult {
     #[cfg(target_os = "macos")]
     {
-        if let Some(out) = try_exec("sw_vers", &["-productVersion"], Duration::from_millis(500))
-            && out.success()
+        if let Some(out) = try_exec(
+            macos_tools::SW_VERS,
+            &["-productVersion"],
+            Duration::from_millis(500),
+        ) && out.success()
         {
             let v = out.stdout.trim();
             if !v.is_empty() {

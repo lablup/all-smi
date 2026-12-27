@@ -111,8 +111,9 @@ pub struct AlertTransition {
     pub threshold: f64,
     pub message: String,
     /// Unique "card key" used by the renderer to decide which GPU tile
-    /// should flash. For GPU alerts this is the UUID; for future CPU /
-    /// memory alerts it can be extended by building a different key.
+    /// should flash. For GPU alerts this is the host id and the UUID; for
+    /// future CPU / memory alerts it can be extended by building a different
+    /// key.
     pub card_key: String,
 }
 
@@ -194,9 +195,10 @@ impl Alerter {
             .is_multiple_of(2)
     }
 
-    /// [`Self::flash_visible_at`] evaluated now.
-    pub fn flash_visible(&self, card_key: &str) -> bool {
-        self.flash_visible_at(card_key, Instant::now())
+    /// [`Self::flash_visible_at`] for the card of `gpu`, evaluated now.
+    pub fn flash_visible(&self, gpu: &GpuInfo) -> bool {
+        // Most frames have nothing to flash and need no key.
+        !self.flashing.is_empty() && self.flash_visible_at(&device_id(gpu), Instant::now())
     }
 
     /// Run a single evaluation pass against the current GPU snapshot.
@@ -502,16 +504,16 @@ fn build_message(
 
 /// Build a stable per-device key used for both the state machine and the
 /// border-flash registry.
+///
+/// It starts with the configured host id, because the UUID alone does not
+/// identify a device: cloned machines and some readers repeat them.
 fn device_id(gpu: &GpuInfo) -> String {
-    if !gpu.uuid.is_empty() {
-        gpu.uuid.clone()
+    let device = if gpu.uuid.is_empty() {
+        gpu.detail.get("index").map(|s| s.as_str()).unwrap_or("?")
     } else {
-        format!(
-            "{}@{}",
-            gpu.detail.get("index").map(|s| s.as_str()).unwrap_or("?"),
-            gpu.hostname
-        )
-    }
+        gpu.uuid.as_str()
+    };
+    format!("{}/{device}", gpu.host_id)
 }
 
 /// JSON body shape posted to the webhook. Exposed so the webhook module
@@ -741,7 +743,21 @@ mod tests {
     fn flash_is_registered_on_transition() {
         let mut a = Alerter::new(default_cfg());
         a.evaluate(&[gpu(91, 0.0, 0.0)]);
-        assert!(a.is_flashing("GPU-0"));
+        assert!(a.is_flashing("h/GPU-0"));
+    }
+
+    #[test]
+    fn the_same_uuid_on_two_hosts_is_two_devices() {
+        let hot = gpu(85, 0.0, 0.0);
+        let mut cool = gpu(50, 0.0, 0.0);
+        cool.host_id = "other".to_string();
+
+        let mut a = Alerter::new(default_cfg());
+        assert_eq!(a.evaluate(&[hot.clone(), cool.clone()]).len(), 1);
+        assert!(a.flash_visible(&hot));
+        assert!(!a.flash_visible(&cool));
+        // Nothing changed, so neither device may cancel the other's state.
+        assert!(a.evaluate(&[hot, cool]).is_empty());
     }
 
     #[test]
@@ -827,7 +843,7 @@ mod tests {
         // Tick 2: only GPU-A remains; GPU-B's state must be pruned.
         a.evaluate(&[g1]);
         assert_eq!(a.states.len(), 1, "stale state must be pruned");
-        assert!(a.states.keys().any(|k| k.device_id == "GPU-A"));
+        assert!(a.states.keys().any(|k| k.device_id == "h/GPU-A"));
     }
 
     #[test]

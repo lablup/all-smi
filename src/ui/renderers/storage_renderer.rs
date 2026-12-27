@@ -18,7 +18,7 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::storage::info::StorageInfo;
 use crate::ui::renderers::utils::HOSTNAME_WIDTH;
-use crate::ui::text::{fit_to_width, marquee_window, print_colored_text};
+use crate::ui::text::{fit_to_width, format_size_cell, marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
 
 /// Render storage information including mount point, total space, used space, and utilization
@@ -44,10 +44,11 @@ pub fn print_storage_info<W: Write>(
 
     // Format size with appropriate units
     let format_size = |gb: f64| -> String {
-        if gb >= 1024.0 {
-            format!("{:.1}TB", gb / 1024.0)
+        let tb = gb / 1024.0;
+        if (1.0..9999.95).contains(&tb) {
+            format!("{tb:.1}TB")
         } else {
-            format!("{gb:.0}GB")
+            format_size_cell(gb, 0)
         }
     };
 
@@ -201,6 +202,27 @@ mod tests {
         // Should not panic even when total_bytes is zero
         print_storage_info(&mut buf, 0, &info, 80, 0, false);
         assert!(!buf.is_empty());
+    }
+
+    #[test]
+    fn petabytes_of_storage_do_not_move_the_columns() {
+        let first_row = |total_bytes, available_bytes| {
+            let mut info = make_storage_info("host", "/data");
+            info.total_bytes = total_bytes;
+            info.available_bytes = available_bytes;
+            let mut buf: Vec<u8> = Vec::new();
+            print_storage_info(&mut buf, 0, &info, 120, 0, false);
+            let output = String::from_utf8(buf).unwrap();
+            output.lines().next().unwrap().to_string()
+        };
+        let width = |row: &str| crate::ui::text::ansi_display_width(row);
+        let usual = first_row(500 << 30, 200 << 30);
+        assert!(first_row(2 << 40, 1 << 40).contains("   2.0TB"));
+        for total in [1 << 50, 20 << 50, u64::MAX] {
+            let row = first_row(total, 0);
+            assert_eq!(width(&row), width(&usual), "{row:?}");
+        }
+        assert!(first_row(20 << 50, 0).contains("  20.0PB"));
     }
 
     #[test]

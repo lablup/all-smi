@@ -29,6 +29,7 @@
 //! All SDK calls are protected by a RwLock for additional safety.
 
 use super::TemperatureResult;
+use crate::device::windows_temp_chain::ryzen_master_dll_paths;
 use libloading::os::windows::{
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as WinLibrary,
 };
@@ -48,19 +49,6 @@ fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
-
-/// Paths to search for the AMD Ryzen Master Monitoring DLL.
-///
-/// SECURITY: Only absolute paths are used to prevent DLL hijacking attacks.
-/// We do NOT search the current directory or relative paths.
-const AMD_DLL_PATHS: &[&str] = &[
-    // Default AMD driver installation path (64-bit)
-    "C:\\Program Files\\AMD\\RyzenMaster\\bin\\AMDRyzenMasterMonitoringDLL.dll",
-    // Alternative path (32-bit installation on 64-bit Windows)
-    "C:\\Program Files (x86)\\AMD\\RyzenMaster\\bin\\AMDRyzenMasterMonitoringDLL.dll",
-    // AMD chipset driver installation path
-    "C:\\Program Files\\AMD\\CNext\\CNext\\AMDRyzenMasterMonitoringDLL.dll",
-];
 
 /// Quick stats structure from the AMD Ryzen Master Monitoring SDK.
 ///
@@ -149,14 +137,16 @@ impl AmdRyzenSource {
 
     /// Actually load the library (called once).
     fn do_load_library(&self) -> bool {
-        for path in AMD_DLL_PATHS {
+        let program_files = std::env::var("ProgramFiles").ok();
+        let program_files_x86 = std::env::var("ProgramFiles(x86)").ok();
+        for path in ryzen_master_dll_paths(program_files.as_deref(), program_files_x86.as_deref()) {
             // SAFETY: Loading a shared library is inherently unsafe.
             // We trust that the AMD DLL at the known paths is valid. The
             // flags look for its dependencies in its own directory and in
             // System32 only.
             let loaded = unsafe {
                 WinLibrary::load_with_flags(
-                    *path,
+                    path,
                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
                 )
             };

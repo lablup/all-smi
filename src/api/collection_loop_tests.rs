@@ -1027,7 +1027,7 @@ fn the_process_rows_of_six_ticks_equal_a_full_pass() {
     let children = Stop(
         (0..3)
             .map(|_| {
-                std::process::Command::new("sleep")
+                crate::utils::command::new_command("sleep")
                     .arg("600")
                     .spawn()
                     .unwrap()
@@ -1070,7 +1070,9 @@ impl IdleProcesses {
     fn spawn(count: usize) -> Self {
         let mut children = Self(Vec::new());
         for _ in 0..count {
-            let child = std::process::Command::new("sleep").arg("300").spawn();
+            let child = crate::utils::command::new_command("sleep")
+                .arg("300")
+                .spawn();
             children.0.push(child.expect("sleep starts"));
         }
         children
@@ -1195,11 +1197,10 @@ async fn bench_process_section_share() {
         let mean = |d: &[Duration]| d.iter().sum::<Duration>() / d.len() as u32;
         shares.sort_by(f64::total_cmp);
         println!(
-            "scope {scope}: {rows} rows, tick mean {:?}, process section mean {:?} ({:?}), \
+            "scope {scope}: {rows} rows, tick mean {:?}, process section mean {:?} ({processes:?}), \
              median share {:.0}%, CPU {} ms per tick",
             mean(&ticks[1..]),
             mean(&processes),
-            processes,
             shares[shares.len() / 2],
             cpu as usize * 10 / (TICKS - 1)
         );

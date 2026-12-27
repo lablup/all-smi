@@ -28,6 +28,8 @@
 
 use serde_json::Value;
 
+use crate::parsing::sanitize::sanitize_text;
+
 /// Resolve a dot-separated path against a JSON value.
 ///
 /// Returns `None` when the path does not exist. This is distinct from
@@ -80,15 +82,17 @@ pub fn stringify(value: &Value) -> String {
 
 /// Quote a cell per RFC 4180 if necessary.
 ///
+/// The cell is made safe to print first: a tab or line break becomes a space
+/// and other control characters are dropped (see [`sanitize_text`]), so a row
+/// is always one line. The length is not limited.
+///
 /// Called by the CSV serializer, exported here so the query tests can pin
 /// the behaviour next to the dot-path evaluator. Bytes that trigger
-/// quoting: `,`, `"`, `\n`, `\r`. Any embedded `"` is doubled.
+/// quoting: `,`, `"`. Any embedded `"` is doubled.
 pub fn csv_quote(cell: &str) -> String {
-    let needs_quoting = cell
-        .chars()
-        .any(|c| c == ',' || c == '"' || c == '\n' || c == '\r');
-    if !needs_quoting {
-        return cell.to_string();
+    let cell = sanitize_text(cell, usize::MAX);
+    if !cell.contains([',', '"']) {
+        return cell.into_owned();
     }
     let escaped = cell.replace('"', "\"\"");
     format!("\"{escaped}\"")
@@ -168,8 +172,15 @@ mod tests {
     fn csv_quote_wraps_and_escapes_special_chars() {
         assert_eq!(csv_quote("has,comma"), "\"has,comma\"");
         assert_eq!(csv_quote("has\"quote"), "\"has\"\"quote\"");
-        assert_eq!(csv_quote("has\nnewline"), "\"has\nnewline\"");
-        assert_eq!(csv_quote("has\rcr"), "\"has\rcr\"");
+        assert_eq!(csv_quote("has\nnewline, comma"), "\"has newline, comma\"");
+    }
+
+    #[test]
+    fn csv_quote_keeps_control_characters_out_of_the_row() {
+        assert_eq!(csv_quote("one\ttwo\r\nthree"), "one two  three");
+        assert_eq!(csv_quote("a\u{1b}b\u{7f}c\u{9b}d\u{202e}e"), "abcde");
+        let long = "x".repeat(100_000);
+        assert_eq!(csv_quote(&long), long);
     }
 
     #[test]

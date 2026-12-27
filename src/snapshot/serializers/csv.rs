@@ -52,14 +52,7 @@ pub fn render(opts: &SnapshotOptions, snapshots: &[Snapshot]) -> Result<String> 
         write_snapshot_rows(&mut out, snap, &columns, &includes, emit_timestamp);
         // Surface reader errors on stderr rather than injecting them into
         // the CSV stream. The spec explicitly allows this for CSV mode.
-        for err in &snap.errors {
-            eprintln!(
-                "snapshot: {section} reader {kind}: {message}",
-                section = err.section,
-                kind = err.kind,
-                message = err.message
-            );
-        }
+        super::report_errors(&snap.errors);
     }
 
     Ok(out)

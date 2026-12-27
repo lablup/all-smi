@@ -38,6 +38,7 @@ use serde_json::json;
 
 use crate::cli::{RecordArgs, RecordCompression, RecordSource, SnapshotIncludes};
 use crate::common::config_file::RecordSettings;
+use crate::common::secure_write::create_trusted_dir;
 use crate::snapshot::serializers::write_frame_json;
 use crate::snapshot::{
     DefaultSnapshotCollector, SNAPSHOT_SCHEMA_VERSION, SectionGate, Snapshot, SnapshotCollector,
@@ -60,6 +61,9 @@ pub const DEFAULT_BASENAME: &str = "all-smi-record.ndjson.zst";
 /// Resolved, validated options for a recording run.
 pub struct RecorderOptions {
     pub output: PathBuf,
+    /// `output` is in the default directory below the cache directory, not
+    /// one that the operator named.
+    pub default_output_dir: bool,
     pub interval: Duration,
     pub duration: Option<Duration>,
     pub source: RecordSource,
@@ -153,6 +157,7 @@ impl RecorderOptions {
         // `~/.cache/all-smi/records` literal so the layout is correct
         // on macOS (`~/Library/Caches/...`) and Windows
         // (`%LOCALAPPDATA%\...`) too.
+        let mut default_output_dir = false;
         let output = match &args.output {
             Some(p) => p.clone(),
             None => {
@@ -165,7 +170,10 @@ impl RecorderOptions {
                     None => crate::common::paths::cache_dir().map(|d| d.join("records")),
                 };
                 match base {
-                    Some(b) => b.join(DEFAULT_BASENAME),
+                    Some(b) => {
+                        default_output_dir = configured.is_none();
+                        b.join(DEFAULT_BASENAME)
+                    }
                     None => std::path::PathBuf::from(DEFAULT_BASENAME),
                 }
             }
@@ -183,6 +191,7 @@ impl RecorderOptions {
 
         Ok(Self {
             output,
+            default_output_dir,
             interval: Duration::from_secs(args.interval.max(1)),
             duration,
             source: args.source,
@@ -222,13 +231,34 @@ pub async fn run(mut opts: RecorderOptions) -> Result<()> {
     }
 }
 
+/// Create the recording file.
+///
+/// The default directory is derived from the environment, so it gets the check
+/// of the other state files in the cache directory: it must not be a symbolic
+/// link, and for root no other user may control it. A directory the operator
+/// named is used as it is.
+fn open_writer(opts: &RecorderOptions) -> Result<RotatingWriter> {
+    let mut output = opts.output.clone();
+    if opts.default_output_dir
+        && let (Some(dir), Some(name)) = (opts.output.parent(), opts.output.file_name())
+    {
+        let checked = create_trusted_dir(dir).with_context(|| {
+            format!(
+                "cannot record to the default directory {}; name another file with --output",
+                dir.display()
+            )
+        })?;
+        output = checked.join(name);
+    }
+    RotatingWriter::new(&output, opts.codec, opts.max_size, opts.max_files)
+        .with_context(|| format!("failed to open recording file {}", output.display()))
+}
+
 async fn run_local(opts: RecorderOptions, stop: Arc<StopSignal>) -> Result<()> {
     let collector = Arc::new(DefaultSnapshotCollector::new());
     let hosts = vec![collector.hostname()];
 
-    let mut writer =
-        RotatingWriter::new(&opts.output, opts.codec, opts.max_size, opts.max_files)
-            .with_context(|| format!("failed to open recording file {}", opts.output.display()))?;
+    let mut writer = open_writer(&opts)?;
 
     write_header(&mut writer, &opts, &hosts)?;
     // One gate for the whole run: a reader that hangs keeps one blocking
@@ -286,9 +316,7 @@ async fn run_remote(opts: RecorderOptions, stop: Arc<StopSignal>) -> Result<()> 
         bail!("nothing to record: no host may be contacted (see the warning above)");
     }
 
-    let mut writer =
-        RotatingWriter::new(&opts.output, opts.codec, opts.max_size, opts.max_files)
-            .with_context(|| format!("failed to open recording file {}", opts.output.display()))?;
+    let mut writer = open_writer(&opts)?;
 
     // In remote mode the header `hosts` field carries the identifiers the
     // tabs and device rows use, so the replay side can reconstruct the tab
@@ -664,6 +692,7 @@ mod tests {
     async fn a_clamped_zero_interval_still_advances_the_tick() {
         let opts = RecorderOptions {
             output: PathBuf::from("unused.ndjson"),
+            default_output_dir: false,
             interval: effective_interval(Duration::ZERO),
             duration: None,
             source: RecordSource::Local,
@@ -818,6 +847,47 @@ mod tests {
             None => PathBuf::from(DEFAULT_BASENAME),
         };
         assert_eq!(opts.output, expected);
+    }
+
+    #[test]
+    fn only_the_cache_directory_counts_as_the_default() {
+        let configured = RecordSettings {
+            output_dir: Some("/tmp/all-smi-records".to_string()),
+            compress: "zstd".to_string(),
+        };
+        let default_dir = |output: Option<&str>, settings| {
+            let args = record_args(output.map(PathBuf::from));
+            let opts = RecorderOptions::from_args_with_settings(&args, settings).unwrap();
+            opts.default_output_dir
+        };
+        assert_eq!(
+            default_dir(None, None),
+            crate::common::paths::cache_dir().is_some()
+        );
+        assert!(!default_dir(None, Some(&configured)));
+        assert!(!default_dir(Some("x.ndjson"), None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_default_directory_that_is_a_link_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = root.path().join("records");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let args = record_args(Some(link.join("out.ndjson")));
+        let mut opts = RecorderOptions::from_args(&args).unwrap();
+        opts.default_output_dir = true;
+        let error = open_writer(&opts).err().expect("must be refused");
+        assert!(format!("{error:#}").contains("symbolic link"), "{error:#}");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+
+        // The same directory, named by the operator.
+        opts.default_output_dir = false;
+        open_writer(&opts).unwrap();
+        assert!(target.join("out.ndjson").exists());
     }
 
     /// No `-o`, config `output_dir` set: the default basename should be

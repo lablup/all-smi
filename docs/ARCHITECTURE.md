@@ -257,7 +257,7 @@ Local and remote collection share the `DataCollectionStrategy` trait in `src/vie
 - CSV output parser (`src/device/hlsmi/parser.rs`)
 - Row reader that groups the output into one snapshot per interval, with caps on line length and row count (`src/device/hlsmi/stream.rs`)
 - Latest-snapshot store that reports data older than 15 seconds or three intervals, whichever is longer, as missing (`src/device/hlsmi/store.rs`)
-- Supervisor thread that starts and replaces `hl-smi` (`src/device/hlsmi/process.rs`). A child that exits early, reports nothing, or cannot be started backs off from 5 seconds to 5 minutes, and fresh data resets that. A child that reports nothing for 5 minutes or 40 intervals, whichever is longer, is killed and replaced. The limit is that long because `hl-smi` may buffer what it writes to a pipe
+- Supervisor thread that starts and replaces `hl-smi` (`src/device/hlsmi/process.rs`). A child that exits early, reports nothing, or cannot be started backs off from 5 seconds to 5 minutes, and fresh data resets that. A child that reports nothing for 5 minutes or 40 intervals (the collection interval, limited to 1 to 60 seconds), whichever is longer, is killed and replaced. The limit is that long because `hl-smi` may buffer what it writes to a pipe
 - Background process manager pattern (an external CLI sampled on an interval, parsed into a store)
 
 #### Google TPU (`src/device/readers/google_tpu.rs`, `src/device/readers/tpu_grpc.rs`)

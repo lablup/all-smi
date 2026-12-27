@@ -33,9 +33,36 @@ pub fn millicelsius_to_celsius(millicelsius: u32) -> u32 {
     millicelsius / 1000
 }
 
+/// Order two readings by value, for sorting.
+///
+/// NaN, which stands for no reading, is below every number. Readers use a
+/// negative value for the same purpose, so both kinds of missing reading end
+/// up at the low end. Unlike `partial_cmp` with a fallback to `Equal`, this
+/// is a total order, which `sort_by` requires.
+pub fn compare_readings(a: f64, b: f64) -> std::cmp::Ordering {
+    // Adding zero turns -0.0 into 0.0, which `total_cmp` tells apart.
+    let key = |value: f64| {
+        if value.is_nan() {
+            f64::NEG_INFINITY
+        } else {
+            value + 0.0
+        }
+    };
+    key(a).total_cmp(&key(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_sort_by_value_with_missing_ones_lowest() {
+        let mut values = [5.0, f64::NAN, 100.0, -1.0, 0.0, -f64::NAN, 12.5];
+        values.sort_by(|a, b| compare_readings(*b, *a));
+        assert_eq!(values[..5], [100.0, 12.5, 5.0, 0.0, -1.0]);
+        assert!(values[5].is_nan() && values[6].is_nan());
+        assert_eq!(compare_readings(-0.0, 0.0), std::cmp::Ordering::Equal);
+    }
 
     #[test]
     fn test_khz_to_mhz() {

@@ -325,7 +325,8 @@ pub struct LoadOutcome {
 ///   the loader probes [`crate::common::paths::candidate_config_paths`]
 ///   and silently falls back to defaults when no file is found. A file
 ///   that [`crate::common::paths::default_config_trust`] rejects, which
-///   happens only to root, is skipped with a warning.
+///   happens only to root and to elevated Windows processes, is skipped with
+///   a warning.
 ///
 /// Env-var overrides are applied on top of the file values before the
 /// final [`Settings`] is returned. CLI-flag precedence is applied later
