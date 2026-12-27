@@ -16,14 +16,15 @@
 //! host's own task so the collector loop only merges results (issue #500).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::Semaphore;
 
 use crate::common::config::{AppConfig, EnvConfig};
 use crate::network::metrics_parser::{MAX_METRICS_TEXT_BYTES, MetricsParser, ParsedRemoteMetrics};
 
-use super::client::{RateLimiter, read_response_text_with_limit};
+use super::client::read_response_text_with_limit;
 
 /// Bodies up to this size are parsed inline on the host task; larger ones
 /// move to the blocking pool so a big exposition cannot stall a runtime
@@ -44,8 +45,9 @@ pub(crate) enum ScrapeOutcome {
 pub(crate) struct ScrapeJob {
     pub(crate) client: reqwest::Client,
     pub(crate) auth_token: Option<String>,
-    pub(crate) rate_limiter: Arc<RwLock<RateLimiter>>,
     pub(crate) semaphore: Arc<Semaphore>,
+    /// When the job got its permit and turned to its host.
+    pub(crate) started: Arc<OnceLock<Instant>>,
     pub(crate) host: String,
     pub(crate) host_id: String,
     pub(crate) stagger: Duration,
@@ -62,12 +64,7 @@ impl ScrapeJob {
             return ScrapeOutcome::Failed("Connection limiter closed".to_string());
         };
 
-        {
-            let mut limiter = self.rate_limiter.write().await;
-            if !limiter.check_rate_limit(&self.host).await {
-                return ScrapeOutcome::Failed("Rate limit exceeded".to_string());
-            }
-        }
+        let _ = self.started.set(Instant::now());
 
         let url = match super::NetworkClient::validate_and_build_url(&self.host) {
             Ok(url) => url,
@@ -94,6 +91,15 @@ impl ScrapeJob {
         )
     }
 
+    fn request(&self, url: &str) -> reqwest::RequestBuilder {
+        let request = self.client.get(url);
+        match &self.auth_token {
+            // Marks the header as sensitive, which hides it from `Debug`.
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        }
+    }
+
     /// Fetch the metrics body. Fast failures (connection refused, HTTP 5xx)
     /// are retried up to `AppConfig::RETRY_ATTEMPTS` times; a timeout is not,
     /// because another attempt against a host that does not answer would
@@ -102,14 +108,9 @@ impl ScrapeJob {
         let attempts = AppConfig::RETRY_ATTEMPTS.max(1);
         for attempt in 1..=attempts {
             let last = attempt == attempts;
-            let mut request = self.client.get(url);
-            if let Some(ref token) = self.auth_token {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-
             // Bind the send result to a local variable to ensure
             // temporaries are dropped before surrounding locals (Rust 2024 drop order).
-            let send_result = request.send().await;
+            let send_result = self.request(url).send().await;
             match send_result {
                 Ok(response) if response.status().is_success() => {
                     match read_response_text_with_limit(response, MAX_METRICS_TEXT_BYTES).await {
@@ -121,6 +122,12 @@ impl ScrapeJob {
                 }
                 Ok(response) => {
                     let status = response.status();
+                    if status.is_redirection() {
+                        return Err(format!(
+                            "HTTP {}: redirects are not followed; configure the final URL",
+                            status.as_u16()
+                        ));
+                    }
                     if last || !status.is_server_error() {
                         return Err(format!("HTTP {status}"));
                     }
@@ -152,4 +159,30 @@ async fn parse_body(text: String, host_id: String) -> Result<ParsedRemoteMetrics
     })
     .await
     .map_err(|e| format!("Metrics parse failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_token_is_not_part_of_a_request_debug_print() {
+        let job = ScrapeJob {
+            client: reqwest::Client::new(),
+            auth_token: Some("test-token".to_string()),
+            semaphore: Arc::new(Semaphore::new(1)),
+            started: Arc::default(),
+            host: "localhost:9090".to_string(),
+            host_id: "localhost:9090".to_string(),
+            stagger: Duration::ZERO,
+            request_timeout: Duration::from_secs(1),
+        };
+        let request = job
+            .request("http://localhost:9090/metrics")
+            .build()
+            .unwrap();
+        let printed = format!("{request:?}");
+        assert!(printed.contains("authorization"), "{printed}");
+        assert!(!printed.contains("test-token"), "{printed}");
+    }
 }

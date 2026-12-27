@@ -24,7 +24,9 @@ use crate::common::config_file::Settings;
 use crate::ui::alerts::Alerter;
 use crate::view::data_collection::{ReplayDriver, initial_replay_state};
 use crate::view::{
-    data_collector::DataCollector, terminal_manager::TerminalManager, ui_loop::UiLoop,
+    data_collector::{DataCollector, RemoteSession},
+    terminal_manager::TerminalManager,
+    ui_loop::UiLoop,
 };
 
 /// Build the final [`AlertConfig`] for the current invocation:
@@ -312,6 +314,16 @@ pub async fn run_ssh_mode(args: &ViewArgs, settings: &Settings) {
 
     let strategy = Arc::new(SshStrategy::new(strategy_config));
 
+    // Every target keeps its connection open. Without room for all of them
+    // the TUI itself would run out of descriptors.
+    let descriptor_limit = crate::utils::fd_limit::raise_nofile_soft_limit();
+    if let Some(error) =
+        crate::utils::fd_limit::ssh_limit_error(descriptor_limit, strategy.target_count())
+    {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+
     let mut initial_state = AppState::with_energy_config(&settings.energy);
     initial_state.is_local_mode = false;
     let alert_config = build_alert_config(settings, args.alert_temp, args.alert_util_low_mins);
@@ -352,6 +364,27 @@ pub async fn run_ssh_mode(args: &ViewArgs, settings: &Settings) {
 }
 
 pub async fn run_view_mode(args: &ViewArgs, settings: &Settings) {
+    // Everything that can fail or has something to say comes before the TUI
+    // takes over the terminal.
+    let descriptor_limit = crate::utils::fd_limit::raise_nofile_soft_limit();
+    let session = match RemoteSession::prepare(
+        args.hosts.as_deref().unwrap_or_default(),
+        args.hostfile.as_deref(),
+        descriptor_limit,
+    ) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!(
+                "error: cannot load hosts from file {:?}: {e}",
+                args.hostfile.as_deref().unwrap_or_default()
+            );
+            std::process::exit(1);
+        }
+    };
+    for warning in session.warnings() {
+        eprintln!("Warning: {warning}");
+    }
+
     // Initialize application state for remote mode.
     // `is_local_mode = false` whenever any --hosts / --hostfile argument is
     // supplied, including a single remote host.  The UI renders Cluster
@@ -386,13 +419,7 @@ pub async fn run_view_mode(args: &ViewArgs, settings: &Settings) {
         DataCollector::with_notify(Arc::clone(&app_state), Arc::clone(&data_notify));
     let args_clone = args.clone();
     tokio::spawn(async move {
-        let hosts = args_clone.hosts.clone().unwrap_or_default();
-        let hostfile = args_clone.hostfile.clone();
-
-        // Remote mode
-        data_collector
-            .run_remote_mode(args_clone, hosts, hostfile)
-            .await;
+        data_collector.run_remote_mode(args_clone, session).await;
     });
 
     // Run UI loop with the same notification handle

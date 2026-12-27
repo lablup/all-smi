@@ -19,6 +19,15 @@ use crate::common::config::AppConfig;
 use crate::metrics::energy::EnergyKey;
 use crate::metrics::gpu_readings;
 
+/// Host component of a device's energy key.
+///
+/// Local mode uses the hostname, as the exporter does. A remote host reports
+/// its own hostname, so remote modes use the configured endpoint: otherwise
+/// two hosts reporting the same name would share energy accounting.
+fn energy_host(is_local_mode: bool, hostname: &str, host_id: &str) -> String {
+    if is_local_mode { hostname } else { host_id }.to_string()
+}
+
 /// Aggregates data from multiple sources and manages history tracking
 pub struct DataAggregator;
 
@@ -61,42 +70,33 @@ impl DataAggregator {
             state.gpu_info.len() + state.cpu_info.len() + state.chassis_info.len(),
         );
 
-        // Per-GPU samples. The `hostname` field is the label that ends
-        // up on the Prometheus metric and the TUI top-consumer view,
-        // so we use it as the host component of the key (same as
-        // other per-GPU exporters).
+        let local = state.is_local_mode;
+
+        // Per-GPU samples.
         // A GPU with no power reading contributes no sample at all. Feeding
         // the "unavailable" sentinel into the integrator would accumulate
         // negative joules and corrupt the running energy total (issue #325);
         // feeding a 0.0 would silently claim the device drew no energy.
         for gpu in &state.gpu_info {
+            let host = energy_host(local, &gpu.hostname, &gpu.host_id);
+            let key = EnergyKey::gpu(host, gpu.uuid.clone());
             if let Some(watts) = gpu.power_consumption_reading() {
-                let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
                 samples.push((key, Some(watts)));
             } else {
-                let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
                 state.energy.integrator_mut().note_seen(&key, now);
             }
         }
 
         // Per-CPU samples (Apple Silicon, some Intel/AMD chipsets).
         for cpu in &state.cpu_info {
-            let key = EnergyKey::cpu(cpu.hostname.clone());
+            let key = EnergyKey::cpu(energy_host(local, &cpu.hostname, &cpu.host_id));
             samples.push((key, cpu.power_consumption));
         }
 
         // Per-chassis samples.
         for chassis in &state.chassis_info {
-            // Local/API chassis records have historically used the exporter
-            // hostname as their counter identity. Remote records instead
-            // use the configured endpoint identifier so two endpoints that
-            // report the same hostname cannot share energy accounting.
-            let host = if state.is_local_mode {
-                &chassis.hostname
-            } else {
-                &chassis.host_id
-            };
-            let key = EnergyKey::chassis(host.clone());
+            let host = energy_host(local, &chassis.hostname, &chassis.host_id);
+            let key = EnergyKey::chassis(host);
             samples.push((key, chassis.total_power_watts));
         }
 
@@ -473,5 +473,43 @@ mod tests {
         assert_eq!(integrator.session_joules(&shared_hostname), 0.0);
         assert!(integrator.session_joules(&first) > 0.0);
         assert!(integrator.session_joules(&second) > integrator.session_joules(&first));
+    }
+
+    /// Issue #576: `hostname` comes from the endpoint, `host_id` from the
+    /// configuration.
+    #[test]
+    fn remote_gpu_and_cpu_energy_uses_the_endpoint_identity() {
+        use crate::device::CpuInfo;
+        use crate::metrics::gpu_readings::tests::apple;
+
+        let tracked = |is_local_mode: bool| {
+            let mut state = AppState::new();
+            state.is_local_mode = is_local_mode;
+            for host_id in ["endpoint-a:9090", "endpoint-b:9090"] {
+                let mut gpu = apple(None);
+                gpu.host_id = host_id.to_string();
+                gpu.hostname = "reported".to_string();
+                gpu.uuid = "GPU-1".to_string();
+                gpu.power_consumption = 100.0;
+                state.gpu_info.push(gpu);
+                state.cpu_info.push(CpuInfo {
+                    host_id: host_id.to_string(),
+                    hostname: "reported".to_string(),
+                    power_consumption: Some(50.0),
+                    ..CpuInfo::test_default()
+                });
+            }
+            DataAggregator::new().update_energy_counters(&mut state);
+            let integrator = state.energy.integrator();
+            ["endpoint-a:9090", "endpoint-b:9090", "reported"].map(|host| {
+                (
+                    integrator.has_samples(&EnergyKey::gpu(host, "GPU-1")),
+                    integrator.has_samples(&EnergyKey::cpu(host)),
+                )
+            })
+        };
+        let (yes, no) = ((true, true), (false, false));
+        assert_eq!(tracked(false), [yes, yes, no]);
+        assert_eq!(tracked(true), [no, no, yes]);
     }
 }

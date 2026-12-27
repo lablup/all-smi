@@ -23,6 +23,7 @@
 #![cfg(feature = "cli")]
 
 use all_smi::common::config_file::{self, ConfigError};
+use all_smi::utils::command::new_command;
 
 /// Shared mutex to serialise env-var mutation across tests. Cargo runs
 /// test functions on multiple threads by default; without this lock,
@@ -627,7 +628,7 @@ fn an_invalid_bind_address_stops_all_smi() {
     let path = dir.path().join("config.toml");
     let run = |config: &str, variable: Option<&str>, arguments: &[&str]| {
         std::fs::write(&path, config).unwrap();
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_all-smi"));
+        let mut command = new_command(env!("CARGO_BIN_EXE_all-smi"));
         command
             .args(["--config", path.to_str().unwrap(), "api"])
             .args(arguments)

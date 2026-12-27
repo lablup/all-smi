@@ -28,7 +28,7 @@
 //! requires sudo, which this project does not ask for on macOS.
 
 use crate::device::macos_native::get_thermal_state;
-use crate::device::macos_native::smc::SmcConnection;
+use crate::device::macos_native::smc::RetryingSmc;
 use crate::device::{ChassisInfo, ChassisReader, FanInfo};
 use crate::utils::get_hostname;
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ pub struct IntelMacChassisReader {
     /// Opened on first poll and reused. The reader runs on the UI refresh
     /// interval, so reconnecting per cycle would mean an IOKit service lookup
     /// and connection open every second.
-    smc: Mutex<SmcConnection>,
+    smc: Mutex<RetryingSmc>,
 }
 
 impl Default for IntelMacChassisReader {
@@ -53,7 +53,7 @@ impl IntelMacChassisReader {
     pub fn new() -> Self {
         Self {
             hostname: get_hostname(),
-            smc: Mutex::new(SmcConnection::default()),
+            smc: Mutex::new(RetryingSmc::default()),
         }
     }
 }
@@ -120,27 +120,25 @@ impl IntelMacChassisReader {
     /// Returns an empty snapshot when the SMC is unreachable, so a chassis
     /// block with thermal pressure alone is still produced.
     fn read_smc(&self) -> SmcSnapshot {
-        let Ok(mut guard) = self.smc.lock() else {
+        let Ok(mut connection) = self.smc.lock() else {
             return SmcSnapshot::default();
         };
-        let Some(smc) = guard.get() else {
-            return SmcSnapshot::default();
-        };
-
-        SmcSnapshot {
-            total_power_watts: smc.get_system_power(),
-            cpu_power_watts: smc.get_cpu_package_power(),
-            fans: smc
-                .get_fan_readings()
-                .into_iter()
-                .map(|fan| FanInfo {
-                    id: fan.index,
-                    name: fan.name(),
-                    speed_rpm: fan.actual_rpm,
-                    max_rpm: fan.max_rpm,
-                })
-                .collect(),
-        }
+        connection
+            .read(|smc| SmcSnapshot {
+                total_power_watts: smc.get_system_power(),
+                cpu_power_watts: smc.get_cpu_package_power(),
+                fans: smc
+                    .get_fan_readings()
+                    .into_iter()
+                    .map(|fan| FanInfo {
+                        id: fan.index,
+                        name: fan.name(),
+                        speed_rpm: fan.actual_rpm,
+                        max_rpm: fan.max_rpm,
+                    })
+                    .collect(),
+            })
+            .unwrap_or_default()
     }
 }
 

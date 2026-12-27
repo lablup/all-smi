@@ -558,3 +558,30 @@ fn cap_handle_count_one_over_boundary_is_clamped() {
     assert_eq!(safe, MAX_L0_HANDLES);
     assert_eq!(capped_u32, MAX_L0_HANDLES as u32);
 }
+
+// -------------------------------------------------------------------------
+// Pairing cards by position
+// -------------------------------------------------------------------------
+
+#[test]
+fn a_missing_card_does_not_shift_the_others() {
+    let list = |bdfs: &[&str]| bdfs.iter().map(|b| b.to_string()).collect::<Vec<_>>();
+    let (a, b, moved) = ("0000:03:00.0", "0000:04:00.0", "0000:0a:00.0");
+    let known = |bdfs: &[&str]| list(bdfs).into_iter().collect();
+
+    // The first card is missing: the second keeps its position.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[b]), &known(&[a, b]), 2),
+        [a, b]
+    );
+    // The first card is back on another bus: its old address is gone.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[b, moved]), &known(&[a, b, moved]), 2),
+        [b, moved]
+    );
+    // More devices than cards is the current enumeration as well.
+    assert_eq!(
+        super::bdfs_for_cards(list(&[a, b]), &known(&[a, b]), 1),
+        [a, b]
+    );
+}

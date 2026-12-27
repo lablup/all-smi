@@ -228,6 +228,7 @@ Local and remote collection share the `DataCollectionStrategy` trait in `src/vie
 - The companion `liball_smi_amd.so` retains the existing `libamdgpu_top` reader and exposes an opaque reader handle plus JSON buffers through the versioned `AmdPluginApiV1` C function table
 - The host validates the ABI version, function-table size, and wire-format identifier before creating a reader; mismatches fail closed and appear in `amd.libamdgpu_top.abi`
 - Search order is an explicit absolute `ALL_SMI_AMD_PLUGIN` override, the executable directory, executable-relative `../lib/all-smi`, `/usr/local/lib/all-smi`, and `/usr/lib/all-smi`; no current-directory or bare-name lookup is allowed, and `utils::path_trust` rejects a candidate unless every path component belongs to root or the running user and has no write access for others or for a group other than gid 0 (for the two executable-relative locations, the owners of the executable and the groups that can replace it are accepted as well)
+- Release builds of the companion use `panic = "unwind"` (`CARGO_PROFILE_RELEASE_PANIC=unwind`) although the host binary aborts on panic, so a panic in `libamdgpu_top` costs one card one reading, and one that escapes the per-card guard is caught at the C boundary; the crate does not compile in release mode with `panic = "abort"`
 - Missing plugins, missing native dependencies, and sampling/serialization failures degrade to an absent AMD reader without affecting startup or other backends
 - Release tarballs keep the companion beside the binary, Homebrew installs it to the formula's `lib/all-smi`, and Debian/PPA packages install it to `/usr/lib/all-smi`
 
@@ -239,7 +240,7 @@ Local and remote collection share the `DataCollectionStrategy` trait in `src/vie
 - Discrete VRAM tracking via i915 `mem_info_vram_total` or xe `tile0/vram0/total_bytes`; integrated GPUs report zero
 - Engine-busy utilization via `src/device/readers/intel_gpu_engine.rs`: walks sysfs per-engine `busy`/`busy_ns` monotonic counters exposed by both i915 (flat and nested layouts) and xe (single-GT and multi-GT layouts), delta-computes per-engine percentages each refresh, and surfaces `max(render, compute)` as `GpuInfo.utilization`. The first refresh per card is a seeding call returning `0.0`; real values appear from the second refresh. When the kernel exposes no engine counters, `detail["Utilization"]` carries an explanatory note and `utilization` stays `0.0`. The PMU `perf_event_open(2)` fallback used by `intel_gpu_top` on older kernels is deferred to future work. On Xe, when the engine counters are unavailable, `src/device/readers/intel_gpu_gtidle.rs` falls back to GT active residency derived from `idle_residency_ms` deltas, taking the max over GTs. A zero delta counts as full activity only from a counter already seen advancing; a counter that never advanced is treated as frozen and excluded, and when every counter is frozen the utilization stays `0.0` with a "not advancing" note in `detail["Utilization"]` rather than a false 100%.
 - Per-process GPU memory accounting via `src/device/readers/intel_gpu_fdinfo.rs`: walks `/proc/<pid>/fd/` to find file descriptors opened against an Intel DRM minor (`cardN` or `renderD<M>`), parses the matching `/proc/<pid>/fdinfo/<fd>` block for `drm-resident-{local0,system}` (i915) or `drm-resident-{vram0,gtt}` (xe), and dedupes shared fds by `drm-client-id` so processes that `dup(2)` a DRM fd are not double-counted. Permission errors degrade silently per-process. Per-process engine-time utilization (delta-tracked counters keyed on `drm-client-id`) is deferred to a follow-up.
-- Level Zero Sysman backend via `src/device/readers/intel_gpu_level_zero.rs`, gated on the `all_smi_level_zero` cfg that `build.rs` emits for every Linux and Windows target. It adds no dependency and opens nothing on a machine with no Intel GPU, so it is unconditional rather than opt-in; the `level_zero` cargo feature survives as an accepted no-op. It dynamically loads `libze_loader.so.1` / `libze_loader.so` on Linux or `ze_loader.dll` on Windows via `libloading`, prefers `zesInit` when present, never mutates `ZES_ENABLE_SYSMAN` from lazy reader initialization, and enumerates Intel devices by PCI BDF. Sysman is the preferred Intel vendor source per metric family when values are fresh and sane: temperature, fresh energy-counter power deltas, dedicated/local memory state, fresh engine-activity deltas, and frequency can override the sysfs/WMI baseline. Seeded delta families (`power`, `engine util`) are tracked as seeded and do not overwrite fallbacks until a second sample produces a valid delta. Linux fan keeps hwmon priority and falls back to Sysman; Windows uses Sysman fan data when available. Missing loaders, missing optional symbols, unsupported domains, permission errors, and bad return codes degrade that metric family only. `detail["Source: <field>"]` records mixed-source results, while `detail["Metrics Source"]` remains a coarse summary.
+- Level Zero Sysman backend via `src/device/readers/intel_gpu_level_zero.rs`, gated on the `all_smi_level_zero` cfg that `build.rs` emits for every Linux and Windows target. It adds no dependency and opens nothing on a machine with no Intel GPU, so it is unconditional rather than opt-in; the `level_zero` cargo feature survives as an accepted no-op. It dynamically loads `libze_loader.so.1` / `libze_loader.so` on Linux or `ze_loader.dll` on Windows via `libloading`, prefers `zesInit` when present, never mutates `ZES_ENABLE_SYSMAN` from lazy reader initialization, and enumerates Intel devices by PCI BDF. Sysman is the preferred Intel vendor source per metric family when values are fresh and sane: temperature, fresh energy-counter power deltas, dedicated/local memory state, fresh engine-activity deltas, and frequency can override the sysfs/WMI baseline. Seeded delta families (`power`, `engine util`) are tracked as seeded and do not overwrite fallbacks until a second sample produces a valid delta. Linux fan keeps hwmon priority and falls back to Sysman; Windows uses Sysman fan data when available. Missing loaders, missing optional symbols, unsupported domains, permission errors, and bad return codes degrade that metric family only. A card that Sysman does not list, or that returned nothing for 5 refreshes (a driver reload or a display-driver reset), makes the devices be enumerated again at most once per 60 seconds, and every card then binds to the new handles. A loader library that is missing is looked for again after 60 seconds, doubling to an hour. A failed `zeInit` is not repeated on Linux, because the loader keeps the first result until the process ends. `detail["Source: <field>"]` records mixed-source results, while `detail["Metrics Source"]` remains a coarse summary.
 
 #### Intel Gaudi (`src/device/readers/gaudi.rs`, `src/device/hlsmi/`)
 - Uses `hl-smi` command running as a background process
@@ -306,16 +307,17 @@ pub mod cpu_windows_arm;
 ### Connection Management
 
 #### Connection Pool Configuration
-- **Pool Size**: 200 idle connections per host
+- **Pool Size**: 1 idle connection per host, because each refresh makes one request per host
 - **Keep-Alive**: TCP keepalive for persistent connections
 - **Timeouts**: 1-second connect timeout and 3-second request timeout per attempt, inside a 4-second budget for the whole scrape tick, so one attempt always ends before the tick deadline
 - **Concurrency**: Limited to 128 simultaneous connections; each tick spawns one task per configured host, so concurrency follows hostfile reloads
+- **Open files** (`utils/fd_limit.rs`): `view` with `--hosts`, `--hostfile`, or `--ssh` and `record --source remote` first raise the soft `RLIMIT_NOFILE` toward the hard limit, up to 65,536 (10,240 on macOS). The HTTP client never contacts more hosts at once than descriptors are free, with 64 kept in reserve. If an idle connection per host does not fit, it keeps none. With a watched hostfile that is decided for 1000 hosts, because the list can grow. A warning is printed before the TUI starts when the hosts known then do not fit. SSH mode, which holds one connection per target, exits with an error instead
 
 #### Resilience Features
 
 1. **Retry Logic**
    - Fast failures (connection refused, HTTP 5xx) retry up to 3 attempts with 50ms and 100ms pauses; a timeout is not retried
-   - Hosts still pending at the tick deadline are reported `timeout` (not left at their previous status) and count as failures
+   - Hosts still pending at the tick deadline are reported `timeout` (not left at their previous status) and count as failures, except hosts that got no connection slot, or got one with less than the connect timeout left: they are reported as queued, do not back off, and the next tick starts with the first of them
 
 2. **Per-host Backoff** (`network/host_backoff.rs`)
    - After the second consecutive failure a host is skipped for `min(2 s * 2^(failures - 2), 60 s)` and reported `backing-off`; one success clears it
@@ -343,17 +345,18 @@ pub mod cpu_windows_arm;
 
 1. **SSRF Prevention**
    - Only `http` and `https` endpoints are accepted
-   - Localhost and private addresses are allowed, with a one-time warning
+   - Localhost and private addresses are allowed, with a warning before the first scrape unless `SUPPRESS_LOCALHOST_WARNING` is set
    - The path is always `/metrics`; query and fragment are dropped
+   - Redirects are not followed, so a monitored host cannot make the viewer send requests elsewhere
 
 2. **Authentication**
    - Bearer token support via `ALL_SMI_AUTH_TOKEN`
-   - Automatic header injection
-   - Secure credential handling
+   - With a token set, a non-loopback `http://` host is not contacted and reports `insecure-auth`, unless `ALL_SMI_ALLOW_INSECURE_AUTH` is set. The default is one constant in `network/client.rs`
+   - A proxy that would read the token on its way to a loopback host is reported at startup. The check uses the same proxy matcher as the HTTP client
 
-3. **Rate Limiting**
-   - 10 requests/second per host
-   - One-second window that restarts after it expires
+3. **Untrusted Endpoints**
+   - Connection status, the rows on host tabs (devices, storage, vGPU, MIG, chassis, topology), and energy totals are keyed by the configured endpoint, never by the name or GPU UUID a host reports. Recorded rows without an endpoint fall back to the hostname
+   - Utilization is clamped to 0-100% and power to 100 kW as they are parsed, also for SSH rows, and process CPU to 100% for each of 1024 cores. DLA, CPU tier, and PE readings out of range are dropped, and so is a line whose value is too large for a 64-bit float
 
 ## Terminal UI Implementation
 
@@ -516,7 +519,7 @@ The TUI restores the terminal on exit and from a panic hook (`src/view/terminal_
 
 ### Container Awareness
 
-- Detects containerized environments
+- Detects containerized environments. A cgroup v2 path below the root counts only when a CPU, memory, or cpuset limit applies to it, because every systemd service and login session has such a path. Marker files (`/.dockerenv`, `/run/.containerenv`, `/run/systemd/container`) and the cgroup names of the container runtimes count without a limit
 - Adjusts behavior appropriately
 - Respects resource limits
 - Handles namespace isolation
@@ -667,7 +670,7 @@ The trait defines a unified interface for all data collection strategies, enabli
 ###### RemoteCollector
 - Fetches metrics from remote All-SMI instances via HTTP
 - Parses Prometheus format metrics
-- Implements connection pooling and rate limiting
+- Implements connection pooling and limits concurrent connections
 - Features:
   - Concurrent connection management (semaphore-based)
   - Line parsing without regular expressions or per-line allocation

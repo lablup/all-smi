@@ -18,6 +18,7 @@
 use std::os::unix::net::UnixListener as StdUnixListener;
 
 use super::*;
+use crate::utils::command::new_command;
 
 /// Run the test `name` of this module alone in a process of its own, and
 /// return `true` in that process. Binding a socket changes the umask of the
@@ -29,7 +30,7 @@ fn in_own_process(name: &str) -> bool {
         return true;
     }
     let module = module_path!().split_once("::").unwrap().1;
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = new_command(std::env::current_exe().unwrap())
         .args(["--exact", &format!("{module}::{name}")])
         .env(MARKER, "1")
         .output()
