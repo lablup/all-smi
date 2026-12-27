@@ -148,13 +148,9 @@ fn parse_card(
             "Used memory (B)",
         ],
     )
-    .unwrap_or_else(|| {
-        if let Some(pct) = memory_utilization_pct {
-            ((pct / 100.0) * total_memory_bytes as f64) as u64
-        } else {
-            0
-        }
-    });
+    .unwrap_or(
+        memory_utilization_pct.map_or(0, |pct| ((pct / 100.0) * total_memory_bytes as f64) as u64),
+    );
 
     // rocm-smi reports several temperatures; we pick the edge (junction)
     // temperature because that is what nvidia-smi's `temperature.gpu`

@@ -358,8 +358,7 @@ fn is_arc_model_token(token: &str) -> bool {
         return false;
     }
     // `a770`, `b580`, `b390`: letter then digits.
-    let letter_first =
-        matches!(bytes[0], b'a' | b'b' | b'c' | b'd') && bytes[1..].iter().all(u8::is_ascii_digit);
+    let letter_first = matches!(bytes[0], b'a'..=b'd') && bytes[1..].iter().all(u8::is_ascii_digit);
     // `140v`, `130v`: digits then the Lunar Lake suffix.
     let suffix_last =
         bytes[bytes.len() - 1] == b'v' && bytes[..bytes.len() - 1].iter().all(u8::is_ascii_digit);
