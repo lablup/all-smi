@@ -959,15 +959,17 @@ async fn an_evicted_device_keeps_its_total_across_compaction_and_return() {
     let mut session = open_session(&path);
 
     meter.flush(&mut session, &path).await;
+    // On Windows nobody else can read the file while the session has it.
+    drop(session);
     assert!(!is_tracked(&meter).await, "the idle device is evicted");
     assert!(is_compacted(&path));
     assert_eq!(replayed(&path, &key()), 1_000.0);
 
     // A later compaction carries the total as well.
-    drop(session);
     make_compaction_due(&path);
     let mut session = open_session(&path);
     meter.flush(&mut session, &path).await;
+    drop(session);
     assert!(is_compacted(&path));
     assert_eq!(replayed(&path, &key()), 1_000.0);
 
@@ -984,7 +986,9 @@ async fn an_evicted_device_keeps_its_total_across_compaction_and_return() {
         integrator.record_sample(key(), back + Duration::from_secs(10), 100.0);
     }
     assert_eq!(meter.integrated().await, 2_000.0);
+    let mut session = open_session(&path);
     meter.flush(&mut session, &path).await;
+    drop(session);
     assert_eq!(replayed(&path, &key()), 2_000.0, "counted once");
 
     // A restarted process finds the same total.
@@ -1004,6 +1008,7 @@ async fn an_evicted_total_is_in_the_file_before_the_next_compaction() {
     let mut session = open_session(&path);
 
     meter.flush(&mut session, &path).await;
+    drop(session);
     assert!(!is_tracked(&meter).await);
     assert_eq!(replayed(&path, &key()), 1_000.0);
 }
@@ -1025,12 +1030,13 @@ async fn a_failed_write_evicts_nothing() {
     }
 
     meter.flush(&mut session, &path).await;
+    drop(session);
     assert!(!is_tracked(&meter).await);
     assert_eq!(replayed(&path, &key()), 1_000.0);
 }
 
 #[test]
-fn the_device_cap_is_logged_once_until_there_is_room() {
+fn the_device_cap_is_logged_once_an_hour_at_most() {
     let log = Log::capture();
     let warning = ["WARN", "energy: tracking 10000 devices, the maximum"];
     let mut integ = PowerIntegrator::default();
@@ -1043,7 +1049,13 @@ fn the_device_cap_is_logged_once_until_there_is_room() {
     fill(&mut integ, "first", origin);
     assert_eq!(log.count(&warning), 1);
 
-    let later = origin + IDLE_EVICT_AFTER;
+    // Room for a moment only: the warning is not repeated.
+    let soon = origin + Duration::from_secs(1);
+    integ.evict_idle(origin + IDLE_EVICT_AFTER, false, |_, _| true);
+    fill(&mut integ, "churn", soon);
+    assert_eq!(log.count(&warning), 1);
+
+    let later = soon + IDLE_EVICT_AFTER;
     integ.evict_idle(later, false, |_, _| true);
     fill(&mut integ, "second", later);
     assert_eq!(log.count(&warning), 2, "a new episode is logged again");
@@ -1063,18 +1075,26 @@ async fn a_second_server_replays_the_wal_but_does_not_persist() {
         startup.replay.lookup(key.host_hash(), key.device_hash())
     };
 
-    let first = super::start(&path).await;
+    let first = super::start(&path, Duration::ZERO).await;
     assert!(first.persist);
     assert_eq!(recorded(&first), Some(500.0));
 
-    let second = super::start(&path).await;
+    let second = super::start(&path, Duration::ZERO).await;
     assert!(!second.persist);
     assert_eq!(recorded(&second), Some(500.0));
     let shown = path.display().to_string();
     assert_eq!(log.count(&["WARN", "another all-smi is using", &shown]), 1);
 
-    drop(first);
-    assert!(super::start(&path).await.persist);
+    // A server that starts while its predecessor shuts down waits for it,
+    // and then sees what that one wrote last.
+    let shutdown = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        append_earlier(&path, 70.0);
+        drop(first);
+    };
+    let (successor, ()) = tokio::join!(super::start(&path, PATIENCE), shutdown);
+    assert!(successor.persist);
+    assert_eq!(recorded(&successor), Some(570.0));
 }
 
 /// More totals than the replay index holds: the ones it had to skip are not
@@ -1101,8 +1121,10 @@ async fn a_file_with_too_many_devices_is_not_compacted() {
     let mut session = open_session(&path);
     meter.add_1000_joules(1).await;
     meter.flush(&mut session, &path).await;
+    drop(session);
 
     assert!(len(&path) > WAL_MAX_BYTES);
+    assert_eq!(log.count(&["WARN", "also after a restart"]), 1);
     let earlier = earlier_key().device_hash().to_le_bytes();
     let bytes = std::fs::read(&path).unwrap();
     assert!(

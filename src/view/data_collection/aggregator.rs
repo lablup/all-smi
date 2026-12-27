@@ -73,6 +73,9 @@ impl DataAggregator {
             if let Some(watts) = gpu.power_consumption_reading() {
                 let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
                 samples.push((key, Some(watts)));
+            } else {
+                let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
+                state.energy.integrator_mut().note_seen(&key, now);
             }
         }
 
@@ -112,7 +115,7 @@ impl DataAggregator {
             }
             integrator.record_sample(key, now, watts);
         }
-        state.evict_unpersisted_energy(now);
+        state.finish_energy_cycle(now);
     }
 
     fn update_cpu_history(&self, state: &mut AppState) {

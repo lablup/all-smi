@@ -261,9 +261,14 @@ pub struct PowerIntegrator {
     /// Gap threshold above which we switch from trapezoidal to
     /// hold-last integration.
     gap_interpolate: Duration,
-    /// The warning about [`MAX_DEVICES`] was logged and the map has been
-    /// full since.
-    cap_logged: bool,
+    /// A device was refused at [`MAX_DEVICES`], and the map has been full
+    /// since.
+    cap_reached: bool,
+    /// When that was last logged. Steady churn can reach the cap again right
+    /// after every eviction.
+    cap_warned_at: Option<Instant>,
+    /// The last warning has not been shown yet, see [`Self::take_cap_notice`].
+    cap_notice: bool,
 }
 
 impl Default for PowerIntegrator {
@@ -277,7 +282,24 @@ impl PowerIntegrator {
         Self {
             devices: HashMap::new(),
             gap_interpolate,
-            cap_logged: false,
+            cap_reached: false,
+            cap_warned_at: None,
+            cap_notice: false,
+        }
+    }
+
+    /// Whether devices were refused at [`MAX_DEVICES`] since the last call,
+    /// at most once per logged warning. The TUI has no log output, so it
+    /// shows a notification instead.
+    pub(crate) fn take_cap_notice(&mut self) -> bool {
+        std::mem::take(&mut self.cap_notice)
+    }
+
+    /// Note that a device was polled at `t`, so that it does not count as
+    /// idle. Does not touch the energy totals or how a gap is charged.
+    pub(crate) fn note_seen(&mut self, key: &EnergyKey, t: Instant) {
+        if let Some(state) = self.devices.get_mut(key) {
+            state.last_seen = Some(t);
         }
     }
 
@@ -311,7 +333,7 @@ impl PowerIntegrator {
             !idle || pending || !park(key, state.lifetime_joules)
         });
         if self.devices.len() < MAX_DEVICES {
-            self.cap_logged = false;
+            self.cap_reached = false;
         }
         let evicted = before - self.devices.len();
         if evicted > 0 {
@@ -332,13 +354,18 @@ impl PowerIntegrator {
     /// keys and the incoming sample is for a new key, the sample is
     /// dropped (returns 0.0) to protect against unbounded memory growth
     /// from hostname/UUID churn. That is logged once until
-    /// [`Self::evict_idle`] has made room.
+    /// [`Self::evict_idle`] has made room, and at most once an hour.
     pub fn record_sample(&mut self, key: EnergyKey, t: Instant, watts: f64) -> f64 {
         let gap = self.gap_interpolate;
         if !self.can_track(&key) {
             // Cardinality cap: refuse to open a new bucket. Existing
             // buckets keep accumulating normally.
-            if !std::mem::replace(&mut self.cap_logged, true) {
+            let recent = self
+                .cap_warned_at
+                .is_some_and(|at| t.saturating_duration_since(at) < IDLE_EVICT_AFTER);
+            if !std::mem::replace(&mut self.cap_reached, true) && !recent {
+                self.cap_warned_at = Some(t);
+                self.cap_notice = true;
                 tracing::warn!(
                     "energy: tracking {MAX_DEVICES} devices, the maximum; devices that appear \
                      now are not accounted until idle ones are evicted"
@@ -1080,6 +1107,19 @@ mod tests {
         integ.evict_idle(t0 + IDLE_EVICT_AFTER, false, |_, _| true);
         assert_eq!(integ.devices.len(), 1);
         assert!(integ.has_samples(&present));
+    }
+
+    #[test]
+    fn a_device_noted_as_seen_is_not_idle_and_keeps_its_gap_rule() {
+        let t0 = Instant::now();
+        let mut integ = filled(EVICT_PRESSURE, t0);
+        let present = EnergyKey::gpu("host", "uuid-7");
+        integ.note_seen(&present, t0 + IDLE_EVICT_AFTER);
+        integ.evict_idle(t0 + IDLE_EVICT_AFTER, false, |_, _| true);
+        assert_eq!(integ.devices.len(), 1);
+        // The last reading is held across the gap, as without the note.
+        let delta = integ.record_sample(present, t0 + IDLE_EVICT_AFTER, 100.0);
+        assert_eq!(delta, 100.0 * IDLE_EVICT_AFTER.as_secs_f64());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::common::config_file::DisplaySettings;
 use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
-use crate::metrics::energy::EnergyAccountant;
+use crate::metrics::energy::{EnergyAccountant, MAX_DEVICES};
 use crate::metrics::energy_wal::WalReplayIndex;
 use crate::network::metrics_parser::ParsedProcessRow;
 use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
@@ -615,11 +615,18 @@ impl AppState {
         self.data_version = self.data_version.wrapping_add(1);
     }
 
-    /// Evict idle devices from the energy totals, for the collectors to call
-    /// at the end of a cycle. Without a flush task there is no WAL to keep
-    /// the totals in, so they go with the devices. With one, this does
-    /// nothing, because the flush task evicts.
-    pub(crate) fn evict_unpersisted_energy(&mut self, now: std::time::Instant) {
+    /// For the collectors to call after they fed a cycle's power samples.
+    ///
+    /// Tells the operator when devices are refused, and evicts idle ones.
+    /// Without a flush task there is no WAL to keep the totals in, so they go
+    /// with the devices. With one, the flush task evicts.
+    pub(crate) fn finish_energy_cycle(&mut self, now: Instant) {
+        if self.energy.integrator_mut().take_cap_notice() {
+            let _ = self.notifications.warning(format!(
+                "Energy: {MAX_DEVICES} devices tracked, the maximum. New ones are not counted \
+                 until idle ones are dropped"
+            ));
+        }
         if !self.energy_wal_persisting {
             self.energy
                 .integrator_mut()
@@ -631,7 +638,7 @@ impl AppState {
     #[cfg(all(test, unix))]
     pub(crate) fn fill_energy_with_idle_devices(&mut self) {
         use crate::metrics::energy::{EVICT_PRESSURE, EnergyKey, IDLE_EVICT_AFTER};
-        let then = std::time::Instant::now() - IDLE_EVICT_AFTER;
+        let then = Instant::now() - IDLE_EVICT_AFTER;
         for i in 0..EVICT_PRESSURE {
             let key = EnergyKey::gpu("host", format!("uuid-{i}"));
             self.energy.integrator_mut().record_sample(key, then, 100.0);

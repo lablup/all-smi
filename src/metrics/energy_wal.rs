@@ -335,16 +335,47 @@ pub(crate) struct WalStartup {
     pub(crate) lock: Option<WalLock>,
 }
 
+/// How long a starting server waits for another one to release the lock. A
+/// predecessor that is shutting down keeps it while open requests drain (3 s,
+/// `api::shutdown::DRAIN_LIMIT`) and during its final flush.
+#[cfg(feature = "cli")]
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(6);
+
+/// How much longer than its wait a lock attempt may take. A network
+/// filesystem without a lock service can block it.
+#[cfg(feature = "cli")]
+const LOCK_GRACE: Duration = Duration::from_secs(4);
+
+/// [`acquire_wal_lock`], repeated for up to `wait` while another process
+/// holds the lock.
+#[cfg(feature = "cli")]
+fn acquire_wal_lock_within(wal_path: &Path, wait: Duration) -> WalLockOutcome {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let outcome = acquire_wal_lock(wal_path);
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !matches!(outcome, WalLockOutcome::HeldByOther) {
+            return outcome;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
 /// Lock and replay the WAL for a starting server, off the async workers.
 ///
 /// The lock comes first, so that no other instance adds records between the
-/// replay and the first flush. Neither failure stops the server.
+/// replay and the first flush. Neither failure stops the server. `lock_wait`
+/// is [`LOCK_WAIT`] except in tests.
 #[cfg(feature = "cli")]
-pub(crate) async fn start(wal_path: &Path) -> WalStartup {
+pub(crate) async fn start(wal_path: &Path, lock_wait: Duration) -> WalStartup {
     let path = wal_path.to_path_buf();
-    let outcome = tokio::task::spawn_blocking(move || acquire_wal_lock(&path))
-        .await
-        .unwrap_or_else(|e| WalLockOutcome::Unavailable(io::Error::other(e)));
+    let attempt = tokio::task::spawn_blocking(move || acquire_wal_lock_within(&path, lock_wait));
+    // A lock granted after the timeout is released with the unused result.
+    let outcome = match tokio::time::timeout(lock_wait + LOCK_GRACE, attempt).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(e)) => WalLockOutcome::Unavailable(io::Error::other(e)),
+        Err(_) => WalLockOutcome::Unavailable(io::ErrorKind::TimedOut.into()),
+    };
     let (persist, lock) = match outcome {
         WalLockOutcome::Held(lock) => (true, Some(lock)),
         WalLockOutcome::HeldByOther => {
@@ -377,7 +408,8 @@ pub(crate) async fn start(wal_path: &Path) -> WalStartup {
 pub struct WalReplayIndex {
     entries: std::collections::HashMap<(u64, u64), f64>,
     source: ReplaySource,
-    /// The file had more devices than fit.
+    /// The file had more devices than fit. Compacting it would delete the
+    /// totals of the others.
     skipped_devices: bool,
 }
 
@@ -411,11 +443,9 @@ impl WalReplayIndex {
         }
     }
 
-    /// Whether the file has totals that were not loaded, so that compacting
-    /// it would delete them.
     #[cfg(feature = "cli")]
-    fn is_incomplete(&self) -> bool {
-        self.source == ReplaySource::Failed || self.skipped_devices
+    fn is_unloaded(&self) -> bool {
+        self.source == ReplaySource::Failed
     }
 
     /// Length of the part of the file whose totals this process has. `None`
@@ -854,11 +884,26 @@ impl WalSession {
 
     /// Whether the file may hold records that this process's totals do not
     /// include. Logs the first time it keeps a due compaction from running.
-    fn must_not_compact(&mut self, wal_path: &Path, replay_incomplete: bool) -> bool {
-        if !self.foreign_records && !replay_incomplete {
+    fn must_not_compact(
+        &mut self,
+        wal_path: &Path,
+        replay_failed: bool,
+        too_many_devices: bool,
+    ) -> bool {
+        if !self.foreign_records && !replay_failed && !too_many_devices {
             return false;
         }
-        if !std::mem::replace(&mut self.compaction_skip_logged, true) {
+        if std::mem::replace(&mut self.compaction_skip_logged, true) {
+            return true;
+        }
+        if too_many_devices {
+            tracing::warn!(
+                "energy WAL: {} is due for compaction but has the totals of more than \
+                 {MAX_DEVICES} devices, which cannot all be loaded; it keeps growing, also after \
+                 a restart",
+                wal_path.display()
+            );
+        } else {
             tracing::warn!(
                 "energy WAL: {} is due for compaction but may hold totals this process has not \
                  loaded; it keeps growing until all-smi restarts",
@@ -993,11 +1038,12 @@ async fn flush_cycle(
         return;
     };
 
-    let (deltas, replay_incomplete) = {
+    let (deltas, replay_failed, too_many_devices) = {
         let mut state = shared_state.write().await;
-        let replay_incomplete = state.energy_wal_replay.is_incomplete();
+        let replay_failed = state.energy_wal_replay.is_unloaded();
+        let too_many_devices = state.energy_wal_replay.skipped_devices;
         let deltas = state.energy.integrator_mut().drain_wal_deltas();
-        (deltas, replay_incomplete)
+        (deltas, replay_failed, too_many_devices)
     };
     let path = wal_path.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
@@ -1022,7 +1068,9 @@ async fn flush_cycle(
     if all_written && cycle == Cycle::Periodic {
         evict_idle_devices(shared_state).await;
     }
-    if !too_large || cycle == Cycle::Final || session.must_not_compact(wal_path, replay_incomplete)
+    if !too_large
+        || cycle == Cycle::Final
+        || session.must_not_compact(wal_path, replay_failed, too_many_devices)
     {
         session.writer = Some(writer);
         return;
@@ -1483,7 +1531,14 @@ mod tests {
         let second = acquire_wal_lock(&path);
         assert!(matches!(second, WalLockOutcome::HeldByOther), "{second:?}");
         drop(first);
-        let third = acquire_wal_lock(&path);
+        // A process that another test is spawning holds a copy of the
+        // descriptor until its `exec`.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut third = acquire_wal_lock(&path);
+        while matches!(third, WalLockOutcome::HeldByOther) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            third = acquire_wal_lock(&path);
+        }
         assert!(matches!(third, WalLockOutcome::Held(_)), "{third:?}");
 
         assert!(!path.exists(), "locking does not create the WAL");

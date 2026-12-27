@@ -150,11 +150,12 @@ pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
     let mut wal_to_persist = None;
     let mut wal_lock = None;
     if initial_state.energy_config.wal_enabled {
+        use crate::metrics::energy_wal::LOCK_WAIT;
         match crate::metrics::energy_wal::resolve_wal_path(
             initial_state.energy_config.wal_path.as_deref(),
         ) {
             Some(wal_path) => {
-                let startup = crate::metrics::energy_wal::start(&wal_path).await;
+                let startup = crate::metrics::energy_wal::start(&wal_path, LOCK_WAIT).await;
                 initial_state.energy_wal_replay = startup.replay;
                 initial_state.energy_wal_persisting = startup.persist;
                 wal_lock = startup.lock;
