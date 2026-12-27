@@ -1017,12 +1017,7 @@ fn handle_up_arrow(state: &mut AppState, args: &ViewArgs) {
         }
     } else {
         // Local mode - process list scrolling
-        if state.selected_process_index > 0 {
-            state.selected_process_index -= 1;
-        }
-        if state.selected_process_index < state.start_index {
-            state.start_index = state.selected_process_index;
-        }
+        select_process(state, state.selected_process_index.saturating_sub(1));
     }
 }
 
@@ -1067,15 +1062,7 @@ fn handle_down_arrow(state: &mut AppState, args: &ViewArgs) {
         }
     } else {
         // Local mode - process list scrolling
-        if !state.process_info.is_empty()
-            && state.selected_process_index < state.process_info.len() - 1
-        {
-            state.selected_process_index += 1;
-        }
-        let visible = get_visible_process_rows(state);
-        if visible > 0 && state.selected_process_index >= state.start_index + visible {
-            state.start_index = state.selected_process_index - visible + 1;
-        }
+        select_process(state, state.selected_process_index.saturating_add(1));
     }
 }
 
@@ -1134,10 +1121,10 @@ fn handle_page_up(state: &mut AppState, args: &ViewArgs) {
     } else {
         // Local mode - page up through process list
         let page_size = get_visible_process_rows(state).max(1);
-        state.selected_process_index = state.selected_process_index.saturating_sub(page_size);
-        if state.selected_process_index < state.start_index {
-            state.start_index = state.selected_process_index;
-        }
+        select_process(
+            state,
+            state.selected_process_index.saturating_sub(page_size),
+        );
     }
 }
 
@@ -1173,15 +1160,11 @@ fn handle_page_down(state: &mut AppState, args: &ViewArgs) {
         }
     } else {
         // Local mode - page down through process list
-        if !state.process_info.is_empty() {
-            let visible = get_visible_process_rows(state);
-            let page_size = visible.max(1);
-            state.selected_process_index =
-                (state.selected_process_index + page_size).min(state.process_info.len() - 1);
-            if visible > 0 && state.selected_process_index >= state.start_index + visible {
-                state.start_index = state.selected_process_index - visible + 1;
-            }
-        }
+        let page_size = get_visible_process_rows(state).max(1);
+        select_process(
+            state,
+            state.selected_process_index.saturating_add(page_size),
+        );
     }
 }
 
@@ -1207,6 +1190,19 @@ fn displayed_process_count(state: &AppState) -> usize {
         .filter(|p| !state.gpu_filter_enabled || p.used_memory > 0)
         .filter(|p| query.is_none_or(|expr| crate::ui::filter_dsl::apply(Some(expr), *p)))
         .count()
+}
+
+/// Select process row `target`, limited to the rows the renderer shows, and
+/// scroll just enough to keep it on screen.
+fn select_process(state: &mut AppState, target: usize) {
+    let selected = target.min(displayed_process_count(state).saturating_sub(1));
+    let visible = get_visible_process_rows(state);
+    state.selected_process_index = selected;
+    if selected < state.start_index {
+        state.start_index = selected;
+    } else if visible > 0 && selected >= state.start_index + visible {
+        state.start_index = selected - visible + 1;
+    }
 }
 
 fn handle_home(state: &mut AppState, args: &ViewArgs) {
@@ -1572,6 +1568,22 @@ mod tests {
         state.gpu_filter_enabled = true;
         handle_key_event(key(KeyCode::End), &mut state, &args()).await;
         assert_eq!((state.selected_process_index, state.start_index), (29, 20));
+
+        // Down and PageDown must stop there too.
+        for code in [KeyCode::Down, KeyCode::PageDown] {
+            handle_key_event(key(code), &mut state, &args()).await;
+            assert_eq!((state.selected_process_index, state.start_index), (29, 20));
+        }
+        handle_key_event(key(KeyCode::PageUp), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (19, 19));
+        handle_key_event(key(KeyCode::PageDown), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (29, 20));
+
+        // A selection left past the end by a shrinking list recovers.
+        state.selected_process_index = 80;
+        state.start_index = 75;
+        handle_key_event(key(KeyCode::Up), &mut state, &args()).await;
+        assert_eq!((state.selected_process_index, state.start_index), (29, 29));
 
         state.process_info.clear();
         handle_key_event(key(KeyCode::End), &mut state, &args()).await;
