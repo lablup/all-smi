@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore, broadcast};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 use tokio::task::JoinError;
 
 use crate::api::handlers::events::configured_max_subscribers;
@@ -67,6 +67,11 @@ use crate::snapshot::Snapshot;
 /// frames". Clients see the gap through the synthesised `event: lag`
 /// emitted by the SSE handler.
 pub const FRAME_BUFFER: usize = 16;
+
+/// How many bodies are serialized at the same time. The blocking pool also
+/// runs the device readers, so requests for ever different bodies must not be
+/// able to fill it, or to use every core.
+const MAX_PARALLEL_BODIES: usize = 4;
 
 /// Broadcast bus handed to the axum router as shared state.
 ///
@@ -96,6 +101,8 @@ struct Inner {
     collection_interval: Duration,
     /// Serialized bodies of the newest frame, one per `(filter, pretty)`.
     bodies: Mutex<FrameBodyCache>,
+    /// [`MAX_PARALLEL_BODIES`] permits.
+    body_slots: Arc<Semaphore>,
     #[cfg(test)]
     probe: SerializeProbe,
     /// State of the `/snapshot` fresh-collect fallback: its single-flight
@@ -127,11 +134,26 @@ pub struct SseSlot {
 #[derive(Default)]
 struct FrameBodyCache {
     seq: u64,
-    bodies: HashMap<(SectionFilter, bool), BodyCell>,
+    bodies: BodyCells,
 }
 
-/// One cached body, filled by the first caller for its key.
-type BodyCell = Arc<OnceCell<Arc<str>>>;
+type BodyCells = HashMap<(SectionFilter, bool), BodyCell>;
+
+/// One cached body. The caller that locks the cell while it is empty fills it.
+type BodyCell = Arc<tokio::sync::Mutex<Option<Arc<str>>>>;
+
+impl FrameBodyCache {
+    /// Start over for frame `seq` unless the cache is at that one or a newer
+    /// one. Returns the old cells, to be dropped without the lock: they may
+    /// hold many megabytes.
+    fn advance_to(&mut self, seq: u64) -> BodyCells {
+        if seq <= self.seq {
+            return BodyCells::new();
+        }
+        self.seq = seq;
+        std::mem::take(&mut self.bodies)
+    }
+}
 
 /// Why [`FrameBus::body_for`] has no body.
 #[derive(Debug, thiserror::Error)]
@@ -214,6 +236,7 @@ impl FrameBus {
                 next_seq: AtomicU64::new(1),
                 collection_interval,
                 bodies: Mutex::new(FrameBodyCache::default()),
+                body_slots: Arc::new(Semaphore::new(MAX_PARALLEL_BODIES)),
                 #[cfg(test)]
                 probe: SerializeProbe::default(),
                 fallback,
@@ -239,6 +262,9 @@ impl FrameBus {
             let mut guard = self.inner.latest.write().await;
             *guard = Some(frame.clone());
         }
+        // Not left to the next request, which may never come.
+        let old_bodies = lock_ignoring_poison(&self.inner.bodies).advance_to(seq);
+        drop(old_bodies);
         // A `broadcast::Sender::send` returns `Err` only when every
         // receiver has been dropped. That is the "no clients connected"
         // steady state and is expected, so it must not bubble up.
@@ -270,9 +296,11 @@ impl FrameBus {
     /// while callers for other keys are not blocked. After an error the next
     /// caller tries again.
     ///
-    /// The cell is filled by a task of its own. A client that disconnects
-    /// drops the future of its request, and if that were the one filling the
-    /// cell, its work would be lost and a waiter would start over.
+    /// A client that disconnects drops the future of its request. If that was
+    /// still waiting, for another caller or for one of the
+    /// [`MAX_PARALLEL_BODIES`] slots, it leaves no work behind and the next
+    /// waiter takes its place. A serialization that already runs finishes and
+    /// fills the cell for the others.
     pub async fn body_for(
         &self,
         frame: &LatestFrame,
@@ -280,20 +308,17 @@ impl FrameBus {
         pretty: bool,
     ) -> Result<Arc<str>, BodyError> {
         let snapshot = Arc::clone(&frame.snapshot);
-        let filter = *filter;
-        let Some(cell) = self.body_cell(frame.seq, filter, pretty) else {
-            return self.serialize(snapshot, filter, pretty).await;
+        let Some(cell) = self.body_cell(frame.seq, *filter, pretty) else {
+            return self.serialize(snapshot, *filter, pretty).await;
         };
-        if let Some(body) = cell.get() {
+        let mut cell = cell.lock_owned().await;
+        if let Some(body) = &*cell {
             return Ok(Arc::clone(body));
         }
-        let bus = self.clone();
-        tokio::spawn(async move {
-            cell.get_or_try_init(|| bus.serialize(snapshot, filter, pretty))
-                .await
-                .cloned()
+        self.serialize_and(snapshot, *filter, pretty, move |body| {
+            *cell = Some(Arc::clone(body));
         })
-        .await?
+        .await
     }
 
     /// [`serialize_filtered`] on the blocking pool, uncached. The JSON of a
@@ -304,19 +329,35 @@ impl FrameBus {
         filter: SectionFilter,
         pretty: bool,
     ) -> Result<Arc<str>, BodyError> {
+        self.serialize_and(snapshot, filter, pretty, |_| ()).await
+    }
+
+    /// [`Self::serialize`], and hand the body to `store` on the blocking pool,
+    /// which happens even when the caller has gone away by then.
+    async fn serialize_and(
+        &self,
+        snapshot: Arc<Snapshot>,
+        filter: SectionFilter,
+        pretty: bool,
+        store: impl FnOnce(&Arc<str>) + Send + 'static,
+    ) -> Result<Arc<str>, BodyError> {
+        // The semaphore is never closed, so this cannot fail.
+        let slot = Arc::clone(&self.inner.body_slots).acquire_owned().await;
         #[cfg(test)]
         let inner = Arc::clone(&self.inner);
-        let body = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
             #[cfg(test)]
             {
                 inner.probe.started.fetch_add(1, Ordering::SeqCst);
                 drop(inner.probe.hold.blocking_lock());
             }
             // The conversion copies the text, so it belongs in here as well.
-            serialize_filtered(&snapshot, &filter, pretty).map(Arc::from)
+            let body = Arc::from(serialize_filtered(&snapshot, &filter, pretty)?);
+            store(&body);
+            Ok(body)
         })
-        .await??;
-        Ok(body)
+        .await?
     }
 
     /// The cache cell of one key, or `None` when frame `seq` is older than the
@@ -326,10 +367,8 @@ impl FrameBus {
         if seq < cache.seq {
             return None;
         }
-        if seq > cache.seq {
-            cache.bodies.clear();
-            cache.seq = seq;
-        }
+        // Only for a request that comes between the two steps of `publish`.
+        cache.advance_to(seq);
         Some(Arc::clone(
             cache.bodies.entry((filter, pretty)).or_default(),
         ))

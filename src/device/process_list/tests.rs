@@ -575,6 +575,34 @@ fn command_policy_changes_only_the_command() {
     }
 }
 
+/// The API keeps up to 16 frames of rows, so a row holds only the part of the
+/// command line that can still be exported.
+#[test]
+fn command_policy_gives_back_the_memory_of_a_long_command_line() {
+    use crate::parsing::sanitize::MAX_COMMAND_BYTES;
+    // The cut falls inside a character of three bytes.
+    let long = format!("python {}", "\u{ac00}".repeat(1 << 18));
+    for (command, max_bytes) in [
+        (CommandPolicy::Full, MAX_COMMAND_BYTES),
+        (CommandPolicy::Argv0, "python".len()),
+        (CommandPolicy::Omit, 0),
+    ] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::Gpu,
+            command,
+        };
+        let mut row = process(1, "uuid-a", 1, true);
+        row.command = long.clone();
+        let mut rows = [row];
+        apply_process_policy(&mut rows, &policy);
+        let kept = &rows[0].command;
+        assert!(long.starts_with(kept.as_str()));
+        assert!((max_bytes.saturating_sub(3)..=max_bytes).contains(&kept.len()));
+        assert!(kept.capacity() <= max_bytes + 16, "{command}");
+    }
+}
+
 #[test]
 fn process_setting_names_round_trip() {
     for scope in [ProcessScope::Gpu, ProcessScope::All] {

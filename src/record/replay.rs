@@ -96,6 +96,11 @@ const ZSTD_WINDOW_LOG_MAX: u32 = 27;
 /// belt-and-suspenders cap.
 pub const MAX_HEADER_HOSTS: usize = 1024;
 
+/// Most index checkpoints remembered. The recorder writes one per 1000 frames,
+/// so all of them are up to 65 million frames. Beyond that they are kept
+/// further apart, and a seek reads more frames after the nearest one.
+const MAX_INDEX_POINTS: usize = 65_536;
+
 /// Per-tick ceiling on the number of rejected (malformed / empty) lines
 /// `read_next_data_frame` scans before it yields control back to the
 /// caller. A hostile file with millions of malformed lines would
@@ -217,6 +222,9 @@ pub struct Replayer {
     /// instead of by seeking bytes. Fast enough for the usual 1000-frame
     /// spacing.
     index_points: Vec<IndexPoint>,
+    /// Fewest frames between two of `index_points`. Grows when there are
+    /// [`MAX_INDEX_POINTS`] of them.
+    index_spacing: u64,
     /// Stream line counter for the forward reader. Used so the sparse
     /// index can hand out lines-from-start to the seeker.
     line_number: u64,
@@ -262,6 +270,7 @@ impl Replayer {
             next_disk_seq: 0,
             eof: false,
             index_points: Vec::new(),
+            index_spacing: 1,
             line_number: 0,
         };
         // Peek first line for a possible header. We do this lazily: if the
@@ -357,14 +366,7 @@ impl Replayer {
                 // of the line so the next call is positioned on the
                 // following line, then report this one as unusable.
                 oversized = true;
-                let mut discard = Vec::new();
-                loop {
-                    discard.clear();
-                    let n = self.reader.read_until(b'\n', &mut discard)?;
-                    if n == 0 || discard.ends_with(b"\n") {
-                        break;
-                    }
-                }
+                self.reader.skip_until(b'\n')?;
                 break;
             }
             // Read up to the remaining budget into a scratch buffer, then
@@ -482,6 +484,7 @@ impl Replayer {
                     "replay: header hosts list exceeds cap, truncating"
                 );
                 hosts.truncate(MAX_HEADER_HOSTS);
+                hosts.shrink_to_fit();
             }
             // The hosts become tab labels.
             for host in &mut hosts {
@@ -895,12 +898,9 @@ impl Replayer {
         if nearest_line > 0 {
             // Skip `nearest_line` lines without classifying so we don't
             // accidentally re-populate the cache with header/index data.
-            // Apply MAX_LINE_BYTES here too: a hostile file could
-            // otherwise inflate a "skipped" line to GiB scale and OOM
-            // the replayer through the index fast-path.
+            // `skip_until` keeps nothing of a line, however long it is.
             for _ in 0..nearest_line {
-                let n = skip_one_line_bounded(&mut self.reader)?;
-                if n == 0 {
+                if self.reader.skip_until(b'\n')? == 0 {
                     self.eof = true;
                     break;
                 }
@@ -922,7 +922,11 @@ impl Replayer {
         // Now do a data-frame-aware scan until we reach target_seq.
         loop {
             if !self.read_next_data_frame()? {
-                break;
+                if self.eof {
+                    break;
+                }
+                // Scan budget ran out on malformed lines; keep reading.
+                continue;
             }
             let landed_seq = self
                 .cache
@@ -1046,6 +1050,16 @@ impl Replayer {
             );
             return;
         }
+        if self
+            .index_points
+            .last()
+            .is_some_and(|last| seq - last.seq < self.index_spacing)
+        {
+            return;
+        }
+        if self.index_points.len() >= MAX_INDEX_POINTS {
+            self.thin_out_index_points();
+        }
         let timestamp = self
             .cache
             .back()
@@ -1056,6 +1070,18 @@ impl Replayer {
             line: self.line_number,
             timestamp,
         });
+    }
+
+    /// Drop every second checkpoint and space new ones like the rest.
+    fn thin_out_index_points(&mut self) {
+        let mut keep = false;
+        self.index_points.retain(|_| {
+            keep = !keep;
+            keep
+        });
+        if let [first, .., last] = self.index_points[..] {
+            self.index_spacing = (last.seq - first.seq) / (self.index_points.len() as u64 - 1);
+        }
     }
 }
 
@@ -1148,42 +1174,6 @@ impl<R: Read> Read for CutOffTailAsEof<R> {
             }
             result => result,
         }
-    }
-}
-
-/// Consume one line from `reader`, bounded by [`MAX_LINE_BYTES`].
-/// Returns the number of bytes actually read (0 ⇒ EOF). If the line
-/// exceeds the cap we drain the remainder of the line so the reader is
-/// positioned on the following line on return.
-fn skip_one_line_bounded<R: BufRead>(reader: &mut R) -> io::Result<usize> {
-    let mut total: usize = 0;
-    loop {
-        let remaining = MAX_LINE_BYTES.saturating_sub(total);
-        if remaining == 0 {
-            // Over the cap: drain until newline or EOF.
-            let mut discard = Vec::new();
-            loop {
-                discard.clear();
-                let n = reader.read_until(b'\n', &mut discard)?;
-                total = total.saturating_add(n);
-                if n == 0 || discard.ends_with(b"\n") {
-                    return Ok(total);
-                }
-            }
-        }
-        let mut scratch = Vec::new();
-        let n = reader
-            .by_ref()
-            .take(remaining as u64)
-            .read_until(b'\n', &mut scratch)?;
-        total = total.saturating_add(n);
-        if n == 0 {
-            return Ok(total);
-        }
-        if scratch.ends_with(b"\n") {
-            return Ok(total);
-        }
-        // Keep looping — we haven't seen a newline but haven't hit EOF.
     }
 }
 
@@ -1724,6 +1714,8 @@ mod tests {
             header.hosts.len()
         );
         assert_eq!(header.hosts.len(), MAX_HEADER_HOSTS);
+        // The header is kept for the whole session, the dropped names are not.
+        assert!(header.hosts.capacity() < 2 * MAX_HEADER_HOSTS);
     }
 
     /// Header hosts become tab labels, so they are cleaned like frame strings.

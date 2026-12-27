@@ -324,11 +324,15 @@ fn refresh_entry_from_sysinfo(
 
 /// The metadata of an existing row that can change during the life of its
 /// process, for the caches that live between full refreshes: the parent, when it
-/// exits, and the user name, when an earlier lookup failed for the moment.
+/// exits, the user name, when an earlier lookup failed for the moment, and the
+/// command line, when it was still empty and the row shows the name instead.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn refresh_metadata(cached: &mut ProcessInfo, process: &sysinfo::Process) {
     cached.ppid = parent_pid(process);
     cached.user = get_process_user(process);
+    if cached.command.starts_with('[') && !process.cmd().is_empty() {
+        cached.command = get_process_command(process);
+    }
 }
 
 /// GPU attribution for this cycle; a process may start or stop using the GPU.

@@ -128,11 +128,11 @@
 - With a collection interval longer than 60 seconds, `hl-smi` now runs every 60 seconds instead of every 3. Library clients that sample more often than once a second now get it every second (#572).
 - Library: `RecorderOptions` has a new `default_output_dir` field, `Alerter::flash_visible` takes the `GpuInfo`, and `doctor::exec::which` is gone (#560, #575, #576).
 - The TUI no longer copies all collected data on each key press, only when new data, an alert, or an energy reset arrives, and sorting GPUs no longer parses their index on every comparison (#577).
-- `view --replay` now limits its cache of decoded frames to 256 MiB as well as 1024 frames, so a recording with very large frames no longer fills the memory. Stepping back past the cached frames reads the file again (#577).
+- `view --replay` now limits its cache of decoded frames to 256 MiB as well as 1024 frames, so a recording with very large frames no longer fills the memory. Stepping back past the cached frames reads the file again. A line over the 16 MiB limit is now skipped without being read into memory, and a step back no longer stops early at a long run of damaged lines (#577).
 - `all-smi api --processes --process-scope all` on Linux now reads the whole process table on every fifth collection, or after 15 seconds, and samples the known processes in between. A new process without an accelerator can appear up to four collections, or about 15 seconds, later than before (#577).
 - On Linux with Intel GPUs, all-smi looks for new GPU processes every 5 seconds instead of on every collection. A new one, and its share of the memory use on `xe` kernels that do not report it, appears up to 5 seconds late. The API server no longer keeps exited Intel GPU processes in memory (#577).
-- The AMD reader reads only GPU processes instead of all of them, and their full command line is now shown instead of the process name in brackets (#577).
-- `/snapshot` and `/events` serialize large bodies outside the async workers, and `/snapshot` no longer copies the body for each request (#577).
+- The AMD reader reads only GPU processes instead of all of them, and their full command line is now shown instead of the process name in brackets. `all-smi api --processes` exports it as well; `--process-command argv0` or `omit` limits it (#577).
+- `/snapshot` and `/events` serialize their bodies outside the async workers, at most four at a time, and `/snapshot` no longer copies the body for each request. The bodies of a frame are freed when the next one is published, and frames hold at most 4 KiB of each command line, of which 256 bytes are exported (#577).
 - Library: `FrameBus::body_for` is async and returns `BodyError`, `AppState` has a new `heavy_version` field, `ReplayFrame` has a private field, and `process_list::ProcessTable` and `refresh_rows_for_pids` are new (#577).
 
 ## v0.31.3 (2026/12/27)

@@ -23,7 +23,10 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{DECODED_FRAMES, FILE_OPENS, FRAME_CACHE_MAX, FRAME_CACHE_MAX_BYTES, Replayer};
+use super::{
+    DECODED_FRAMES, FILE_OPENS, FRAME_CACHE_MAX, FRAME_CACHE_MAX_BYTES, MAX_INDEX_POINTS, Replayer,
+    SCAN_BUDGET_PER_TICK,
+};
 
 /// Index frame spacing the recorder uses (`record::INDEX_EVERY_N_FRAMES`).
 const INDEX_EVERY: u64 = 1000;
@@ -389,6 +392,57 @@ fn a_frame_is_charged_for_its_decoded_size() {
         r.cache_bytes,
         line.len()
     );
+}
+
+/// A step back that has to read the file again goes on when more lines than one
+/// call looks at are malformed, and does not stop at the frame before them.
+#[test]
+fn stepping_back_reads_past_a_long_run_of_malformed_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.ndjson");
+    let mut f = BufWriter::new(File::create(&path).unwrap());
+    for i in 0..6 {
+        if i == 2 {
+            for _ in 0..2 * SCAN_BUDGET_PER_TICK {
+                writeln!(f, "not-json").unwrap();
+            }
+        }
+        writeln!(
+            f,
+            "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:00:0{i}Z\",\"hostname\":\"a\"}}"
+        )
+        .unwrap();
+    }
+    f.flush().unwrap();
+
+    let mut r = Replayer::open(&path).unwrap();
+    r.max_cache_bytes = 1;
+    assert_eq!(r.seek(secs(5)).unwrap().expect("frame").seq, 5);
+    let opens_before = opens();
+    for seq in (0..5).rev() {
+        assert_eq!(r.prev().unwrap().expect("frame").seq, seq);
+    }
+    assert!(opens() > opens_before, "the cache holds two frames");
+}
+
+/// A file can hold an index line after every frame. The checkpoints kept from
+/// it are limited, and still spread over all of it.
+#[test]
+fn the_number_of_checkpoints_is_limited() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.ndjson");
+    write_fixture(&path, 1, 1, None);
+    let mut r = Replayer::open(&path).unwrap();
+    let last = 5 * MAX_INDEX_POINTS as u64;
+    r.next_disk_seq = last + 1;
+    for seq in 1..=last {
+        r.line_number = 2 * seq;
+        r.record_index_point(seq);
+        assert!(r.index_points.len() <= MAX_INDEX_POINTS);
+    }
+    // Thinned out three times: every eighth is left, from the first on.
+    let kept: Vec<u64> = r.index_points.iter().map(|p| p.seq).collect();
+    assert!(kept.iter().copied().eq((1..=last).step_by(8)));
 }
 
 /// Play a recording of 2000 frames of about 1 MiB each to its end. The number

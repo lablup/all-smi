@@ -276,6 +276,64 @@ async fn a_disconnecting_client_does_not_lose_the_body_others_wait_for() {
     assert_eq!(serializations(&bus), 1);
 }
 
+/// Requests for many different bodies occupy a few threads of the blocking
+/// pool, which the device readers use as well. A client that disconnects while
+/// its request waits leaves no work behind.
+#[tokio::test(flavor = "current_thread")]
+async fn only_a_few_bodies_are_serialized_at_a_time() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("many-keys")).await;
+    let frame = bus.latest().await.expect("frame");
+
+    let hold = bus.inner.probe.hold.lock().await;
+    let clients: Vec<_> = (1..=12_u8)
+        .map(|sections| {
+            let filter = SectionFilter {
+                gpu: sections & 1 != 0,
+                cpu: sections & 2 != 0,
+                memory: sections & 4 != 0,
+                chassis: sections & 8 != 0,
+                ..default_filter()
+            };
+            let (bus, frame) = (bus.clone(), frame.clone());
+            tokio::spawn(async move { bus.body_for(&frame, &filter, false).await })
+        })
+        .collect();
+    serializations_started(&bus, MAX_PARALLEL_BODIES).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(serializations(&bus), MAX_PARALLEL_BODIES);
+
+    clients.iter().for_each(|client| client.abort());
+    for client in clients {
+        assert!(client.await.unwrap_err().is_cancelled());
+    }
+    drop(hold);
+    // This one waits for a slot, so the abandoned ones would have run first.
+    let limit = Duration::from_secs(10);
+    tokio::time::timeout(limit, bus.body_for(&frame, &default_filter(), false))
+        .await
+        .expect("a slot becomes free")
+        .expect("body");
+    assert_eq!(serializations(&bus), MAX_PARALLEL_BODIES + 1);
+}
+
+/// The bodies of a frame are dropped when the next one is published, not when
+/// a client asks for the next one, which may never happen.
+#[tokio::test(flavor = "current_thread")]
+async fn publishing_drops_the_bodies_of_the_previous_frame() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("one")).await;
+    let frame = bus.latest().await.expect("frame");
+    let body = bus.body_for(&frame, &default_filter(), false).await;
+    let body = Arc::downgrade(&body.expect("body"));
+    assert!(
+        body.upgrade().is_some(),
+        "cached while the frame is current"
+    );
+    bus.publish(make_snapshot("two")).await;
+    assert!(body.upgrade().is_none());
+}
+
 /// A serialization in progress for one key must not block other keys: the
 /// global cache lock is only held to fetch the per-key cell. If the one in
 /// progress goes away, a waiter takes over.
@@ -291,14 +349,11 @@ async fn different_keys_do_not_block_each_other() {
         ..default_filter()
     };
 
-    // Fill the cell of the default key forever, as a slow serialization would.
+    // Hold the cell of the default key, as a slow serialization would.
     let cell = bus
         .body_cell(frame.seq, default_filter(), false)
         .expect("cell");
-    let slow = tokio::spawn(async move {
-        cell.get_or_init(std::future::pending::<Arc<str>>).await;
-    });
-    tokio::task::yield_now().await;
+    let slow = cell.lock_owned().await;
 
     let limit = Duration::from_secs(10);
     tokio::time::timeout(limit, bus.body_for(&frame, &gpu_only, false))
@@ -310,7 +365,7 @@ async fn different_keys_do_not_block_each_other() {
     let mut same_key = std::pin::pin!(bus.body_for(&frame, &filter, false));
     let wait = Duration::from_millis(20);
     assert!(tokio::time::timeout(wait, &mut same_key).await.is_err());
-    slow.abort();
+    drop(slow);
     tokio::time::timeout(limit, same_key)
         .await
         .expect("a waiter takes over")

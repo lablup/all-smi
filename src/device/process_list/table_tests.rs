@@ -151,6 +151,29 @@ fn a_full_read_looks_up_the_user_again() {
     assert_eq!(user_in(table.system_rows(&HashSet::new(), later)), user);
 }
 
+/// A process seen before its command line could be read is listed with its name
+/// in brackets, and with the command line from the next full read on.
+#[test]
+fn a_full_read_completes_the_command_line() {
+    let table = ProcessTable::default();
+    let now = Instant::now();
+    let own = std::process::id();
+    let command_in = |rows: Vec<ProcessInfo>| {
+        let row = rows.into_iter().find(|row| row.pid == own);
+        row.expect("this process").command
+    };
+    let command = command_in(table.system_rows(&HashSet::new(), now));
+    let mut state = table.state.lock().unwrap();
+    let row = state.rows.get_mut(&own).unwrap();
+    row.command = format!("[{}]", row.process_name);
+    drop(state);
+    let later = now + FULL_REFRESH_MAX_AGE;
+    assert_eq!(
+        command_in(table.system_rows(&HashSet::new(), later)),
+        command
+    );
+}
+
 /// A reader that matches process names gets the whole table every time.
 #[test]
 fn a_reader_that_needs_process_names_turns_sampling_off() {

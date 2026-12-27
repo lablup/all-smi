@@ -24,14 +24,12 @@ use std::mem::size_of;
 use super::Snapshot;
 use crate::device::CpuPlatformType;
 
-/// Bytes a non-empty allocation costs beyond its contents.
-const ALLOCATION_OVERHEAD: usize = 16;
-
+/// What an allocation of `bytes` takes from the heap: the contents and 8 bytes
+/// of bookkeeping, in steps of 16 and at least 32, as in glibc.
 fn allocation(bytes: usize) -> usize {
-    if bytes == 0 {
-        0
-    } else {
-        bytes + ALLOCATION_OVERHEAD
+    match bytes {
+        0 => 0,
+        bytes => (bytes + 8).next_multiple_of(16).max(32),
     }
 }
 
@@ -125,5 +123,47 @@ impl Snapshot {
             + processes
             + storage
             + errors
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::ProcessInfo;
+
+    /// An allocator hands out at least 32 bytes, however short the text is.
+    #[test]
+    fn short_strings_are_charged_for_a_whole_allocation() {
+        let text = || "x".to_string();
+        let row = || ProcessInfo {
+            device_id: 0,
+            device_uuid: text(),
+            pid: 1,
+            process_name: text(),
+            used_memory: 0,
+            cpu_percent: 0.0,
+            memory_percent: 0.0,
+            memory_rss: 0,
+            memory_vms: 0,
+            user: text(),
+            state: text(),
+            start_time: text(),
+            cpu_time: 0,
+            command: text(),
+            ppid: 0,
+            threads: 0,
+            uses_gpu: false,
+            priority: 0,
+            nice_value: 0,
+            gpu_utilization: 0.0,
+        };
+        const ROWS: usize = 100;
+        let mut snapshot = Snapshot::new(String::new());
+        let empty = snapshot.heap_bytes();
+        snapshot.processes = Some((0..ROWS).map(|_| row()).collect());
+        let held = ROWS * (size_of::<ProcessInfo>() + 6 * 32);
+        let charged = snapshot.heap_bytes() - empty;
+        assert!(charged >= held, "{charged} bytes charged for {held}");
+        assert!(charged < held + held / 10, "{charged} bytes for {held}");
     }
 }
