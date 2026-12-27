@@ -17,6 +17,7 @@
 
 use super::tests::NEURON_LS_TRN1_2XLARGE;
 use super::*;
+use crate::device::readers::common_cache::CLI_INITIAL_BACKOFF;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -89,7 +90,7 @@ fn gpu_info_and_process_info_share_one_neuron_ls() {
 }
 
 #[test]
-fn a_failed_neuron_ls_is_not_cached() {
+fn a_failing_neuron_ls_is_not_run_again_inside_the_back_off() {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
@@ -102,9 +103,38 @@ fn a_failed_neuron_ls_is_not_cached() {
         &dir.path().join("version"),
     );
 
+    for _ in 0..5 {
+        assert!(reader.get_gpu_info().is_empty());
+        assert!(reader.get_process_info().is_empty());
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    reader
+        .ls_gate
+        .set_test_now(Instant::now() + CLI_INITIAL_BACKOFF);
     assert!(reader.get_gpu_info().is_empty());
-    assert!(reader.get_process_info().is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_neuron_ls_without_devices_is_not_backed_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let reader = NeuronReader::new_with_roots(
+        Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Some(String::new())
+        }),
+        dir.path(),
+        &dir.path().join("version"),
+    );
+    let t0 = Instant::now();
+    for tick in 1..=3 {
+        reader.ls_devices.set_test_now(t0 + COALESCE_WINDOW * tick);
+        assert!(reader.get_gpu_info().is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), tick as usize);
+    }
 }
 
 #[test]

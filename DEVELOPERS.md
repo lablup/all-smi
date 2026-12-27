@@ -525,10 +525,10 @@ Intel Macs are supported at runtime but have no release binary; install with Car
 ### NPU Support
 
 **Intel Gaudi NPUs (Linux only):**
-- Uses `hl-smi` command running as a background process
+- Uses `hl-smi` command running as a background process, restarted with a back-off when it exits, hangs, or is missing
 - Supports Gaudi 1, Gaudi 2, and Gaudi 3 generations
 - Supports PCIe, OAM, UBB, and HLS form factors
-- Located in `src/device/hlsmi/` (manager, parser, config, store, process)
+- Located in `src/device/hlsmi/` (manager, parser, config, store, process, stream)
 - Reader implementation in `src/device/readers/gaudi.rs`
 - Automatic device name mapping (e.g., HL-325L → Intel Gaudi 3 PCIe LP)
 - Follows the same singleton manager pattern as the macOS native metrics manager
