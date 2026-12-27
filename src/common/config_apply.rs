@@ -26,7 +26,7 @@ pub(super) fn apply_file(raw: &RawConfig, settings: &mut Settings) -> Result<(),
     apply_file_general(raw, settings)?;
     apply_file_local(raw, settings);
     apply_file_view(raw, settings);
-    apply_file_api(raw, settings);
+    apply_file_api(raw, settings)?;
     apply_file_alerts(raw, settings);
     apply_file_energy(raw, settings)?;
     apply_file_display(raw, settings);
@@ -118,8 +118,8 @@ fn apply_file_view(raw: &RawConfig, settings: &mut Settings) {
     }
 }
 
-fn apply_file_api(raw: &RawConfig, settings: &mut Settings) {
-    let Some(a) = &raw.api else { return };
+fn apply_file_api(raw: &RawConfig, settings: &mut Settings) -> Result<(), ConfigError> {
+    let Some(a) = &raw.api else { return Ok(()) };
     if let Some(p) = a.port {
         settings.api.port = p;
     }
@@ -130,9 +130,20 @@ fn apply_file_api(raw: &RawConfig, settings: &mut Settings) {
     if let Some(p) = a.processes {
         settings.api.processes = p;
     }
+    if let Some(s) = &a.process_scope {
+        settings.api.process_scope = s
+            .parse()
+            .map_err(|e| ConfigError::Semantic(format!("api.process_scope {e}")))?;
+    }
+    if let Some(c) = &a.process_command {
+        settings.api.process_command = c
+            .parse()
+            .map_err(|e| ConfigError::Semantic(format!("api.process_command {e}")))?;
+    }
     if let Some(i) = a.interval_secs {
         settings.api.interval_secs = i;
     }
+    Ok(())
 }
 
 fn apply_file_alerts(raw: &RawConfig, settings: &mut Settings) {

@@ -51,6 +51,8 @@ schema_version = 1
 # port = 9090
 # socket = false              # bool or path (e.g. "/var/run/all-smi.sock")
 # processes = false
+# process_scope = "gpu"       # "gpu" | "all" (every process on the host)
+# process_command = "full"    # "full" | "argv0" | "omit"
 # interval_secs = 3
 
 [alerts]

@@ -32,6 +32,8 @@ fn every_api_argument_is_resolved_from_configuration() {
     assert_eq!(args.port, Some(settings.api.port));
     assert_eq!(args.interval, Some(settings.api.interval_secs));
     assert_eq!(args.processes, Some(settings.api.processes));
+    assert_eq!(args.process_scope, Some(settings.api.process_scope));
+    assert_eq!(args.process_command, Some(settings.api.process_command));
 }
 
 #[test]
@@ -44,6 +46,24 @@ fn a_configured_port_reaches_the_listener_arguments() {
     assert_eq!(args.port, Some(19191));
     assert_eq!(args.interval, Some(7));
     assert_eq!(args.processes, Some(true));
+}
+
+#[test]
+fn configured_process_settings_reach_the_server_policy() {
+    use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+
+    let mut settings = Settings::default();
+    settings.api.processes = true;
+    settings.api.process_scope = ProcessScope::All;
+    settings.api.process_command = CommandPolicy::Argv0;
+    assert_eq!(
+        api_args(&settings).process_policy(),
+        ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::All,
+            command: CommandPolicy::Argv0,
+        }
+    );
 }
 
 #[test]

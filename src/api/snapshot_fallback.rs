@@ -29,6 +29,10 @@
 //! * the last result, reused while it is younger than the collection
 //!   interval and covers the sections a request asks for.
 //!
+//! It holds the server's [`ProcessPolicy`] too, so a request that lands here
+//! gets the process rows a published frame would carry, and none at all when
+//! the server does not export processes (issue #566).
+//!
 //! A fallback snapshot is never published on the bus: it may hold only the
 //! sections one client asked for, and it has no sequence number.
 
@@ -40,6 +44,7 @@ use tokio::time::Instant;
 
 use crate::api::handlers::snapshot::SectionFilter;
 use crate::cli::SnapshotIncludes;
+use crate::device::process_list::{ProcessPolicy, apply_process_policy};
 use crate::snapshot::{
     DefaultSnapshotCollector, SectionGate, Snapshot, SnapshotCollector, collect_once_gated,
 };
@@ -56,6 +61,7 @@ struct FallbackResult {
 
 pub(crate) struct SnapshotFallback {
     factory: CollectorFactory,
+    process_policy: ProcessPolicy,
     collector: OnceCell<Arc<dyn SnapshotCollector>>,
     gate: SectionGate,
     last: Mutex<Option<FallbackResult>>,
@@ -63,18 +69,22 @@ pub(crate) struct SnapshotFallback {
     lock: tokio::sync::Mutex<()>,
 }
 
-impl Default for SnapshotFallback {
-    fn default() -> Self {
-        Self::new(Arc::new(|| {
-            Arc::new(DefaultSnapshotCollector::new()) as Arc<dyn SnapshotCollector>
-        }))
-    }
-}
-
 impl SnapshotFallback {
-    pub(crate) fn new(factory: CollectorFactory) -> Self {
+    /// A fallback that reads the real device readers.
+    pub(crate) fn with_device_readers(process_policy: ProcessPolicy) -> Self {
+        Self::new(
+            Arc::new(move || {
+                Arc::new(DefaultSnapshotCollector::new().with_process_scope(process_policy.scope))
+                    as Arc<dyn SnapshotCollector>
+            }),
+            process_policy,
+        )
+    }
+
+    pub(crate) fn new(factory: CollectorFactory, process_policy: ProcessPolicy) -> Self {
         Self {
             factory,
+            process_policy,
             collector: OnceCell::new(),
             gate: SectionGate::new(),
             last: Mutex::new(None),
@@ -130,18 +140,22 @@ impl SnapshotFallback {
         // Map the caller-visible `SectionFilter` onto the collector-level
         // `SnapshotIncludes` so the response carries exactly the sections
         // the client asked for, as the cached path does by filtering the
-        // always-complete background frame.
+        // always-complete background frame. The server's process setting
+        // wins over the client's filter, as it does for a published frame.
         let includes = SnapshotIncludes {
             gpu: filter.gpu,
             cpu: filter.cpu,
             memory: filter.memory,
             chassis: filter.chassis,
-            process: filter.process,
+            process: filter.process && self.process_policy.enabled,
             storage: filter.storage,
         };
-        let snapshot = Arc::new(
-            collect_once_gated(collector, &includes, per_reader_timeout, &self.gate).await,
-        );
+        let mut snapshot =
+            collect_once_gated(collector, &includes, per_reader_timeout, &self.gate).await;
+        if let Some(rows) = snapshot.processes.as_mut() {
+            apply_process_policy(rows, &self.process_policy);
+        }
+        let snapshot = Arc::new(snapshot);
         let mut last = match self.last.lock() {
             Ok(last) => last,
             Err(poisoned) => poisoned.into_inner(),

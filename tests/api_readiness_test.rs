@@ -35,6 +35,7 @@ use all_smi::api::FrameBus;
 use all_smi::api::handlers::{metrics_handler, ready_handler};
 use all_smi::api::server_state::ApiState;
 use all_smi::app_state::AppState;
+use all_smi::device::process_list::ProcessPolicy;
 use axum::{Router, routing::get};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -53,7 +54,7 @@ type Shared = Arc<RwLock<AppState>>;
 /// first collection cycle completing.
 fn build_router() -> (Router, Shared) {
     let shared: Shared = Arc::new(RwLock::new(AppState::default()));
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
     let state = ApiState::new(shared.clone(), bus);
     let router = Router::new()
         .route("/metrics", get(metrics_handler))

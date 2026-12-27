@@ -201,7 +201,7 @@ pub async fn run(opts: DoctorOptions) -> Result<Report> {
     for h in handles {
         match h.await {
             Ok(outcome) => outcomes.push(outcome),
-            Err(join_err) => {
+            Err(_) => {
                 // A spawn-join failure should never occur under normal
                 // operation, but if it does we want a visible record
                 // rather than a silent drop.
@@ -209,7 +209,7 @@ pub async fn run(opts: DoctorOptions) -> Result<Report> {
                     id: "doctor.internal.join".to_string(),
                     title: "Check runner panic".to_string(),
                     status: "fail",
-                    message: format!("check task failed to join: {join_err}"),
+                    message: "check task panicked".to_string(),
                     fix: Some("file a bug with the doctor output".to_string()),
                     duration_ms: 0,
                 });
@@ -246,8 +246,9 @@ async fn run_check(check: &'static Check, ctx: Arc<CheckCtx>) -> CheckOutcome {
 
     let result = match tokio::time::timeout(CHECK_HARD_TIMEOUT, join).await {
         Ok(Ok(r)) => r,
-        Ok(Err(join_err)) => CheckResult::Warn(
-            format!("internal error: {join_err}"),
+        // Without the panic text, which may quote what the check was reading.
+        Ok(Err(_)) => CheckResult::Warn(
+            "check panicked".to_string(),
             Some("file a bug with the doctor output".to_string()),
         ),
         Err(_) => CheckResult::Warn(
@@ -412,5 +413,17 @@ mod tests {
             skip: 0,
         };
         assert_eq!(s.exit_code(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_check_does_not_quote_the_panic() {
+        static PANICS: Check = Check {
+            id: "test.panics",
+            title: "panics",
+            run: |_| panic!("examplevalue (expected by this test)"),
+        };
+        let outcome = run_check(&PANICS, Arc::new(CheckCtx::default())).await;
+        assert_eq!(outcome.status, "warn");
+        assert_eq!(outcome.message, "check panicked");
     }
 }

@@ -127,6 +127,105 @@ pub(crate) fn http_host_identifier(host: &str) -> String {
         .unwrap_or_else(|_| host.to_string())
 }
 
+/// Strip any `userinfo` component (credentials of the form
+/// `scheme://user:pass@host/...`) from a URL for logs and reports.
+///
+/// Only the textual prefix is inspected, so this works for any scheme
+/// regardless of whether the URL is otherwise valid. When no userinfo is
+/// present the input is returned verbatim.
+pub(crate) fn redact_url_userinfo(url: &str) -> String {
+    // Find the `://` boundary; anything before that is the scheme.
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let (scheme, after_scheme) = url.split_at(scheme_end + 3);
+    // Userinfo ends at the last `@` before the first path separator (`/`,
+    // `?`, `#`), as URL parsers read it: a password may contain a raw `@`,
+    // and an `@` inside a path or query string is not userinfo.
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    match after_scheme[..authority_end].rfind('@') {
+        Some(at) => format!("{scheme}***{}", &after_scheme[at..]),
+        None => url.to_string(),
+    }
+}
+
+/// Length of the `scheme://` prefix of `target`, 0 when it has none. A scheme
+/// with a missing slash (`http:/`) counts too.
+fn scheme_prefix_len(target: &str) -> usize {
+    let Some((scheme, rest)) = target.split_once(':') else {
+        return 0;
+    };
+    let slashes = rest.len() - rest.trim_start_matches('/').len();
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    if is_scheme && slashes > 0 {
+        scheme.len() + 1 + slashes
+    } else {
+        0
+    }
+}
+
+/// Remove the userinfo of a remote target, with or without a scheme
+/// (`user:pass@host:9090`), before it is shown.
+///
+/// Errs on the side of hiding: everything up to the last `@` goes, wherever
+/// that is. A password with an unescaped `/`, `?` or `#` ends the authority
+/// early for a URL parser, so [`redact_url_userinfo`] would keep it.
+pub(crate) fn redact_target_userinfo(raw: &str) -> String {
+    match raw.rfind('@') {
+        Some(at) => {
+            let scheme = &raw[..scheme_prefix_len(raw).min(at)];
+            format!("{scheme}***{}", &raw[at..])
+        }
+        None => raw.to_string(),
+    }
+}
+
+/// Shown instead of a host list entry that is not a valid target and may be
+/// part of a credential.
+const REDACTED_HOST: &str = "<redacted:host>";
+
+/// [`redact_target_userinfo`] for a comma-separated host list.
+///
+/// A password containing a comma is split across entries. The pieces before
+/// the one with the `@` look like `user:pa` or a bare word, so they are
+/// replaced too when the entry with the `@` has no `:` of its own in front of
+/// it. So is any other entry that does not parse and contains a `:`.
+pub(crate) fn redact_host_list(list: &str) -> String {
+    let entries: Vec<&str> = list.split(',').map(str::trim).collect();
+    let mut shown: Vec<String> = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let start = scheme_prefix_len(entry);
+        let rest = &entry[start..];
+        match rest.rfind('@') {
+            Some(at) => {
+                if !rest[..at].contains(':') {
+                    // The nearest earlier `user:...` without an `@`.
+                    let head = entries[..i]
+                        .iter()
+                        .rposition(|e| e.contains('@') || e[scheme_prefix_len(e)..].contains(':'))
+                        .filter(|&k| !entries[k].contains('@'));
+                    if let Some(head) = head {
+                        for part in &mut shown[head..] {
+                            *part = REDACTED_HOST.to_string();
+                        }
+                    }
+                }
+                shown.push(redact_target_userinfo(entry));
+            }
+            None if rest.contains(':') && parse_http_host_url(entry).is_err() => {
+                shown.push(REDACTED_HOST.to_string());
+            }
+            None => shown.push(entry.to_string()),
+        }
+    }
+    shown.join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +339,107 @@ mod tests {
             http_host_identifier("http://[2001:db8::1]:9090"),
             "[2001:db8::1]:9090"
         );
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_basic_auth() {
+        assert_eq!(
+            redact_url_userinfo("https://user:pass@hook.example.com/alerts"),
+            "https://***@hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_user_only() {
+        assert_eq!(
+            redact_url_userinfo("https://token@hook.example.com/"),
+            "https://***@hook.example.com/"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_preserves_plain_url() {
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/alerts"),
+            "https://hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_ignores_at_in_path() {
+        // `@` that appears only in the path must not be treated as
+        // userinfo; the URL should be returned verbatim.
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/path/with@symbol"),
+            "https://hook.example.com/path/with@symbol"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_ignores_at_in_query() {
+        assert_eq!(
+            redact_url_userinfo("https://hook.example.com/alerts?email=a@b"),
+            "https://hook.example.com/alerts?email=a@b"
+        );
+    }
+
+    #[test]
+    fn redact_url_userinfo_handles_missing_scheme() {
+        // Malformed inputs are passed through verbatim rather than
+        // panicking.
+        assert_eq!(redact_url_userinfo("hook.example.com"), "hook.example.com");
+    }
+
+    #[test]
+    fn redact_url_userinfo_strips_a_password_with_a_raw_at_sign() {
+        assert_eq!(
+            redact_url_userinfo("https://user:one@two@hook.example.com/alerts"),
+            "https://***@hook.example.com/alerts"
+        );
+    }
+
+    #[test]
+    fn redact_target_userinfo_covers_targets_with_and_without_a_scheme() {
+        for (raw, expected) in [
+            ("http://user:pass@node:9090", "http://***@node:9090"),
+            ("user:pass@node:9090", "***@node:9090"),
+            ("user:one@two@node:9090/metrics", "***@node:9090/metrics"),
+            // Unescaped delimiters in the password, and a malformed scheme.
+            ("http://user:pa/ss@node:9090", "http://***@node:9090"),
+            ("https://user:pa?s#s@node:9090", "https://***@node:9090"),
+            ("user:pa/ss@node:9090", "***@node:9090"),
+            ("http:/user:pass@node:9090", "http:/***@node:9090"),
+            ("node:9090", "node:9090"),
+            ("http://[2001:db8::1]:9090", "http://[2001:db8::1]:9090"),
+            // An `@` in a path hides more than needed rather than less.
+            ("node:9090/path@x", "***@x"),
+        ] {
+            assert_eq!(redact_target_userinfo(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn redact_host_list_hides_every_part_of_a_credential() {
+        for (list, expected) in [
+            ("node-a:9090, node-b", "node-a:9090,node-b"),
+            (
+                "http://user:pass@node-a:9090,user:pass@node-b:9090,node-c:9090",
+                "http://***@node-a:9090,***@node-b:9090,node-c:9090",
+            ),
+            // One password split at its commas.
+            (
+                "node-a:9090,http://user:pa,ss@node-b:9090",
+                "node-a:9090,<redacted:host>,***@node-b:9090",
+            ),
+            (
+                "http://user:12,34,56@node-b:9090,node-c:9090",
+                "<redacted:host>,<redacted:host>,***@node-b:9090,node-c:9090",
+            ),
+            // An entry the host parser rejects.
+            ("node-a:9090,user:pass", "node-a:9090,<redacted:host>"),
+            ("", ""),
+        ] {
+            assert_eq!(redact_host_list(list), expected, "{list}");
+        }
     }
 }

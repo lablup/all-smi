@@ -57,19 +57,31 @@ The `NO_COLOR` environment variable is respected for CI log readability.
 When `--bundle <PATH>` is used, the archive is written with the following
 hardening on Unix:
 
-- **Symlink refusal** — the output file is opened with `O_NOFOLLOW`. A
-  pre-existing symlink at `<PATH>` causes the command to fail with an error
-  rather than following the link (e.g., into `/etc/shadow`).
-- **Owner-only permissions** — the file is created with mode `0600` so only
-  the invoking user can read or write it.
+- **New file on every run** — the archive is written to a new temporary file
+  next to `<PATH>` and renamed onto it. A file already at `<PATH>` is replaced,
+  not written into, and a symlink there is replaced, not followed. A directory,
+  device, or pipe at `<PATH>` is refused.
+- **Owner-only permissions** — the file always has mode `0600`, whatever the
+  mode of an earlier file at `<PATH>`, so only the invoking user can read or
+  write it.
 - **Secret-value redaction** — any environment variable whose name contains a
   known credential keyword (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`,
   `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `SESSION`, `COOKIE`,
-  `BEARER`, `SIGNATURE`, `ENCRYPTION_KEY`, `CLIENT_SECRET`) has its value
-  replaced with `<redacted:secret>` in `env.txt`. This redaction is always
-  applied, even when `--include-identifiers` is set.
+  `BEARER`, `SIGNATURE`, `ENCRYPTION_KEY`, `CLIENT_SECRET`), and every variable
+  behind a setting that `config print` redacts (`ALL_SMI_ALERTS_WEBHOOK_URL`),
+  has its value replaced with `<redacted:secret>` in `env.txt`. This redaction
+  is always applied, even when `--include-identifiers` is set.
+- **URL credentials** — `user:password@` in a URL is replaced with `***@` in
+  the terminal report, the JSON report, and every bundle file, also with
+  `--include-identifiers`. In `--remote-check` targets and in the host lists
+  `ALL_SMI_VIEW_HOSTS` and `BACKENDAI_CLUSTER_HOSTS` this also works without a
+  scheme, and an entry that is not a valid host but may be part of a password is
+  replaced with `<redacted:host>`. Percent-encode `/`, `?`, `#`, `@`, and `,` in
+  a password: elsewhere, a purely numeric part followed by one of the first
+  three reads as a port and is kept.
 - **`--include-identifiers`** — by default the bundle scrubs hostnames, IPv4,
-  IPv6, MAC addresses, and the current username from all text files. Passing
+  IPv6, MAC addresses, and the current username from all text files (under
+  `sudo` also the invoking user's name). Passing
   `--include-identifiers` opts back in to those network-identity tokens only.
   Credential values (above) are **never** restored by this flag.
 

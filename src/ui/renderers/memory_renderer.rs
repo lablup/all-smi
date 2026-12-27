@@ -17,25 +17,9 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::MemoryInfo;
-use crate::ui::text::print_colored_text;
+use crate::ui::renderers::utils::HOSTNAME_WIDTH;
+use crate::ui::text::{marquee_window, print_colored_text};
 use crate::ui::widgets::{BarSegment, draw_bar_multi};
-
-/// Helper function to format hostname with scrolling
-fn format_hostname_with_scroll(hostname: &str, scroll_offset: usize) -> String {
-    if hostname.len() > 9 {
-        let scroll_len = hostname.len() + 3;
-        let start_pos = scroll_offset % scroll_len;
-        let extended_hostname = format!("{hostname}   {hostname}");
-        extended_hostname
-            .chars()
-            .skip(start_pos)
-            .take(9)
-            .collect::<String>()
-    } else {
-        // Always return 9 characters, left-aligned with space padding
-        format!("{hostname:<9}")
-    }
-}
 
 /// Render memory information including total, used, available, and utilization.
 ///
@@ -66,7 +50,8 @@ pub fn print_memory_info<W: Write>(
     // Print Memory info line
     print_colored_text(stdout, "Host Memory         ", Color::Cyan, None, None);
     if show_hostname {
-        let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+        let hostname_display =
+            marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
         print_colored_text(stdout, " @ ", Color::DarkGreen, None, None);
         print_colored_text(stdout, &hostname_display, Color::White, None, None);
     }
@@ -123,7 +108,7 @@ pub fn print_memory_info<W: Write>(
     // Calculate memory values in bytes
     let actual_used_bytes = info
         .used_bytes
-        .saturating_sub(info.buffers_bytes + info.cached_bytes);
+        .saturating_sub(info.buffers_bytes.saturating_add(info.cached_bytes));
     let actual_used_gb = actual_used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let buffers_gb = info.buffers_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let cached_gb = info.cached_bytes as f64 / (1024.0 * 1024.0 * 1024.0);

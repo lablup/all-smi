@@ -20,9 +20,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{SectionGate, SnapshotCollector, collect_once, collect_once_gated};
+use super::{
+    DefaultSnapshotCollector, SectionGate, SnapshotCollector, collect_once, collect_once_gated,
+};
 use crate::cli::SnapshotIncludes;
-use crate::device::{ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, ProcessInfo};
+use crate::device::process_list::ProcessScope;
+use crate::device::{
+    ChassisInfo, ChassisReader, CpuInfo, GpuInfo, GpuReader, MemoryInfo, ProcessInfo,
+};
 use crate::storage::info::StorageInfo;
 
 /// Collector whose GPU reader blocks until released, and whose CPU,
@@ -289,4 +294,77 @@ async fn collect_once_output_is_unchanged_for_healthy_and_timed_out_readers() {
         );
     }
     slow.release_gpu();
+}
+
+/// Reports this process as its only GPU process and lists system processes.
+struct OwnProcess;
+
+impl GpuReader for OwnProcess {
+    fn get_gpu_info(&self) -> Vec<GpuInfo> {
+        Vec::new()
+    }
+
+    fn get_process_info(&self) -> Vec<ProcessInfo> {
+        vec![ProcessInfo {
+            device_id: 0,
+            device_uuid: "GPU-A".to_string(),
+            pid: std::process::id(),
+            process_name: String::new(),
+            used_memory: 1024,
+            cpu_percent: 0.0,
+            memory_percent: 0.0,
+            memory_rss: 0,
+            memory_vms: 0,
+            user: String::new(),
+            state: String::new(),
+            start_time: String::new(),
+            cpu_time: 0,
+            command: String::new(),
+            ppid: 0,
+            threads: 1,
+            uses_gpu: true,
+            priority: 0,
+            nice_value: 0,
+            gpu_utilization: 0.0,
+        }]
+    }
+
+    fn includes_system_processes(&self) -> bool {
+        true
+    }
+}
+
+struct NoChassis;
+
+impl ChassisReader for NoChassis {
+    fn get_chassis_info(&self) -> Option<ChassisInfo> {
+        None
+    }
+}
+
+/// The collector the `/snapshot` fallback uses is limited to its scope; the
+/// default stays every process (issue #566).
+#[test]
+fn the_process_scope_limits_the_default_collector() {
+    let collector = || DefaultSnapshotCollector {
+        gpu_readers: vec![Box::new(OwnProcess)],
+        cpu_readers: Vec::new(),
+        memory_readers: Vec::new(),
+        chassis_reader: Box::new(NoChassis),
+        storage_reader: Box::new(crate::storage::reader::LocalStorageReader::new()),
+        hostname: "node-1".to_string(),
+        process_scope: ProcessScope::All,
+    };
+    let has_others = |c: &DefaultSnapshotCollector| {
+        let rows = c.collect_processes();
+        assert!(
+            rows.iter()
+                .any(|row| row.pid == std::process::id() && row.uses_gpu)
+        );
+        rows.iter().any(|row| !row.uses_gpu)
+    };
+    assert!(has_others(&collector()));
+    assert!(!has_others(
+        &collector().with_process_scope(ProcessScope::Gpu)
+    ));
 }

@@ -20,10 +20,11 @@ use crate::common::config::EnergyConfig;
 use crate::device::ChassisInfo;
 use crate::device::types::APPLE_SILICON_PLATFORM;
 use crate::metrics::energy::{EnergyKey, PowerIntegrator, joules_to_cost, joules_to_kwh};
-use crate::ui::text::print_colored_text;
+use crate::ui::text::{marquee_window, print_colored_text};
+use crate::ui::totals::saturating_sum;
 use crate::ui::widgets::draw_bar;
 
-use super::gpu_renderer::format_hostname_with_scroll;
+use super::utils::HOSTNAME_WIDTH;
 
 /// Render the "Energy session" row below the chassis header (issue #191).
 ///
@@ -117,7 +118,7 @@ pub fn print_chassis_info<W: Write>(
     hostname_scroll_offset: usize,
 ) {
     // Format hostname with scrolling if needed
-    let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+    let hostname_display = marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
 
     // Print chassis info line: NODE <hostname> Pwr:<power>W Thermal:<status> [CPU:<x>W GPU:<y>W ANE:<z>W]
     print_colored_text(stdout, "NODE ", Color::Yellow, None, None);
@@ -187,8 +188,8 @@ pub fn print_chassis_info<W: Write>(
     // Fan speeds if available
     if !info.fan_speeds.is_empty() {
         print_colored_text(stdout, " Fans:", Color::Cyan, None, None);
-        let avg_rpm: u32 =
-            info.fan_speeds.iter().map(|f| f.speed_rpm).sum::<u32>() / info.fan_speeds.len() as u32;
+        let avg_rpm = saturating_sum(info.fan_speeds.iter().map(|f| f.speed_rpm))
+            / info.fan_speeds.len() as u64;
         print_colored_text(
             stdout,
             &format!("{avg_rpm:>5}RPM"),
@@ -280,6 +281,25 @@ mod tests {
 
         assert!(output.contains("NODE"));
         assert!(output.contains("test-host"));
+    }
+
+    #[test]
+    fn average_fan_speed_does_not_overflow() {
+        let fan = |id| crate::device::FanInfo {
+            id,
+            name: String::new(),
+            speed_rpm: u32::MAX,
+            max_rpm: u32::MAX,
+        };
+        let chassis = ChassisInfo {
+            fan_speeds: vec![fan(0), fan(1)],
+            ..Default::default()
+        };
+        let mut buffer = Vec::new();
+        print_chassis_info(&mut buffer, 0, &chassis, 80, 0);
+        crate::ui::local_details::print_chassis_details(&mut buffer, &chassis, 80);
+        let output = String::from_utf8(buffer).unwrap();
+        assert_eq!(output.matches("4294967295RPM").count(), 2, "{output}");
     }
 
     #[test]

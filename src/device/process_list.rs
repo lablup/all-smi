@@ -18,10 +18,13 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, System, ThreadKind, Update
 
 #[path = "process_list/collect.rs"]
 mod collect;
+#[path = "process_list/policy.rs"]
+mod policy;
 #[path = "process_list/row_caches.rs"]
 mod row_caches;
 
-pub use collect::collect_process_rows;
+pub use collect::{collect_process_rows, collect_process_rows_scoped};
+pub use policy::{CommandPolicy, ProcessPolicy, ProcessScope, apply_process_policy};
 
 #[cfg(target_os = "macos")]
 #[path = "process_list/pidinfo_macos.rs"]
@@ -205,7 +208,6 @@ pub fn get_all_processes(system: &System, gpu_pids: &HashSet<u32>) -> Vec<Proces
 /// pair it with `ProcessesToUpdate::Some` and [`process_row_refresh_kind`] so
 /// neither the refresh nor the row building walks the whole process table.
 /// PIDs `system` does not hold are skipped.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn rows_for_pids(system: &System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
     let mut builder = RowBuilder::new(system);
     let mut processes: Vec<ProcessInfo> = pids
