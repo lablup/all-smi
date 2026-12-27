@@ -301,7 +301,7 @@ pub fn build_sse_stream(
                         {
                             continue;
                         }
-                        let event = build_snapshot_event(&state.bus, &frame, &state.filter);
+                        let event = build_snapshot_event(&state.bus, &frame, &state.filter).await;
                         state.last_emit = Some(Instant::now());
                         return Some((Ok(event), state));
                     }
@@ -325,11 +325,15 @@ pub fn build_sse_stream(
     )
 }
 
-fn build_snapshot_event(bus: &FrameBus, frame: &LatestFrame, filter: &SectionFilter) -> Event {
+async fn build_snapshot_event(
+    bus: &FrameBus,
+    frame: &LatestFrame,
+    filter: &SectionFilter,
+) -> Event {
     // Compact JSON holds no raw newline or carriage return (both are
     // escaped inside strings), so it is a valid single-line `data:` field,
     // byte for byte what `json_data` wrote here before.
-    match bus.body_for(frame, filter, false) {
+    match bus.body_for(frame, filter, false).await {
         Ok(body) => Event::default()
             .event("snapshot")
             .id(event_id_for(frame))

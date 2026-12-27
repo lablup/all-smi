@@ -137,7 +137,7 @@ all-smi does not ship a container image, and container deployment is not a suppo
 ### Linux with Intel GPUs
 - **No Sudo Required (baseline):** Intel Arc / Iris Xe / Xe client GPU monitoring reads `i915`/`xe` sysfs and `hwmon`, which works without elevated privileges
 - **Driver Required:** A kernel with the `i915` (integrated Iris Xe / Xe-LPG and earlier discrete Arc) or `xe` (newer discrete Arc) driver loaded
-- **Per-Process Memory (`--processes`):** Attribution reads `/proc/<pid>/fdinfo`; entries for processes owned by other users may be unavailable and degrade silently per-process (run with `sudo` to attribute every process)
+- **Per-Process Memory (`--processes`):** Attribution reads `/proc/<pid>/fdinfo`; entries for processes owned by other users may be unavailable and degrade silently per-process (run with `sudo` to attribute every process). A process that is new to the GPU appears up to 5 seconds late
 - **Level Zero Metrics:** The Level Zero backend is built into every Linux release. Install the Intel oneAPI Level Zero runtime so `libze_loader.so.1` is present at runtime and it activates on its own. When available, Sysman adds per-engine activity (including the XMX `COMPUTE_SINGLE` class), energy-counter power, temperature, memory, and frequency on top of the sysfs baseline; when absent, all-smi silently falls back to the sysfs baseline
 
 ### Windows

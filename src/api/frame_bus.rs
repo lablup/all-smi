@@ -49,7 +49,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
+use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore, broadcast};
+use tokio::task::JoinError;
 
 use crate::api::handlers::events::configured_max_subscribers;
 use crate::api::handlers::snapshot::{SectionFilter, serialize_filtered};
@@ -95,6 +96,8 @@ struct Inner {
     collection_interval: Duration,
     /// Serialized bodies of the newest frame, one per `(filter, pretty)`.
     bodies: Mutex<FrameBodyCache>,
+    #[cfg(test)]
+    probe: SerializeProbe,
     /// State of the `/snapshot` fresh-collect fallback: its single-flight
     /// lock, the collector it builds once, and its last result. See
     /// [`SnapshotFallback`].
@@ -118,7 +121,7 @@ pub struct SseSlot {
 /// entries exist, and all of them are dropped when a newer frame arrives.
 ///
 /// Each entry is a per-key cell. The map lock is held only to fetch or
-/// insert a cell; serialization runs under the cell's own lock, so callers
+/// insert a cell; the cell admits one serialization at a time, so callers
 /// with different keys serialize in parallel while callers with the same
 /// key wait for one shared result.
 #[derive(Default)]
@@ -128,7 +131,26 @@ struct FrameBodyCache {
 }
 
 /// One cached body, filled by the first caller for its key.
-type BodyCell = Arc<Mutex<Option<Arc<str>>>>;
+type BodyCell = Arc<OnceCell<Arc<str>>>;
+
+/// Why [`FrameBus::body_for`] has no body.
+#[derive(Debug, thiserror::Error)]
+pub enum BodyError {
+    #[error("{0}")]
+    Serialize(#[from] serde_json::Error),
+    /// The serializing task panicked, or the runtime is shutting down.
+    #[error("serialization task failed: {0}")]
+    Join(#[from] JoinError),
+}
+
+/// Lets a test count serializations and hold them up.
+#[cfg(test)]
+#[derive(Default)]
+struct SerializeProbe {
+    started: std::sync::atomic::AtomicUsize,
+    /// A serialization waits while this is locked.
+    hold: tokio::sync::Mutex<()>,
+}
 
 /// A published frame together with the wall-clock instant at which it was
 /// captured. The instant drives the `/snapshot` staleness check; the
@@ -192,6 +214,8 @@ impl FrameBus {
                 next_seq: AtomicU64::new(1),
                 collection_interval,
                 bodies: Mutex::new(FrameBodyCache::default()),
+                #[cfg(test)]
+                probe: SerializeProbe::default(),
                 fallback,
                 max_sse_subscribers,
                 sse_slots: semaphore(max_sse_subscribers),
@@ -241,36 +265,73 @@ impl FrameBus {
     /// one-off serialization that does not disturb it.
     ///
     /// The global cache lock is held only to fetch or insert the key's
-    /// cell. Serialization happens under that cell's lock, so concurrent
-    /// callers for the same key wait for one result instead of each
-    /// producing their own, while callers for other keys are not blocked.
-    pub fn body_for(
+    /// cell, never while serializing or waiting. Concurrent callers for the
+    /// same key wait for one result instead of each producing their own,
+    /// while callers for other keys are not blocked. After an error the next
+    /// caller tries again.
+    ///
+    /// The cell is filled by a task of its own. A client that disconnects
+    /// drops the future of its request, and if that were the one filling the
+    /// cell, its work would be lost and a waiter would start over.
+    pub async fn body_for(
         &self,
         frame: &LatestFrame,
         filter: &SectionFilter,
         pretty: bool,
-    ) -> Result<Arc<str>, serde_json::Error> {
-        let cell = {
-            let mut cache = lock_ignoring_poison(&self.inner.bodies);
-            if frame.seq < cache.seq {
-                // Not cached and never will be: one-off serialization that
-                // does not touch the cache.
-                drop(cache);
-                return serialize_filtered(&frame.snapshot, filter, pretty).map(Arc::from);
-            }
-            if frame.seq > cache.seq {
-                cache.bodies.clear();
-                cache.seq = frame.seq;
-            }
-            cache.bodies.entry((*filter, pretty)).or_default().clone()
+    ) -> Result<Arc<str>, BodyError> {
+        let snapshot = Arc::clone(&frame.snapshot);
+        let filter = *filter;
+        let Some(cell) = self.body_cell(frame.seq, filter, pretty) else {
+            return self.serialize(snapshot, filter, pretty).await;
         };
-        let mut slot = lock_ignoring_poison(&cell);
-        if let Some(body) = slot.as_ref() {
-            return Ok(body.clone());
+        if let Some(body) = cell.get() {
+            return Ok(Arc::clone(body));
         }
-        let body: Arc<str> = serialize_filtered(&frame.snapshot, filter, pretty)?.into();
-        *slot = Some(body.clone());
-        Ok(body)
+        let bus = self.clone();
+        tokio::spawn(async move {
+            cell.get_or_try_init(|| bus.serialize(snapshot, filter, pretty))
+                .await
+                .cloned()
+        })
+        .await?
+    }
+
+    /// [`serialize_filtered`] on the blocking pool, uncached. The JSON of a
+    /// large host is megabytes, which would keep an async worker busy.
+    pub(crate) async fn serialize(
+        &self,
+        snapshot: Arc<Snapshot>,
+        filter: SectionFilter,
+        pretty: bool,
+    ) -> Result<Arc<str>, BodyError> {
+        #[cfg(test)]
+        let inner = Arc::clone(&self.inner);
+        let body = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            {
+                inner.probe.started.fetch_add(1, Ordering::SeqCst);
+                drop(inner.probe.hold.blocking_lock());
+            }
+            serialize_filtered(&snapshot, &filter, pretty)
+        })
+        .await??;
+        Ok(Arc::from(body))
+    }
+
+    /// The cache cell of one key, or `None` when frame `seq` is older than the
+    /// cached one: it is not cached and never will be.
+    fn body_cell(&self, seq: u64, filter: SectionFilter, pretty: bool) -> Option<BodyCell> {
+        let mut cache = lock_ignoring_poison(&self.inner.bodies);
+        if seq < cache.seq {
+            return None;
+        }
+        if seq > cache.seq {
+            cache.bodies.clear();
+            cache.seq = seq;
+        }
+        Some(Arc::clone(
+            cache.bodies.entry((filter, pretty)).or_default(),
+        ))
     }
 
     /// State of the `/snapshot` fresh-collect fallback.

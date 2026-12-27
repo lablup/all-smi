@@ -55,8 +55,8 @@ use crate::device::readers::intel_gpu_engine::{
     EngineState, apply_engine_readout, refresh_with_lock,
 };
 use crate::device::readers::intel_gpu_fdinfo::{
-    DrmFdRecord, build_intel_drm_basenames, fold_process_usage, fold_vram_by_card,
-    intel_gpu_rows_from_usages, intel_process_infos_from_usages, scan_intel_drm_fds,
+    DrmFdRecord, DrmPidCache, build_intel_drm_basenames, fold_process_usage, fold_vram_by_card,
+    intel_gpu_rows_from_usages, intel_process_infos_from_usages, scan_intel_drm_fds_cached,
 };
 use crate::device::readers::intel_gpu_gtidle::{
     GtidleState, apply_fallback as apply_gtidle_fallback,
@@ -357,6 +357,9 @@ pub struct IntelGpuReader {
     /// and the process rows read the same walk, so whichever runs second
     /// within the window reuses the first one's records.
     drm_fd_scan: CoalescedSlot<Vec<DrmFdRecord>>,
+    /// The processes found by the last full walk. The walks in between look
+    /// at no others.
+    drm_pids: Mutex<DrmPidCache>,
 }
 
 impl Default for IntelGpuReader {
@@ -392,17 +395,26 @@ impl IntelGpuReader {
             intel_drm_basenames,
             proc_root: proc_root.to_path_buf(),
             drm_fd_scan: CoalescedSlot::new(),
+            drm_pids: Mutex::new(DrmPidCache::default()),
         }
     }
 
     /// The Intel DRM fds of every process, from one `/proc` walk shared by
-    /// the callers of one tick.
+    /// the callers of one tick. Most walks visit only the processes that held
+    /// one before, so a process that is new to the GPU is seen after up to
+    /// `DRM_PID_RESCAN_INTERVAL`.
     fn drm_fd_records(&self) -> Arc<Vec<DrmFdRecord>> {
+        let now = self.drm_fd_scan.now();
         self.drm_fd_scan
             .get_or_fetch(COALESCE_WINDOW, || {
-                Some(scan_intel_drm_fds(
+                // A poisoned lock is safe to use: the cache is replaced only
+                // after a walk has finished.
+                let mut pids = self.drm_pids.lock().unwrap_or_else(|e| e.into_inner());
+                Some(scan_intel_drm_fds_cached(
                     &self.intel_drm_basenames,
                     &self.proc_root,
+                    &mut pids,
+                    now,
                 ))
             })
             .unwrap_or_default()

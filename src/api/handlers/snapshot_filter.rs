@@ -130,14 +130,6 @@ pub fn parse_include(raw: Option<&str>) -> SectionFilter {
     filter
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Number of snapshot bodies serialized on the current thread. Lets
-    /// tests prove a frame is serialized once per `(filter, pretty)` and
-    /// not once per client (issue #503).
-    pub(crate) static SERIALIZE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Apply a [`SectionFilter`] to a snapshot and produce the wire-format
 /// `serde_json::Value`. Non-finite floats are sanitised through
 /// [`sanitize_json_floats`] so NVML / TPU driver quirks cannot fail
@@ -214,9 +206,6 @@ pub fn serialize_filtered(
     filter: &SectionFilter,
     pretty: bool,
 ) -> Result<String, serde_json::Error> {
-    #[cfg(test)]
-    SERIALIZE_COUNT.with(|count| count.set(count.get() + 1));
-
     let value = filter_snapshot_value(snapshot, filter);
     if pretty {
         serde_json::to_string_pretty(&value)

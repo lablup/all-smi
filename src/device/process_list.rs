@@ -22,9 +22,12 @@ mod collect;
 mod policy;
 #[path = "process_list/row_caches.rs"]
 mod row_caches;
+#[path = "process_list/table.rs"]
+mod table;
 
-pub use collect::{collect_process_rows, collect_process_rows_scoped};
+pub use collect::{collect_process_rows, collect_process_rows_scoped, refresh_rows_for_pids};
 pub use policy::{CommandPolicy, ProcessPolicy, ProcessScope, apply_process_policy};
+pub use table::ProcessTable;
 
 #[cfg(target_os = "macos")]
 #[path = "process_list/pidinfo_macos.rs"]
@@ -204,11 +207,9 @@ pub fn get_all_processes(system: &System, gpu_pids: &HashSet<u32>) -> Vec<Proces
 /// Rows for just `pids`, the rows [`get_all_processes`] would build for them
 /// with `pids` as the GPU set (each row has `uses_gpu` set), sorted by PID.
 ///
-/// For a reader that only needs metadata for its handful of accelerator PIDs:
-/// pair it with `ProcessesToUpdate::Some` and [`process_row_refresh_kind`] so
-/// neither the refresh nor the row building walks the whole process table.
+/// Reads what `system` holds; [`refresh_rows_for_pids`] refreshes it first.
 /// PIDs `system` does not hold are skipped.
-pub(crate) fn rows_for_pids(system: &System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
+fn rows_for_pids(system: &System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
     let mut builder = RowBuilder::new(system);
     let mut processes: Vec<ProcessInfo> = pids
         .iter()
@@ -322,7 +323,9 @@ fn refresh_entry_from_sysinfo(
 /// GPU attribution for this cycle; a process may start or stop using the GPU.
 fn mark_gpu(cached: &mut ProcessInfo, uses_gpu: bool) {
     cached.uses_gpu = uses_gpu;
-    if uses_gpu && cached.device_uuid.is_empty() {
+    if !uses_gpu {
+        cached.device_uuid.clear();
+    } else if cached.device_uuid.is_empty() {
         cached.device_uuid = "GPU".to_string();
     }
 }

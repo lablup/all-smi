@@ -47,23 +47,15 @@ pub fn intel_process_infos_from_usages(
     usages: Vec<GpuProcessUsage>,
     card_uuids: &HashMap<usize, String>,
 ) -> Vec<ProcessInfo> {
+    use crate::device::process_list::refresh_rows_for_pids;
     use crate::utils::with_global_system;
-    use sysinfo::{Pid, ProcessesToUpdate};
 
     if usages.is_empty() {
         return Vec::new();
     }
 
     let gpu_pids: HashSet<u32> = usages.iter().map(|u| u.pid).collect();
-    let pid_list: Vec<Pid> = gpu_pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
-    let system_processes = with_global_system(|system| {
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pid_list),
-            true,
-            crate::device::process_list::process_row_refresh_kind(),
-        );
-        crate::device::process_list::rows_for_pids(system, &gpu_pids)
-    });
+    let system_processes = with_global_system(|system| refresh_rows_for_pids(system, &gpu_pids));
     let process_map: HashMap<u32, &ProcessInfo> =
         system_processes.iter().map(|p| (p.pid, p)).collect();
 

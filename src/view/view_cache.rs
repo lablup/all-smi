@@ -220,10 +220,9 @@ impl ViewCache {
             };
 
         // Sort by the current criteria
-        let criteria = snapshot.sort_criteria;
-        indices.sort_by(|&a, &b| {
-            criteria.sort_gpus(&snapshot.heavy.gpu_info[a], &snapshot.heavy.gpu_info[b])
-        });
+        snapshot
+            .sort_criteria
+            .sort_gpu_rows(&snapshot.heavy.gpu_info, &mut indices);
 
         self.gpu_key = Some(new_key);
         self.gpu_list = Some(CachedGpuList { indices });
@@ -930,5 +929,47 @@ mod tests {
         let rebuilt = &cache.device_lookups().expect("populated").vgpu;
         assert!(!Arc::ptr_eq(&first, rebuilt));
         assert_eq!(rebuilt.get("host-a", "GPU-B"), Some(1));
+    }
+
+    /// Time to sort 10,000 GPUs through the cache the UI loop uses
+    /// (issue #577).
+    ///
+    /// ```text
+    /// cargo test --lib bench_sort_ten_thousand_gpus -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "measurement: run with --ignored --nocapture"]
+    fn bench_sort_ten_thousand_gpus() {
+        let mut snapshot = make_snapshot_with_gpus(10_000);
+        // Every reading equal, so each comparison reaches the index.
+        let mut heavy = crate::view::render_snapshot::HeavyCache::default();
+        let mut state = AppState::new();
+        state.gpu_info = snapshot.heavy.gpu_info.clone();
+        for (i, gpu) in state.gpu_info.iter_mut().enumerate() {
+            gpu.utilization = 50.0;
+            // A fixed shuffle: sorted input would need few comparisons.
+            gpu.detail
+                .insert("index".to_string(), (i * 7919 % 10_000).to_string());
+        }
+        state.tabs = snapshot.tabs.clone();
+        state.sort_criteria = SortCriteria::Utilization;
+        state.mark_data_changed();
+        snapshot = RenderSnapshot::capture(&mut state, &mut heavy);
+
+        let mut cache = ViewCache::new();
+        let mut times: Vec<std::time::Duration> = (0..50)
+            .map(|_| {
+                cache.invalidate_all();
+                let started = std::time::Instant::now();
+                assert!(cache.update_gpu_list(&snapshot));
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        assert_eq!(cache.gpu_indices().map(<[usize]>::len), Some(10_000));
+        println!(
+            "sort of 10,000 GPUs: min {:?}, median {:?}",
+            times[0], times[25]
+        );
     }
 }

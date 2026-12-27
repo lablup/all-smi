@@ -16,8 +16,9 @@
 //!
 //! Streams NDJSON frames from disk (plain, `.zst`, or `.gz`) and exposes
 //! a cursor the UI event handler can step, rewind, and seek. The reader
-//! keeps at most `FRAME_CACHE_MAX` decoded frames resident at a time so a
-//! 1M-frame recording does not load the whole file.
+//! keeps at most `FRAME_CACHE_MAX` decoded frames and about
+//! `FRAME_CACHE_MAX_BYTES` of them resident at a time so a 1M-frame
+//! recording does not load the whole file.
 //!
 //! The decoded frame type is [`Snapshot`] (the same struct the `record`
 //! and `snapshot` subcommands produce), so `ReplayStrategy` can feed the
@@ -57,10 +58,21 @@ use zstd::stream::read::Decoder as ZstdDecoder;
 use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
 use crate::snapshot::{IngestLimits, Snapshot};
 
-/// Max number of data frames retained in the back-scroll cache. Bounds the
-/// memory footprint of replay for files of any size. The forward
+/// Max number of data frames retained in the back-scroll cache. The forward
 /// iterator is O(1); `prev()` on an uncached frame re-reads from disk.
 pub const FRAME_CACHE_MAX: usize = 1024;
+
+/// Memory the back-scroll cache may hold. Together with [`FRAME_CACHE_MAX`]
+/// this bounds the footprint of replay for files of any size: the frame count
+/// alone does not, because one frame may come from a line of
+/// [`MAX_LINE_BYTES`].
+///
+/// The cache keeps [`FRAME_CACHE_MIN`] frames even when they exceed this.
+pub const FRAME_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// Frames the byte budget never evicts. The driver looks at the next frame
+/// and steps back to the current one, which has to be there still.
+const FRAME_CACHE_MIN: usize = 2;
 
 /// Upper bound on a single NDJSON line's uncompressed length. A hostile
 /// `.zst` file can decompress to a multi-GiB "line" with no newline; cap
@@ -143,6 +155,10 @@ pub struct ReplayFrame {
     pub seq: u64,
     pub snapshot: Snapshot,
     pub timestamp: Timestamp,
+    /// What the frame counts against [`FRAME_CACHE_MAX_BYTES`]: the length of
+    /// the line it was decoded from or the memory it holds decoded, whichever
+    /// is larger. A short line can decode to many times its length.
+    charged_bytes: usize,
 }
 
 /// Streaming replay cursor.
@@ -177,14 +193,18 @@ pub struct Replayer {
     /// it replaced — which mattered because the eviction fires on *every*
     /// `next()` once the cache is saturated.
     cache: VecDeque<ReplayFrame>,
+    /// Sum of `charged_bytes` over `cache`.
+    cache_bytes: usize,
+    /// The byte budget of `cache`, [`FRAME_CACHE_MAX_BYTES`].
+    max_cache_bytes: usize,
     /// Index (within `cache`) of the frame currently being displayed.
     /// `None` until the first frame has been materialised.
     cursor: Option<usize>,
     /// Timestamp of data frame 0, stored when the stream is primed.
     /// Elapsed time and seek targets are measured from it. It cannot be
-    /// read back from the cache: frame 0 is evicted once more than
-    /// [`FRAME_CACHE_MAX`] frames have been read, and is never cached
-    /// after a re-open that skipped ahead from an index frame.
+    /// read back from the cache: frame 0 is evicted once the cache is full,
+    /// and is never cached after a re-open that skipped ahead from an index
+    /// frame.
     first_ts: Option<Timestamp>,
     /// Sequence number of the next fresh data frame to materialise from
     /// disk (i.e., the next one the reader has not yet seen).
@@ -235,6 +255,8 @@ impl Replayer {
             reader,
             cut_off,
             cache: VecDeque::new(),
+            cache_bytes: 0,
+            max_cache_bytes: FRAME_CACHE_MAX_BYTES,
             cursor: None,
             first_ts: None,
             next_disk_seq: 0,
@@ -269,25 +291,48 @@ impl Replayer {
                     self.record_index_point(seq);
                 }
                 ClassifiedLine::Data(snap) => {
-                    let frame = ReplayFrame {
-                        seq: self.next_disk_seq,
-                        timestamp: parse_ts(&snap.timestamp),
-                        snapshot: snap,
-                    };
-                    self.next_disk_seq =
-                        self.next_disk_seq
-                            .checked_add(1)
-                            .ok_or(ReplayError::SeqOverflow {
-                                line: self.line_number,
-                            })?;
-                    self.first_ts = Some(frame.timestamp);
-                    self.cache.push_back(frame);
+                    self.first_ts = Some(self.push_frame(snap, line.len())?);
                     self.cursor = Some(0);
                     return Ok(());
                 }
                 ClassifiedLine::Ignore => {}
             }
         }
+    }
+
+    /// Append the next data frame, decoded from a line of `line_len` bytes, to
+    /// the cache and evict from the front until both limits hold. Returns the
+    /// frame's timestamp.
+    ///
+    /// The cursor keeps pointing at the same frame unless that one is evicted.
+    fn push_frame(
+        &mut self,
+        snapshot: Snapshot,
+        line_len: usize,
+    ) -> Result<Timestamp, ReplayError> {
+        let seq = self.next_disk_seq;
+        self.next_disk_seq = seq.checked_add(1).ok_or(ReplayError::SeqOverflow {
+            line: self.line_number,
+        })?;
+        let timestamp = parse_ts(&snapshot.timestamp);
+        let charged_bytes = line_len.max(snapshot.heap_bytes());
+        self.cache_bytes += charged_bytes;
+        self.cache.push_back(ReplayFrame {
+            seq,
+            snapshot,
+            timestamp,
+            charged_bytes,
+        });
+        while self.cache.len() > FRAME_CACHE_MAX
+            || (self.cache_bytes > self.max_cache_bytes && self.cache.len() > FRAME_CACHE_MIN)
+        {
+            let Some(evicted) = self.cache.pop_front() else {
+                break;
+            };
+            self.cache_bytes -= evicted.charged_bytes;
+            self.cursor = self.cursor.map(|c| c.saturating_sub(1));
+        }
+        Ok(timestamp)
     }
 
     /// Read one line from the underlying reader, advancing the line
@@ -543,8 +588,8 @@ impl Replayer {
     ///
     /// When the cursor is not at the end of the cache we advance without
     /// touching disk. When it is, we read one more line (skipping
-    /// metadata) and extend the cache, evicting the head to stay under
-    /// `FRAME_CACHE_MAX`.
+    /// metadata) and extend the cache, evicting from the head to stay within
+    /// `FRAME_CACHE_MAX` and `FRAME_CACHE_MAX_BYTES`.
     pub(crate) fn next(&mut self) -> Result<Option<&ReplayFrame>, ReplayError> {
         match self.cursor {
             Some(c) if c + 1 < self.cache.len() => {
@@ -826,6 +871,7 @@ impl Replayer {
         })?;
         self.reader = reader;
         self.cache.clear();
+        self.cache_bytes = 0;
         self.cursor = None;
         self.next_disk_seq = 0;
         self.eof = false;
@@ -924,32 +970,7 @@ impl Replayer {
                     rejects_this_call = rejects_this_call.saturating_add(1);
                 }
                 ClassifiedLine::Data(snap) => {
-                    let frame = ReplayFrame {
-                        seq: self.next_disk_seq,
-                        timestamp: parse_ts(&snap.timestamp),
-                        snapshot: snap,
-                    };
-                    self.next_disk_seq =
-                        self.next_disk_seq
-                            .checked_add(1)
-                            .ok_or(ReplayError::SeqOverflow {
-                                line: self.line_number,
-                            })?;
-                    self.cache.push_back(frame);
-                    if self.cache.len() > FRAME_CACHE_MAX {
-                        // Ring-buffer eviction. `VecDeque::pop_front` is
-                        // O(1), unlike the previous `Vec::remove(0)`
-                        // which was O(N) per eviction.
-                        let evicted = self.cache.pop_front();
-                        // Keep cursor pointing at the same absolute frame
-                        // if possible.
-                        if let Some(c) = self.cursor
-                            && c > 0
-                        {
-                            self.cursor = Some(c - 1);
-                        }
-                        drop(evicted);
-                    }
+                    self.push_frame(snap, line.len())?;
                     return Ok(true);
                 }
                 ClassifiedLine::Ignore => {

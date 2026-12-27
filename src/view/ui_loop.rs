@@ -249,7 +249,7 @@ impl UiLoop {
                 needs_render = false;
 
                 // Capture snapshot while still holding the lock. The heavy
-                // collections are re-cloned only when data_version moved;
+                // collections are re-cloned only when heavy_version moved;
                 // otherwise the previous frame's copy is shared.
                 let snapshot = RenderSnapshot::capture(&mut state, &mut self.heavy_cache);
 

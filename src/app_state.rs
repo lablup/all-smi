@@ -352,6 +352,11 @@ pub struct AppState {
     /// where typing a Users-tab sort hotkey re-ran the whole cluster-
     /// wide aggregation on every keystroke.
     pub collector_data_version: u64,
+    /// Version counter of the collections a frame copies
+    /// (`view::render_snapshot::HeavySnapshot`). It moves with every
+    /// collector update and with the few other writes to those fields, but
+    /// not on UI-only changes, so a keypress does not copy them again.
+    pub heavy_version: u64,
     /// Filter to show only GPU processes (processes with used_memory > 0)
     pub gpu_filter_enabled: bool,
     /// Actual number of visible process rows in the last rendered frame.
@@ -555,6 +560,7 @@ impl AppState {
             runtime_environment: RuntimeEnvironment::default(),
             data_version: 0,
             collector_data_version: 0,
+            heavy_version: 0,
             gpu_filter_enabled: false, // GPU filter disabled by default
             visible_process_rows: 0,
             filter_query: None,
@@ -620,9 +626,22 @@ impl AppState {
     /// toggles, drill-down navigation, filter edits, etc.) that do
     /// **not** introduce new data — those must use
     /// [`Self::mark_collector_data_changed`] so derived caches (e.g.
-    /// the Users-tab aggregation) are invalidated.
+    /// the Users-tab aggregation) are invalidated, or
+    /// [`Self::mark_heavy_changed`].
     pub fn mark_data_changed(&mut self) {
         self.data_version = self.data_version.wrapping_add(1);
+    }
+
+    /// [`Self::mark_data_changed`] for a write to a field that
+    /// `HeavySnapshot` copies, made outside a collector update: the alerter,
+    /// the alert history, or the energy accountant. Without it the frame
+    /// keeps showing the old value until the next collection.
+    ///
+    /// Leaves [`Self::collector_data_version`] alone, because no device or
+    /// process data changed.
+    pub fn mark_heavy_changed(&mut self) {
+        self.mark_data_changed();
+        self.heavy_version = self.heavy_version.wrapping_add(1);
     }
 
     /// For the collectors to call after they fed a cycle's power samples.
@@ -655,8 +674,9 @@ impl AppState {
         }
     }
 
-    /// Increment *both* version counters: the UI dirtiness counter so
-    /// the render loop wakes up, and [`Self::collector_data_version`]
+    /// Increment every version counter: the UI dirtiness counter so
+    /// the render loop wakes up, [`Self::heavy_version`] so the frame
+    /// copies the new data, and [`Self::collector_data_version`]
     /// so caches keyed on the collector version (notably
     /// [`Self::users_aggregation_cache`]) invalidate.
     ///
@@ -666,7 +686,7 @@ impl AppState {
     /// [`Self::mark_data_changed`] so typing a sort key does not force
     /// a full cluster-wide re-aggregation.
     pub fn mark_collector_data_changed(&mut self) {
-        self.data_version = self.data_version.wrapping_add(1);
+        self.mark_heavy_changed();
         self.collector_data_version = self.collector_data_version.wrapping_add(1);
     }
 
@@ -818,23 +838,48 @@ impl AppState {
 }
 
 impl SortCriteria {
+    /// The device index GPU rows are ordered by within a host, parsed from
+    /// `detail["index"]`. 0 when it is missing or not a number.
+    pub fn gpu_index(g: &GpuInfo) -> u32 {
+        g.detail
+            .get("index")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Compare two GPU rows. To sort a list use [`Self::sort_gpu_rows`],
+    /// which parses each index once instead of on every comparison.
     pub fn sort_gpus(&self, a: &GpuInfo, b: &GpuInfo) -> Ordering {
+        self.sort_gpus_keyed((a, Self::gpu_index(a)), (b, Self::gpu_index(b)))
+    }
+
+    /// Sort `rows`, which are positions in `gpus`, by this criterion.
+    pub fn sort_gpu_rows(&self, gpus: &[GpuInfo], rows: &mut [usize]) {
+        let mut keyed: Vec<(usize, u32)> = rows
+            .iter()
+            .map(|&row| (row, Self::gpu_index(&gpus[row])))
+            .collect();
+        keyed.sort_by(|&(a, a_index), &(b, b_index)| {
+            self.sort_gpus_keyed((&gpus[a], a_index), (&gpus[b], b_index))
+        });
+        for (row, (sorted, _)) in rows.iter_mut().zip(keyed) {
+            *row = sorted;
+        }
+    }
+
+    /// [`Self::sort_gpus`] with [`Self::gpu_index`] of both rows supplied by
+    /// the caller.
+    pub fn sort_gpus_keyed(
+        &self,
+        (a, a_index): (&GpuInfo, u32),
+        (b, b_index): (&GpuInfo, u32),
+    ) -> Ordering {
         match self {
             SortCriteria::Default => {
                 // Sort by hostname first, then by index (original behavior)
-                a.hostname.cmp(&b.hostname).then_with(|| {
-                    let a_index = a
-                        .detail
-                        .get("index")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    let b_index = b
-                        .detail
-                        .get("index")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    a_index.cmp(&b_index)
-                })
+                a.hostname
+                    .cmp(&b.hostname)
+                    .then_with(|| a_index.cmp(&b_index))
             }
             SortCriteria::Utilization => {
                 // Sort by utilization (descending), then by hostname and index
@@ -842,38 +887,14 @@ impl SortCriteria {
                     .partial_cmp(&a.utilization)
                     .unwrap_or(Ordering::Equal)
                     .then_with(|| a.hostname.cmp(&b.hostname))
-                    .then_with(|| {
-                        let a_index = a
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        let b_index = b
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        a_index.cmp(&b_index)
-                    })
+                    .then_with(|| a_index.cmp(&b_index))
             }
             SortCriteria::GpuMemory => {
                 // Sort by memory usage (descending), then by hostname and index
                 b.used_memory
                     .cmp(&a.used_memory)
                     .then_with(|| a.hostname.cmp(&b.hostname))
-                    .then_with(|| {
-                        let a_index = a
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        let b_index = b
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        a_index.cmp(&b_index)
-                    })
+                    .then_with(|| a_index.cmp(&b_index))
             }
             SortCriteria::Power => {
                 // Sort by power consumption (descending), then by hostname and index
@@ -881,54 +902,20 @@ impl SortCriteria {
                     .partial_cmp(&a.power_consumption)
                     .unwrap_or(Ordering::Equal)
                     .then_with(|| a.hostname.cmp(&b.hostname))
-                    .then_with(|| {
-                        let a_index = a
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        let b_index = b
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        a_index.cmp(&b_index)
-                    })
+                    .then_with(|| a_index.cmp(&b_index))
             }
             SortCriteria::Temperature => {
                 // Sort by temperature (descending), then by hostname and index
                 b.temperature
                     .cmp(&a.temperature)
                     .then_with(|| a.hostname.cmp(&b.hostname))
-                    .then_with(|| {
-                        let a_index = a
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        let b_index = b
-                            .detail
-                            .get("index")
-                            .and_then(|s| s.parse::<u32>().ok())
-                            .unwrap_or(0);
-                        a_index.cmp(&b_index)
-                    })
+                    .then_with(|| a_index.cmp(&b_index))
             }
             _ => {
                 // For process sorting criteria, fall back to default GPU sorting
-                a.hostname.cmp(&b.hostname).then_with(|| {
-                    let a_index = a
-                        .detail
-                        .get("index")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    let b_index = b
-                        .detail
-                        .get("index")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(0);
-                    a_index.cmp(&b_index)
-                })
+                a.hostname
+                    .cmp(&b.hostname)
+                    .then_with(|| a_index.cmp(&b_index))
             }
         }
     }
@@ -1343,5 +1330,76 @@ mod tests {
             "speed must be a ladder value after cycling from NaN, got {}",
             rs.speed
         );
+    }
+
+    /// Sorting with indices parsed once gives the order of the comparison that
+    /// parses them itself, for every criterion (issue #577).
+    #[test]
+    fn keyed_gpu_sort_matches_the_unkeyed_one() {
+        use crate::view::render_snapshot::tests::test_gpu;
+        let gpus: Vec<GpuInfo> = (0..60_u32)
+            .map(|i| {
+                let mut gpu = test_gpu(&format!("GPU-{i}"), "H100", &format!("node-{}", i % 3));
+                gpu.utilization = f64::from(i * 7 % 4);
+                gpu.used_memory = u64::from(i * 5 % 3);
+                gpu.power_consumption = f64::from(i * 11 % 5);
+                gpu.temperature = i * 13 % 4;
+                // Two-digit indices, where text and numbers sort differently,
+                // and rows without a usable one.
+                match i % 10 {
+                    0 => {}
+                    1 => drop(gpu.detail.insert("index".into(), "n/a".into())),
+                    _ => drop(gpu.detail.insert("index".into(), (i * 17 % 60).to_string())),
+                }
+                gpu
+            })
+            .collect();
+        for criteria in [
+            SortCriteria::Pid,
+            SortCriteria::User,
+            SortCriteria::Priority,
+            SortCriteria::Nice,
+            SortCriteria::VirtualMemory,
+            SortCriteria::ResidentMemory,
+            SortCriteria::State,
+            SortCriteria::CpuPercent,
+            SortCriteria::MemoryPercent,
+            SortCriteria::GpuPercent,
+            SortCriteria::GpuMemoryUsage,
+            SortCriteria::CpuTime,
+            SortCriteria::Command,
+            SortCriteria::Default,
+            SortCriteria::Utilization,
+            SortCriteria::GpuMemory,
+            SortCriteria::Power,
+            SortCriteria::Temperature,
+        ] {
+            for a in &gpus {
+                for b in &gpus {
+                    let keyed = criteria.sort_gpus_keyed(
+                        (a, SortCriteria::gpu_index(a)),
+                        (b, SortCriteria::gpu_index(b)),
+                    );
+                    assert_eq!(keyed, criteria.sort_gpus(a, b), "{criteria:?}");
+                }
+            }
+            // Every other row, to cover a list limited to one host.
+            let mut expected: Vec<usize> = (0..gpus.len()).step_by(2).collect();
+            let mut rows = expected.clone();
+            expected.sort_by(|&a, &b| criteria.sort_gpus(&gpus[a], &gpus[b]));
+            criteria.sort_gpu_rows(&gpus, &mut rows);
+            assert_eq!(rows, expected, "{criteria:?}");
+        }
+
+        // The default order, stated independently of the comparison.
+        let mut rows: Vec<usize> = (0..gpus.len()).collect();
+        SortCriteria::Default.sort_gpu_rows(&gpus, &mut rows);
+        let mut expected: Vec<usize> = (0..gpus.len()).collect();
+        expected.sort_by_key(|&i| {
+            let index = gpus[i].detail.get("index").map(|s| s.parse::<u32>());
+            let index = index.and_then(Result::ok).unwrap_or(0);
+            (gpus[i].hostname.clone(), index)
+        });
+        assert_eq!(rows, expected);
     }
 }

@@ -85,21 +85,39 @@ pub fn collect_process_rows_scoped<R: AsRef<dyn GpuReader>>(
         },
         |gpu_pids| {
             with_global_system(|system| {
-                if !names_read {
-                    drop_exited_processes(system, gpu_pids);
-                }
-                let pids: Vec<Pid> = gpu_pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
-                let kind = if names_read {
-                    process_row_refresh_kind().without_cpu()
+                if names_read {
+                    let kind = process_row_refresh_kind().without_cpu();
+                    refresh_pids(system, gpu_pids, kind)
                 } else {
-                    process_row_refresh_kind()
-                };
-                system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
-                system.refresh_memory();
-                rows_for_pids(system, gpu_pids)
+                    refresh_rows_for_pids(system, gpu_pids)
+                }
             })
         },
     )
+}
+
+/// Rows for `pids` alone, after refreshing just those processes and the
+/// memory totals in `system`.
+///
+/// For a reader that needs the name, user, CPU and memory of its accelerator
+/// processes: the cost follows their number and not that of all processes.
+/// Processes in `system` that have exited are dropped, so a caller that only
+/// ever asks for some PIDs does not collect the dead ones. PIDs that do not
+/// exist have no row.
+pub fn refresh_rows_for_pids(system: &mut System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
+    drop_exited_processes(system, pids);
+    refresh_pids(system, pids, process_row_refresh_kind())
+}
+
+pub(super) fn refresh_pids(
+    system: &mut System,
+    pids: &HashSet<u32>,
+    kind: ProcessRefreshKind,
+) -> Vec<ProcessInfo> {
+    let list: Vec<Pid> = pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&list), true, kind);
+    system.refresh_memory();
+    rows_for_pids(system, pids)
 }
 
 /// Drop processes that exited since they last used a GPU.

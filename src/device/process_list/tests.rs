@@ -590,3 +590,98 @@ fn process_setting_names_round_trip() {
     assert!("ALL".parse::<ProcessScope>().is_err());
     assert!("none".parse::<CommandPolicy>().is_err());
 }
+
+/// A process that does nothing, stopped when dropped.
+#[cfg(unix)]
+pub(in crate::device::process_list) struct Sleeper(std::process::Child);
+
+#[cfg(unix)]
+impl Sleeper {
+    pub(in crate::device::process_list) fn spawn() -> Self {
+        let child = crate::utils::command::new_command("sleep")
+            .arg("600")
+            .spawn();
+        Self(child.expect("spawn sleep"))
+    }
+
+    pub(in crate::device::process_list) fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    pub(in crate::device::process_list) fn stop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The metadata lookup of the AMD plugin and the Intel reader: rows for the
+/// requested PIDs only, and a `System` that never held the others or keeps the
+/// ones that exited (issue #577).
+#[cfg(unix)]
+#[test]
+fn refresh_rows_for_pids_reads_and_keeps_only_those_processes() {
+    let mut system = System::new().expect("system information");
+    let (mut first, second) = (Sleeper::spawn(), Sleeper::spawn());
+    let no_such_pid = u32::MAX - 1;
+
+    let rows = refresh_rows_for_pids(&mut system, &HashSet::from([first.pid(), no_such_pid]));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, first.pid());
+    assert!(rows[0].command.contains("sleep 600"), "{}", rows[0].command);
+    assert!(!rows[0].user.is_empty());
+    assert!(rows[0].memory_rss > 0 && rows[0].memory_percent > 0.0);
+    assert_eq!(system.processes().len(), 1, "no other process was read");
+
+    first.stop();
+    let rows = refresh_rows_for_pids(&mut system, &HashSet::from([second.pid()]));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, second.pid());
+    let held: Vec<u32> = system.processes().keys().map(|pid| pid.as_u32()).collect();
+    assert_eq!(held, [second.pid()], "an exited process must not stay");
+}
+
+/// Time to look up the metadata of 5 GPU processes, by reading every process
+/// as the AMD plugin did and by reading just those (issue #577).
+///
+/// ```text
+/// cargo test --lib bench_gpu_process_metadata -- --ignored --nocapture
+/// ```
+#[cfg(unix)]
+#[test]
+#[ignore = "measurement: run with --ignored --nocapture"]
+fn bench_gpu_process_metadata() {
+    let sleepers: Vec<Sleeper> = (0..5).map(|_| Sleeper::spawn()).collect();
+    let pids: HashSet<u32> = sleepers.iter().map(Sleeper::pid).collect();
+    let measure = |lookup: &dyn Fn(&mut System) -> usize| {
+        let mut system = System::new().expect("system information");
+        lookup(&mut system);
+        let mut times: Vec<std::time::Duration> = (0..20)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(lookup(&mut system) >= 5);
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        (system.processes().len(), times[0], times[10])
+    };
+    let kind = ProcessRefreshKind::nothing()
+        .with_cpu()
+        .with_memory()
+        .with_user(UpdateKind::OnlyIfNotSet);
+    let (held, min, median) = measure(&|system| {
+        system.refresh_memory();
+        system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, kind);
+        get_all_processes(system, &pids).len()
+    });
+    println!("every process: {held} held, min {min:?}, median {median:?}");
+    let (held, min, median) = measure(&|system| refresh_rows_for_pids(system, &pids).len());
+    println!("5 GPU processes: {held} held, min {min:?}, median {median:?}");
+}

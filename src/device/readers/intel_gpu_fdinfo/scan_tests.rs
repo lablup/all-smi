@@ -24,6 +24,7 @@ use super::*;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 // ----- oracles: the pre-refactor walkers, unchanged -----
 
@@ -463,4 +464,92 @@ fn empty_basenames_scan_nothing() {
         "drm-driver: xe\ndrm-client-id: 1\ndrm-resident-vram0: 1 kB\n",
     );
     assert!(scan_intel_drm_fds(&HashMap::new(), dir.path()).is_empty());
+}
+
+// ----- the cached scan (issue #577) -----
+
+const XE_CLIENT: &str = "drm-driver: xe\ndrm-client-id: 1\ndrm-resident-vram0: 100 kB\n";
+
+/// `pids` processes with ten fds each. Every tenth process holds a DRM fd.
+fn make_busy_proc(root: &Path, pids: u32) {
+    for pid in 1..=pids {
+        for fd in 0..10 {
+            let on_gpu = pid % 10 == 0 && fd == 0;
+            let target = if on_gpu { "renderD128" } else { "null" };
+            make_proc_fd(root, pid, fd, target, XE_CLIENT);
+        }
+    }
+}
+
+fn scanned_pids(records: &[DrmFdRecord]) -> Vec<u32> {
+    let mut pids: Vec<u32> = records.iter().map(|record| record.pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+/// The cached scan of `root` at `now`, with the `read_link` calls it made.
+fn cached_scan(root: &Path, cache: &mut DrmPidCache, now: Instant) -> (Vec<DrmFdRecord>, usize) {
+    let before = read_links_on_this_thread();
+    let records = scan_intel_drm_fds_cached(&basenames(), root, cache, now);
+    (records, read_links_on_this_thread() - before)
+}
+
+#[test]
+fn a_cached_scan_reads_only_the_fds_of_known_gpu_processes() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 40);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+
+    let (full, links) = cached_scan(dir.path(), &mut cache, start);
+    assert_eq!(links, 400, "the first scan looks at every process");
+    assert_eq!(full, scan_intel_drm_fds(&basenames(), dir.path()));
+
+    // A known process opens another DRM fd, a new one opens its first.
+    make_proc_fd(dir.path(), 20, 50, "renderD129", XE_CLIENT);
+    make_proc_fd(dir.path(), 21, 50, "renderD128", XE_CLIENT);
+    let almost = start + DRM_PID_RESCAN_INTERVAL - Duration::from_millis(1);
+    let (cached, links) = cached_scan(dir.path(), &mut cache, almost);
+    assert_eq!(links, 41, "only the four known processes are read");
+    let pids: Vec<u32> = cached.iter().map(|record| record.pid).collect();
+    assert_eq!(pids, [10, 20, 20, 30, 40], "ordered by pid");
+
+    let later = start + DRM_PID_RESCAN_INTERVAL;
+    let (full, links) = cached_scan(dir.path(), &mut cache, later);
+    assert_eq!(links, 402);
+    assert_eq!(scanned_pids(&full), [10, 20, 21, 30, 40]);
+    assert_eq!(full, scan_intel_drm_fds(&basenames(), dir.path()));
+}
+
+#[test]
+fn a_cached_scan_forgets_processes_that_left_the_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 30);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    cached_scan(dir.path(), &mut cache, start);
+    assert_eq!(cache.pids, HashSet::from([10, 20, 30]));
+
+    // One exits, one closes its DRM fd, one hides its fdinfo.
+    fs::remove_dir_all(dir.path().join("10")).unwrap();
+    fs::remove_file(dir.path().join("20/fd/0")).unwrap();
+    fs::remove_file(dir.path().join("30/fdinfo/0")).unwrap();
+    let (records, _) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(1));
+    assert!(records.is_empty());
+    assert_eq!(cache.pids, HashSet::from([30]), "it still holds a DRM fd");
+
+    let (_, links) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(2));
+    assert_eq!(links, 10);
+}
+
+#[test]
+fn a_cached_scan_without_gpu_processes_still_waits_for_the_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 9);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    assert_eq!(cached_scan(dir.path(), &mut cache, start).1, 90);
+    let next = start + Duration::from_secs(1);
+    assert_eq!(cached_scan(dir.path(), &mut cache, next).1, 0);
 }

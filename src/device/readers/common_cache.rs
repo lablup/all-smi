@@ -87,6 +87,17 @@ impl<T> CoalescedSlot<T> {
         self.get_or_fetch_with(window, Instant::now, fetch)
     }
 
+    /// The time [`Self::get_or_fetch`] goes by, for a `fetch` that keeps
+    /// other timed state. Read it before that call, not inside `fetch`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = *self.test_now.lock().unwrap_or_else(|e| e.into_inner()) {
+            return now;
+        }
+        Instant::now()
+    }
+
     /// Freeze the clock [`Self::get_or_fetch`] sees at `now`, so a test that
     /// drives a reader through its public entry points controls whether two
     /// calls land inside one window.
