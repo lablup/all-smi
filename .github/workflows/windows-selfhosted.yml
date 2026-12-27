@@ -106,6 +106,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # A checkout that reports success is not evidence of a tree; the failure
       # above looked exactly like one until cargo ran. Fail here, with the git
@@ -252,6 +254,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Same persistent paths the release job pins, so registry and
       # toolchain survive workspace cleanup between jobs.

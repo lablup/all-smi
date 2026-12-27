@@ -1,0 +1,8 @@
+name: Build
+description: Builds inside a composite action
+runs:
+  using: composite
+  steps:
+    - name: Build
+      shell: bash
+      run: cargo build --release

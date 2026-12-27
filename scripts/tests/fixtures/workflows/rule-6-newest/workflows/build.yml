@@ -1,0 +1,8 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release list --limit 1 --json tagName

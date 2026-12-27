@@ -38,70 +38,76 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 0
 
     - name: Check distribution
       id: check_distro
+      env:
+        DISTRIBUTIONS: ${{ github.event.inputs.distributions }}
+        DISTRO: ${{ matrix.distro }}
       run: |
-        DISTRIBUTIONS="${{ github.event.inputs.distributions }}"
-        if [[ ",$DISTRIBUTIONS," == *",${{ matrix.distro }},"* ]]; then
+        if [[ ",$DISTRIBUTIONS," == *",$DISTRO,"* ]]; then
           echo "should_run=true" >> "$GITHUB_OUTPUT"
         else
           echo "should_run=false" >> "$GITHUB_OUTPUT"
-          echo "Skipping ${{ matrix.distro }} - not in requested distributions"
+          echo "Skipping $DISTRO - not in requested distributions"
         fi
 
     - name: Get release tag
       if: steps.check_distro.outputs.should_run == 'true'
       id: get_tag
-      run: |
-        if [ -n "${{ github.event.inputs.release_tag }}" ]; then
-          echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-        else
-          TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-        fi
-      env:
-        GH_TOKEN: ${{ github.token }}
+      uses: ./.github/actions/resolve-release-tag
+      with:
+        tag: ${{ github.event.inputs.release_tag }}
+        fallback: latest-release
+        github-token: ${{ github.token }}
 
     - name: Preserve current packaging overlay
       if: steps.check_distro.outputs.should_run == 'true'
       run: |
-        rm -rf /tmp/all-smi-packaging
-        mkdir -p /tmp/all-smi-packaging
-        cp -a debian /tmp/all-smi-packaging/debian
+        rm -rf "$RUNNER_TEMP/all-smi-packaging"
+        mkdir -p "$RUNNER_TEMP/all-smi-packaging"
+        cp -a debian "$RUNNER_TEMP/all-smi-packaging/debian"
 
     - name: Check out release tag
       if: steps.check_distro.outputs.should_run == 'true'
       uses: actions/checkout@v7
       with:
-        ref: ${{ steps.get_tag.outputs.tag }}
+        persist-credentials: false
+        ref: refs/tags/${{ steps.get_tag.outputs.tag }}
         fetch-depth: 0
 
     - name: Restore current packaging overlay
       if: steps.check_distro.outputs.should_run == 'true'
       run: |
         rm -rf debian
-        cp -a /tmp/all-smi-packaging/debian debian
+        cp -a "$RUNNER_TEMP/all-smi-packaging/debian" debian
 
     - name: Describe Rust toolchain source
       if: steps.check_distro.outputs.should_run == 'true'
+      env:
+        DISTRO: ${{ matrix.distro }}
+        VENDOR_RUST: ${{ matrix.vendor_rust }}
+        TOOLCHAIN_SOURCE: ${{ matrix.toolchain_source }}
       run: |
-        echo "Target distro: ${{ matrix.distro }}"
-        echo "Vendoring toolchain: Rust ${{ matrix.vendor_rust }}"
-        echo "Launchpad build toolchain: ${{ matrix.toolchain_source }}"
+        echo "Target distro: $DISTRO"
+        echo "Vendoring toolchain: Rust $VENDOR_RUST"
+        echo "Launchpad build toolchain: $TOOLCHAIN_SOURCE"
 
     - name: Update debian/changelog from release
       if: steps.check_distro.outputs.should_run == 'true'
       run: |
         sudo apt-get update && sudo apt-get install -y curl jq
         bash ./debian/update-changelog.sh \
-          -d ${{ matrix.distro }} \
+          -d "$DISTRO" \
           -p lablup/backend-ai \
           --auto-increment \
-          ${{ steps.get_tag.outputs.tag }}
+          "$TAG"
       env:
         GH_TOKEN: ${{ github.token }}
+        DISTRO: ${{ matrix.distro }}
+        TAG: ${{ steps.get_tag.outputs.tag }}
 
     - name: Install build dependencies
       if: steps.check_distro.outputs.should_run == 'true'
@@ -171,9 +177,9 @@ jobs:
 
     - name: Prepare package version
       if: steps.check_distro.outputs.should_run == 'true'
+      env:
+        VERSION: ${{ steps.get_tag.outputs.version }}
       run: |
-        VERSION="${{ steps.get_tag.outputs.tag }}"
-        VERSION="${VERSION#v}"
         echo "PACKAGE_VERSION=${VERSION}" >> "$GITHUB_ENV"
         CHANGELOG_VERSION=$(head -n 1 debian/changelog | awk '{print $2}' | tr -d '()')
         echo "FULL_PACKAGE_VERSION=${CHANGELOG_VERSION}" >> "$GITHUB_ENV"
@@ -185,8 +191,11 @@ jobs:
 
     - name: Import GPG key
       if: steps.check_distro.outputs.should_run == 'true'
+      env:
+        GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
       run: |
-        echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+        # printf is a shell builtin, so the key is in no argument list.
+        printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
         gpg --list-secret-keys --keyid-format LONG
         FINGERPRINT=$(gpg --list-secret-keys --with-colons | grep '^fpr:' | head -1 | cut -d: -f10)
         echo "GPG_FINGERPRINT=$FINGERPRINT" >> "$GITHUB_ENV"
@@ -194,6 +203,8 @@ jobs:
 
     - name: Configure GPG
       if: steps.check_distro.outputs.should_run == 'true'
+      env:
+        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
       run: |
         export GNUPGHOME=/home/runner/.gnupg
         mkdir -p $GNUPGHOME
@@ -209,9 +220,8 @@ jobs:
         batch
         no-tty
         EOF
-        if [ -n "${{ secrets.GPG_PASSPHRASE }}" ]; then
-          echo "${{ secrets.GPG_PASSPHRASE }}" > $GNUPGHOME/passphrase
-          chmod 600 $GNUPGHOME/passphrase
+        if [ -n "$GPG_PASSPHRASE" ]; then
+          (umask 077 && printf '%s\n' "$GPG_PASSPHRASE" > "$GNUPGHOME/passphrase")
         fi
         gpgconf --kill gpg-agent || true
 
@@ -260,3 +270,9 @@ jobs:
         echo "✅ Successfully uploaded to PPA"
         echo "📦 Version: $FULL_PACKAGE_VERSION"
         echo "📦 Package will be available at: https://launchpad.net/~lablup/+archive/ubuntu/backend-ai"
+
+    - name: Remove the signing passphrase
+      if: always()
+      run: |
+        rm -f /home/runner/.gnupg/passphrase
+        gpgconf --kill gpg-agent || true

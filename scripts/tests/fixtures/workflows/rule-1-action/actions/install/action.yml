@@ -1,0 +1,11 @@
+name: Install
+description: Interpolates an input
+inputs:
+  version:
+    description: version
+runs:
+  using: composite
+  steps:
+    - name: Install
+      shell: bash
+      run: echo "${{ inputs.version }}"

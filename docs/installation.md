@@ -55,6 +55,8 @@ Download the latest release from the [GitHub releases page](https://github.com/l
 
 > Release binaries are signed: macOS archives are notarized (so Gatekeeper does not block them as coming from an unidentified developer) and Windows x86_64 binaries are Authenticode code-signed. The Windows ARM64 (`all-smi-windows-aarch64`) binary is built on a GitHub-hosted runner and then Authenticode code-signed on the x86_64 signing runner.
 
+Releases after v0.31.3 also carry a build provenance attestation for every archive (`gh attestation verify <archive> --repo lablup/all-smi`) and a CycloneDX dependency list, `all-smi-vVERSION.cdx.json`.
+
 ## Option 5: Install from Cargo
 
 Install all-smi through Cargo:

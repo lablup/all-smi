@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   PROTOC_VERSION: "31.1"  # or "32.0-rc-2" etc.
@@ -17,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Install AMD GPU development libraries
       - name: Install AMD GPU dependencies
@@ -211,6 +216,37 @@ jobs:
         run: cargo build --features level_zero --bin all-smi
 
   # ═══════════════════════════════════════════════════════════════
+  # Job: Workflow Hardening (issue #573)
+  # ═══════════════════════════════════════════════════════════════
+  # The release, Debian and PPA workflows cannot run on a pull request, so
+  # this checks what can be checked without them: the structure that keeps
+  # building, signing and publishing apart, and the shell bodies of the steps
+  # that validate tags and downloads and handle key material.
+  # ───────────────────────────────────────────────────────────────
+  workflow-hardening:
+    name: Workflow Hardening
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install test dependencies
+        run: python -m pip install -r scripts/requirements-ci.txt
+
+      - name: Check every workflow and composite action
+        run: python scripts/check-workflow-hardening.py
+
+      - name: Test the checker and the release step scripts
+        run: python -m pytest scripts/tests/test_workflow_hardening.py scripts/tests/test_resolve_release_tag.py scripts/tests/test_workflow_steps.py
+
+  # ═══════════════════════════════════════════════════════════════
   # Job: Packaging Sync (issue #309)
   # ═══════════════════════════════════════════════════════════════
   # packaging/systemd/ holds the canonical unit and environment file.
@@ -226,6 +262,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: debian/ copies must match packaging/systemd/
         run: |
@@ -372,6 +410,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install AMD GPU dependencies
         run: |
@@ -843,6 +883,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup protoc
         uses: ./.github/actions/setup-protoc
@@ -904,6 +946,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup protoc
         uses: ./.github/actions/setup-protoc
@@ -1161,6 +1205,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Install AMD GPU development libraries
       - name: Install AMD GPU dependencies
@@ -1282,6 +1328,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

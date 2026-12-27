@@ -1,0 +1,9 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    environment: packaging
+    steps:
+      - uses: ./.workflow-actions/.github/actions/build
