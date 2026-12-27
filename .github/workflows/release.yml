@@ -424,7 +424,7 @@ jobs:
     needs: [setup, build]
     # !cancelled() so a failed leg of another platform does not hold back this
     # one. If the macOS leg itself failed, the artifact download below fails.
-    if: ${{ !cancelled() && contains(needs.setup.outputs.includes, 'aarch64-apple-darwin') }}
+    if: ${{ !cancelled() && needs.setup.result == 'success' && contains(needs.setup.outputs.includes, 'aarch64-apple-darwin') }}
     runs-on: macos-15
     environment: packaging
 
@@ -701,7 +701,7 @@ jobs:
     # !cancelled() so a failed leg of another platform does not hold back the
     # Windows assets. If a Windows leg itself failed, the artifact download
     # below fails for that target only.
-    if: ${{ !cancelled() && contains(needs.setup.outputs.includes, '-pc-windows-msvc') }}
+    if: ${{ !cancelled() && needs.setup.result == 'success' && contains(needs.setup.outputs.includes, '-pc-windows-msvc') }}
     runs-on: windows-on-macmini02-x64
     environment: packaging
 
@@ -879,7 +879,7 @@ jobs:
     # !cancelled() so the platforms that succeeded are uploaded even when
     # another one failed; promote-release decides whether the set is complete.
     # No tag means a dry run.
-    if: ${{ !cancelled() && needs.setup.outputs.tag != '' }}
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.setup.outputs.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

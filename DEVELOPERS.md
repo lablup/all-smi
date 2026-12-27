@@ -496,7 +496,7 @@ Releases are automated via GitHub Actions:
 
 To test a change to the release pipeline, dispatch `release.yml` from the branch with an empty `release_tag`. Everything is built and signed, and nothing is published. The Debian and Homebrew workflows still start afterwards; the first finds no tag and stops, the second finds the formula already current.
 
-To rebuild an existing release, dispatch it with that release's tag. Signing and publishing wait for every build leg, so if one runner is unavailable, cancel the run and dispatch the tag with `targets` set to the families that can be built (for example `linux,macos`), then dispatch the rest later. The release is promoted once every archive is present.
+To rebuild an existing release, dispatch it with that release's tag. Signing and publishing wait for every build leg, so if one runner is unavailable, cancel the run and dispatch the tag with `targets` set to the families that can be built (for example `linux,macos`), then dispatch the rest later. The release is promoted once every archive is present. A run that uses a `release.yml` from v0.31.3 or earlier, such as a re-run of an old release, records no tag for `debian_build.yml`, which then fails; dispatch that workflow with the tag instead.
 
 ### Platform Builds
 

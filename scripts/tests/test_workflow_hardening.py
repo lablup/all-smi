@@ -51,6 +51,10 @@ def test_release_job_graph() -> None:
     assert {"build", "sign-macos", "sign-windows"} <= set(jobs["publish"]["needs"])
     assert "publish" in jobs["attest"]["needs"]
     assert "publish" in jobs["promote-release"]["needs"]
+    # `!cancelled()` alone would run these after a failed setup, whose outputs
+    # may already be set.
+    for job in ("sign-macos", "sign-windows", "publish"):
+        assert "needs.setup.result == 'success'" in jobs[job]["if"]
     # An empty tag is a dry run. attest and promote-release require publish.
     assert "needs.setup.outputs.tag != ''" in jobs["publish"]["if"]
     for job in ("attest", "promote-release"):
@@ -78,7 +82,11 @@ def test_release_builds_of_the_amd_plugin_unwind() -> None:
             for step in job.get("steps") or []:
                 env = (step.get("env") or {}).get("CARGO_PROFILE_RELEASE_PANIC")
                 for line in (step.get("run") or "").splitlines():
-                    if re.search(r"\bcargo build\b.*--release\b.*all-smi-amd-plugin", line):
+                    if (
+                        re.search(r"\bcargo build\b", line)
+                        and re.search(r"--release\b", line)
+                        and re.search(r"all-smi-amd-plugin|--workspace\b|--all\b", line)
+                    ):
                         unwinds = env == "unwind" or "CARGO_PROFILE_RELEASE_PANIC=unwind " in line
                         builds.append((path.name, unwinds))
     assert sorted(builds) == [("ci.yml", True), ("release.yml", True)]
