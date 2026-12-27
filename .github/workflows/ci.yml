@@ -263,8 +263,8 @@ jobs:
           fi
           for rules in debian/rules debian/rules.source; do
             if grep -q 'target/release/liball_smi_amd\.so' "$rules" \
-              && ! grep -Eq 'build .*(-p all-smi-amd-plugin|--workspace)' "$rules"; then
-              echo "::error file=${rules}::${rules} installs liball_smi_amd.so but never builds all-smi-amd-plugin"
+              && ! grep -Eq 'CARGO_PROFILE_RELEASE_PANIC=unwind .*build .*(-p all-smi-amd-plugin|--workspace)' "$rules"; then
+              echo "::error file=${rules}::${rules} installs liball_smi_amd.so but never builds all-smi-amd-plugin with CARGO_PROFILE_RELEASE_PANIC=unwind"
               fail=1
             fi
           done
@@ -1268,7 +1268,12 @@ jobs:
         run: cargo build --release --bin all-smi
 
       - name: Build AMD runtime plugin
+        env:
+          CARGO_PROFILE_RELEASE_PANIC: unwind
         run: cargo build --release --locked -p all-smi-amd-plugin
+
+      - name: Test AMD runtime plugin
+        run: cargo test --locked -p all-smi-amd-plugin
 
       - name: Build library-only (no default features)
         run: cargo build --no-default-features --lib

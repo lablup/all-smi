@@ -254,4 +254,4 @@ netsh advfirewall firewall delete rule name="all-smi"
 
 ## Troubleshooting and readiness
 
-A running service has bound its listener but may still be collecting its first sample. Check [`/-/ready`](../API.md#get--ready) before depending on telemetry. Use the platform log paths above and [doctor](troubleshooting.md) to diagnose missing devices. For sandbox directives and account handling, see [service design notes](ARCHITECTURE.md#service-isolation).
+A running service has bound its listener but may still be collecting its first sample. Check [`/-/ready`](../API.md#get--ready) before depending on telemetry; it also answers 503 when [collection has stalled](../API.md#stalled-collection). If the collection loop ends, the service exits with a failure and its service manager restarts it. Use the platform log paths above and [doctor](troubleshooting.md) to diagnose missing devices. For sandbox directives and account handling, see [service design notes](ARCHITECTURE.md#service-isolation).

@@ -47,13 +47,13 @@ fn app() -> (Router, SharedState, mpsc::UnboundedReceiver<()>) {
             "slow response"
         }
     };
-    let router = Router::new()
-        .route("/events", get(events_handler))
-        .with_state(ApiState::new(
-            state.clone(),
-            FrameBus::new(Duration::from_secs(1), ProcessPolicy::default()),
-        ))
-        .route("/slow", get(slow));
+    let second = Duration::from_secs(1);
+    let router = build_router(ApiState::new(
+        state.clone(),
+        FrameBus::new(second, ProcessPolicy::default()),
+        Arc::new(CollectionHealth::new(second, second, false)),
+    ))
+    .route("/slow", get(slow));
     (router, state, starts)
 }
 

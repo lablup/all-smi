@@ -218,16 +218,23 @@ pub(crate) fn refresh_engines(api: &LzApi, state: &mut LevelZeroState) -> Engine
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PowerRefresh {
+    pub(crate) watts: Option<f64>,
+    /// A counter was read but gave no delta yet.
+    pub(crate) seeded: bool,
+}
+
 /// Read every enumerated power-domain handle once and compute the
 /// largest watts value across domains as the card-level power.
-/// Returns `None` on the seeding call (no previous baseline) or when
+/// `watts` is `None` on the seeding call (no previous baseline) or when
 /// no domain produced a delta.
-pub(crate) fn refresh_power(api: &LzApi, state: &mut LevelZeroState) -> Option<f64> {
-    if state.power_samples.is_empty() {
-        return None;
-    }
-    let get_counter = api.zes_power_get_energy_counter?;
+pub(crate) fn refresh_power(api: &LzApi, state: &mut LevelZeroState) -> PowerRefresh {
+    let Some(get_counter) = api.zes_power_get_energy_counter else {
+        return PowerRefresh::default();
+    };
     let mut best: Option<f64> = None;
+    let mut any_sample = false;
     for sample in state.power_samples.iter_mut() {
         let mut counter = ffi::zes_power_energy_counter_t::default();
         // SAFETY: counter is fully initialised; driver writes its fields.
@@ -235,6 +242,7 @@ pub(crate) fn refresh_power(api: &LzApi, state: &mut LevelZeroState) -> Option<f
         if r != ffi::ZE_RESULT_SUCCESS {
             continue;
         }
+        any_sample = true;
         let watts = compute_power_watts(sample, &counter);
         sample.last_energy_uj = counter.energy;
         sample.last_timestamp_us = counter.timestamp;
@@ -245,7 +253,10 @@ pub(crate) fn refresh_power(api: &LzApi, state: &mut LevelZeroState) -> Option<f
             best = Some(w);
         }
     }
-    best
+    PowerRefresh {
+        watts: best,
+        seeded: any_sample && best.is_none(),
+    }
 }
 
 /// Convert an engine activity sample pair into a busy percentage. The

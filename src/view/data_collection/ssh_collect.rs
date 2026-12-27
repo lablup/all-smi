@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use super::ssh_host::{BusyGuard, HostSample, ProbeReport, SshShared, connecting_status};
 use crate::app_state::ConnectionStatus;
 use crate::device::GpuInfo;
+use crate::metrics::energy::MAX_POWER_WATTS;
 use crate::network::nvidia_smi_shim::{NVIDIA_SMI_COMMAND, parse_nvidia_smi_csv};
 use crate::network::rocm_smi_shim::{ROCM_SMI_COMMAND, parse_rocm_smi_json};
 use crate::network::ssh_client::{
@@ -333,7 +334,15 @@ fn parse_output(
         on_truncation(gpus.len());
     }
     sanitize_rows(&mut gpus, MAX_DEVICES_PER_TYPE, sanitize_gpu);
+    gpus.iter_mut().for_each(bound_readings);
     Ok(gpus)
+}
+
+/// Bound the readings of a row to their physical range, as the HTTP parser
+/// does. A negative reading means "not available" and is kept.
+fn bound_readings(gpu: &mut GpuInfo) {
+    gpu.utilization = gpu.utilization.min(100.0);
+    gpu.power_consumption = gpu.power_consumption.min(MAX_POWER_WATTS);
 }
 
 /// Parse the native `all-smi snapshot --format json` output. The
@@ -426,6 +435,8 @@ mod untrusted_output {
         let gpus = parse_output(transport, &output, "u@h:22", "h", "t", |_| {}).unwrap();
         assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE);
         for gpu in gpus {
+            assert_eq!(gpu.utilization, 100.0);
+            assert_eq!(gpu.power_consumption, MAX_POWER_WATTS);
             assert!(!gpu.detail.is_empty());
             for s in [&gpu.name, &gpu.uuid, &gpu.instance]
                 .into_iter()
@@ -440,6 +451,8 @@ mod untrusted_output {
     #[test]
     fn native_snapshot() {
         let mut json = tainted_snapshot_json();
+        json["gpus"][0]["utilization"] = 1e300.into();
+        json["gpus"][0]["power_consumption"] = 1e300.into();
         let gpu = json["gpus"][0].clone();
         json["gpus"] = vec![gpu; ROWS].into();
         check(SshTransport::Native, json.to_string());
@@ -449,7 +462,9 @@ mod untrusted_output {
     fn nvidia_smi() {
         // The CSV is split into lines first, so a field cannot hold a break.
         let csv: String = (0..ROWS)
-            .map(|i| format!("{i}, GPU\u{1b}-{i}, N\u{7}1, 1\u{1b}.0, 1, 1, 1, 1, 1, 1\n"))
+            .map(|i| {
+                format!("{i}, GPU\u{1b}-{i}, N\u{7}1, 1\u{1b}.0, 1000000, 1, 1, 1, 1, 1000000\n")
+            })
             .collect();
         check(SshTransport::NvidiaSmi, csv);
     }
@@ -461,6 +476,8 @@ mod untrusted_output {
             json[format!("card{i}")] = serde_json::json!({
                 "Card series": format!("Card{TAINT}"),
                 "Unique ID": format!("0x{i}{TAINT}"),
+                "GPU use (%)": "1000000",
+                "Average Graphics Package Power (W)": "1000000",
             });
         }
         check(SshTransport::RocmSmi, json.to_string());

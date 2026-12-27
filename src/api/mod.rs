@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// Whether the exported data is current (issue #572).
+pub mod collection_health;
 pub mod collection_loop;
 /// Daily log files for services (issue #578).
 pub mod file_log;

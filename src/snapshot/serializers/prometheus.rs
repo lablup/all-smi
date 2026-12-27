@@ -81,6 +81,7 @@ pub fn render(snapshots: &[Snapshot]) -> Result<String> {
         // are reported on stderr below rather than by pretending the
         // exporter never ran.
         ready: true,
+        collection: None,
     };
 
     let out = render_prometheus_exposition(&inputs);

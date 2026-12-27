@@ -148,8 +148,11 @@ Linux AMD support is runtime-loaded. The main `all-smi` package contains AMD PCI
 
 ```bash
 # Main binary plus the AMD companion (the plugin needs libdrm-dev, see Prerequisites)
-cargo build --release -p all-smi -p all-smi-amd-plugin
+cargo build --release -p all-smi
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin
 ```
+
+The two builds are separate because the companion has to unwind on a panic. The release profile sets `panic = "abort"`, which disables the `catch_unwind` guards that keep a panic in the AMD driver library from ending the process, and Cargo has no per-package panic setting. A release build of the companion without `CARGO_PROFILE_RELEASE_PANIC=unwind` therefore stops with an error, and so does `cargo build --release --workspace`.
 
 Cargo places `target/release/liball_smi_amd.so` beside `target/release/all-smi`, which is one of the loader's search locations, so a local build finds its companion without further steps. The full search order, the `ALL_SMI_AMD_PLUGIN` override, and the loader's safety checks are documented in [docs/LIB_mode.md](docs/LIB_mode.md#cargo-features).
 
@@ -280,7 +283,7 @@ scripts/bench-local-interval.sh -h                 # full usage and flag list
 
 It requires `tmux` (macOS and Linux only) so the TUI runs detached at a fixed 200x50 size; terminal size affects render cost, so fixing it is what makes results from different machines comparable. CPU is computed from the process CPU-time delta rather than `ps -o %cpu`, because that column is a decaying recent average on macOS and a lifetime average on Linux. Results are percent of one core.
 
-On a Linux host with an AMD GPU, also build the companion (`cargo build --release -p all-smi-amd-plugin`) so `liball_smi_amd.so` sits beside the binary being measured. Without it the AMD reader is empty and the run under-measures collection cost. The companion build needs the libdrm development files listed under [Platform-Specific Requirements](#platform-specific-requirements); the main binary does not.
+On a Linux host with an AMD GPU, also build the companion (`CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p all-smi-amd-plugin`) so `liball_smi_amd.so` sits beside the binary being measured. Without it the AMD reader is empty and the run under-measures collection cost. The companion build needs the libdrm development files listed under [Platform-Specific Requirements](#platform-specific-requirements); the main binary does not.
 
 The script prints an environment block (all-smi version, OS, CPU model and core topology, affinity, GPU, process count, terminal size, window length) above the numbers. Include it whenever you report results: collection cost depends heavily on which device readers are active, so numbers without that context cannot be compared.
 

@@ -23,14 +23,15 @@
 ///
 /// Accepts exactly the lines the regex
 /// `^all_smi_([^\{]+)\{([^}]+)\} ([\d\.]+)$` accepts on the trimmed line and
-/// whose value parses as `f64`:
+/// whose value parses as a finite `f64`:
 ///
 /// - the line starts with `all_smi_`;
 /// - the name is non-empty and runs up to the first `{`;
 /// - the label string is non-empty and runs up to the first `}` after it;
 /// - exactly one space follows the `}`;
 /// - the value is one or more ASCII digits and dots and parses as `f64`
-///   (so `1.2.3` and `..` are rejected rather than read as zero).
+///   (so `1.2.3` and `..` are rejected rather than read as zero), and is
+///   finite (hundreds of digits would otherwise parse to infinity).
 ///
 /// No length caps are applied here; callers enforce their own bounds.
 ///
@@ -68,7 +69,7 @@ pub fn split_prometheus_line(line: &str) -> Option<(&str, &str, f64)> {
     {
         return None;
     }
-    let value = value_text.parse::<f64>().ok()?;
+    let value = value_text.parse::<f64>().ok().filter(|v| v.is_finite())?;
     Some((name, labels, value))
 }
 
@@ -160,5 +161,17 @@ mod tests {
             );
         }
         assert!(accepted > 1000, "only {accepted} lines exercised");
+    }
+
+    #[test]
+    fn a_value_too_large_for_f64_drops_the_line() {
+        let line = |digits: usize| {
+            format!(
+                "all_smi_gpu_utilization{{gpu=\"RTX\"}} {}",
+                "9".repeat(digits)
+            )
+        };
+        assert_eq!(split_prometheus_line(&line(400)), None);
+        assert!(split_prometheus_line(&line(300)).is_some());
     }
 }

@@ -23,8 +23,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::render::{MetricsRenderInputs, render_prometheus_exposition};
+use super::render::{MetricsRenderInputs, render_prometheus_exposition, render_stale_body};
+use crate::api::collection_health::CollectionHealth;
 use crate::device::{CpuInfo, GpuInfo, MemoryInfo, ProcessInfo};
+use crate::snapshot::SnapshotError;
 use crate::storage::info::StorageInfo;
 use crate::utils::RuntimeEnvironment;
 
@@ -271,6 +273,18 @@ impl Fixture {
     }
 
     fn render(&self) -> String {
+        // One cycle with a failed section, as the live server reports it.
+        let second = std::time::Duration::from_secs(1);
+        let health = CollectionHealth::new(second, second, true);
+        health.record_tick(
+            second,
+            &[SnapshotError {
+                section: "chassis".to_string(),
+                kind: "timeout".to_string(),
+                message: String::new(),
+            }],
+        );
+        let stats = health.stats();
         render_prometheus_exposition(&MetricsRenderInputs {
             gpu_info: &self.gpus,
             process_info: &self.processes,
@@ -283,6 +297,7 @@ impl Fixture {
             mig_info: &[],
             energy_integrator: None,
             ready: true,
+            collection: Some(&stats),
         })
     }
 }
@@ -359,6 +374,9 @@ fn multi_device_exposition_is_valid_for_strict_parsers() {
 
     // All devices are present in the multi-row families.
     for (family, rows) in [
+        ("all_smi_last_collection_timestamp_seconds", 1),
+        ("all_smi_collection_duration_seconds", 1),
+        ("all_smi_collection_section_errors_total", 24),
         ("all_smi_gpu_memory_used_bytes", 4),
         ("all_smi_process_memory_used_bytes", 3),
         ("all_smi_memory_total_bytes", 2),
@@ -369,6 +387,34 @@ fn multi_device_exposition_is_valid_for_strict_parsers() {
         let prefix = format!("{family}{{");
         let got = body.lines().filter(|l| l.starts_with(&prefix)).count();
         assert_eq!(got, rows, "{family} rows in:\n{body}");
+    }
+}
+
+/// The body served once collection has stalled is as strict as the full one
+/// (issue #572).
+#[test]
+fn the_stale_body_is_valid_and_has_no_device_family() {
+    let second = std::time::Duration::from_secs(1);
+    let health = CollectionHealth::new(second, second, true);
+    for families in [2, 5] {
+        let body = render_stale_body(&health.stats());
+        assert_eq!(validate_exposition(&body), Ok(()), "{body}");
+        assert_eq!(body.matches("# TYPE ").count(), families, "{body}");
+        let samples = body.lines().filter(|l| !l.starts_with('#'));
+        for line in samples {
+            assert!(
+                [
+                    "all_smi_up{",
+                    "all_smi_build_info{",
+                    "all_smi_last_collection_",
+                    "all_smi_collection_"
+                ]
+                .iter()
+                .any(|family| line.starts_with(family)),
+                "{line}"
+            );
+        }
+        health.record_tick(second, &[]);
     }
 }
 

@@ -475,7 +475,7 @@ fn calculate_percentile(
 
     let mut cumulative = 0i64;
     for (i, &count) in bucket_counts.iter().enumerate() {
-        cumulative += count;
+        cumulative = cumulative.saturating_add(count);
         if cumulative >= target_count {
             // Estimate value at this bucket
             // Bucket boundaries: scale * growth_factor^i
@@ -698,5 +698,12 @@ mod tests {
         let later = Instant::now() + GRPC_RETRY_INTERVAL;
         assert!(link.channel(true, later).await.is_none());
         assert_eq!(link.connect_attempts.load(Ordering::Relaxed), 2);
+    }
+
+    /// The counts come from the server; a sum past `i64::MAX` saturates.
+    #[test]
+    fn a_histogram_summing_past_the_maximum_does_not_overflow() {
+        let value = calculate_percentile(i64::MAX, i64::MAX, &[i64::MAX - 1, 5, 5], 1.0, 2.0);
+        assert_eq!(value, 1.5, "the second bucket reaches the target");
     }
 }

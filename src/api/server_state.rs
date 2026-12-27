@@ -20,23 +20,32 @@
 //! to see `SharedState`, while `/events` and `/snapshot` extract
 //! [`crate::api::FrameBus`].
 
+use std::sync::Arc;
+
 use axum::extract::FromRef;
 
 use crate::api::FrameBus;
+use crate::api::collection_health::CollectionHealth;
 use crate::api::handlers::SharedState;
 
 /// Composite router state. Handlers extract the sub-state they need via
-/// `State<SharedState>` or `State<FrameBus>` — the `FromRef` derives
-/// below make that work without wrapping handlers in tuples.
+/// `State<SharedState>`, `State<FrameBus>` or
+/// `State<Arc<CollectionHealth>>`. The `FromRef` impls below make that work
+/// without wrapping handlers in tuples.
 #[derive(Clone)]
 pub struct ApiState {
     pub shared: SharedState,
     pub bus: FrameBus,
+    pub health: Arc<CollectionHealth>,
 }
 
 impl ApiState {
-    pub fn new(shared: SharedState, bus: FrameBus) -> Self {
-        Self { shared, bus }
+    pub fn new(shared: SharedState, bus: FrameBus, health: Arc<CollectionHealth>) -> Self {
+        Self {
+            shared,
+            bus,
+            health,
+        }
     }
 }
 
@@ -49,5 +58,11 @@ impl FromRef<ApiState> for SharedState {
 impl FromRef<ApiState> for FrameBus {
     fn from_ref(input: &ApiState) -> Self {
         input.bus.clone()
+    }
+}
+
+impl FromRef<ApiState> for Arc<CollectionHealth> {
+    fn from_ref(input: &ApiState) -> Self {
+        input.health.clone()
     }
 }

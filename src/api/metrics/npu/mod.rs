@@ -390,6 +390,7 @@ mod tests {
             mig_info: &[],
             energy_integrator: None,
             ready: true,
+            collection: None,
         };
         let output = render_prometheus_exposition(&inputs);
 

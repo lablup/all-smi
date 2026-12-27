@@ -113,6 +113,7 @@ pub fn run_jobs<C>(jobs: Receiver<CancellableJob<C>>, target: &mut C) {
     for job in jobs {
         // A panicking job must not take the worker, and with it every later
         // reading, down too.
+        // Effective only in builds that unwind: the release binary aborts on panic.
         let _ = panic::catch_unwind(AssertUnwindSafe(|| job.run_unless_cancelled(target)));
     }
 }

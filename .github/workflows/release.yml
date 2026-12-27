@@ -240,7 +240,7 @@ jobs:
             echo "::notice::The selected source tag predates the AMD companion crate; preserving the self-healing old-tag release path."
             exit 0
           fi
-          cargo build --release --target ${{ matrix.target }} --locked -p all-smi-amd-plugin
+          CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release --target ${{ matrix.target }} --locked -p all-smi-amd-plugin
           BIN="target/${{ matrix.target }}/release/${{ matrix.artifact_name }}"
           PLUGIN="target/${{ matrix.target }}/release/liball_smi_amd.so"
           test -f "$PLUGIN"

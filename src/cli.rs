@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
+use crate::common::config::INTERVAL_SECS_RANGE;
 use crate::common::config_file::Settings;
 use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
 
@@ -125,11 +126,11 @@ pub struct ApiArgs {
     /// `ALL_SMI_API_PORT` env var, or the compiled default (9090).
     #[arg(short, long)]
     pub port: Option<u16>,
-    /// The interval in seconds at which to update the GPU information.
+    /// The interval in seconds at which to update the GPU information (1 to 3600).
     ///
     /// When omitted, value is taken from the config file, the
     /// `ALL_SMI_API_INTERVAL_SECS` env var, or the compiled default (3).
-    #[arg(short, long)]
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Include the process list in the API output.
     ///
@@ -217,8 +218,8 @@ impl ApiArgs {
 
 #[derive(Parser, Clone)]
 pub struct LocalArgs {
-    /// The interval in seconds at which to update the GPU information.
-    #[arg(short, long)]
+    /// The interval in seconds at which to update the GPU information (1 to 3600).
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Hide storage rows in the TUI while continuing to collect storage data.
     #[arg(long)]
@@ -246,8 +247,8 @@ pub struct ViewArgs {
     /// A file containing a list of host addresses to connect to for remote monitoring.
     #[arg(long)]
     pub hostfile: Option<String>,
-    /// The interval in seconds at which to update the GPU information. If not specified, uses adaptive interval based on node count.
-    #[arg(short, long)]
+    /// The interval in seconds at which to update the GPU information (1 to 3600). If not specified, uses adaptive interval based on node count.
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(INTERVAL_SECS_RANGE))]
     pub interval: Option<u64>,
     /// Hide storage rows in the TUI while continuing to collect storage data.
     #[arg(long)]
@@ -776,6 +777,24 @@ mod tests {
             panic!("expected view command");
         };
         assert!(view.hide_storage);
+    }
+
+    /// Issue #572: an interval the collection loop cannot keep is a usage
+    /// error, not a busy loop or a monitor that never updates.
+    #[test]
+    fn an_interval_outside_the_range_is_a_usage_error() {
+        for mode in ["api", "local", "view"] {
+            for bad in ["0", "3601", "18446744073709551615"] {
+                let err = Cli::try_parse_from(["all-smi", mode, "--interval", bad])
+                    .err()
+                    .unwrap_or_else(|| panic!("{mode} --interval {bad} must be refused"));
+                assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+                assert_eq!(err.exit_code(), 2);
+            }
+            for good in ["1", "3600"] {
+                assert!(Cli::try_parse_from(["all-smi", mode, "--interval", good]).is_ok());
+            }
+        }
     }
 
     #[test]

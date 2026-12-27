@@ -51,7 +51,9 @@
 //!   poll is bridged like a missed one whatever the poll interval. Collectors
 //!   report this through
 //!   [`PowerIntegrator::record_absence`] for CPU and chassis power; a GPU
-//!   without a reading is still bridged like a missed poll.
+//!   without a reading is still bridged like a missed poll. The API loop
+//!   applies the same rule to every device of a section that failed
+//!   ([`PowerIntegrator::record_scope_absence`]), GPUs included.
 //! - Either power reading is `NaN`, infinite, or negative: that
 //!   endpoint is replaced with `0.0` before the trapezoidal rule is
 //!   applied. The window therefore contributes `0.5 * p_other * dt`
@@ -209,6 +211,14 @@ struct DeviceState {
     /// Joule delta accumulated since the last WAL flush. Zeroed out each
     /// time [`EnergyAccountant::drain_wal_deltas`] is called.
     wal_pending_joules: f64,
+}
+
+impl DeviceState {
+    fn note_absence(&mut self, t: Instant, gap_interpolate: Duration) {
+        self.last_seen = Some(t);
+        let since = *self.absent_since.get_or_insert(t);
+        self.unread |= t.saturating_duration_since(since) > gap_interpolate;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -443,9 +453,18 @@ impl PowerIntegrator {
     /// would discard two whole intervals for a single failed read.
     pub fn record_absence(&mut self, key: &EnergyKey, t: Instant) {
         if let Some(state) = self.devices.get_mut(key) {
-            state.last_seen = Some(t);
-            let since = *state.absent_since.get_or_insert(t);
-            state.unread |= t.saturating_duration_since(since) > self.gap_interpolate;
+            state.note_absence(t, self.gap_interpolate);
+        }
+    }
+
+    /// [`Self::record_absence`] for every device of `scope`: the poll that
+    /// reads them returned nothing at all, for example because the driver
+    /// hangs (issue #572). They are neither charged for the outage nor idle.
+    pub fn record_scope_absence(&mut self, scope: EnergyScope, t: Instant) {
+        for (key, state) in &mut self.devices {
+            if key.scope == scope {
+                state.note_absence(t, self.gap_interpolate);
+            }
         }
     }
 
@@ -1120,6 +1139,27 @@ mod tests {
         // The last reading is held across the gap, as without the note.
         let delta = integ.record_sample(present, t0 + IDLE_EVICT_AFTER, 100.0);
         assert_eq!(delta, 100.0 * IDLE_EVICT_AFTER.as_secs_f64());
+    }
+
+    #[test]
+    fn a_scope_without_an_answer_is_neither_idle_nor_charged() {
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut integ = PowerIntegrator::default();
+        let (gpu, cpu) = (EnergyKey::gpu("host", "uuid"), EnergyKey::cpu("host"));
+        integ.record_sample(gpu.clone(), t0, 100.0);
+        integ.record_sample(cpu.clone(), t0, 100.0);
+        for t in [t0 + second, t0 + 20 * second] {
+            integ.record_scope_absence(EnergyScope::Gpu, t);
+        }
+        let back = t0 + 21 * second;
+        assert_eq!(integ.record_sample(gpu.clone(), back, 100.0), 0.0);
+        // The other scope keeps the ordinary gap rule.
+        assert_eq!(integ.record_sample(cpu, back, 100.0), 2_100.0);
+
+        // One missed answer is bridged like a missed poll.
+        integ.record_scope_absence(EnergyScope::Gpu, back + second);
+        assert_eq!(integ.record_sample(gpu, back + 2 * second, 100.0), 200.0);
     }
 
     #[test]

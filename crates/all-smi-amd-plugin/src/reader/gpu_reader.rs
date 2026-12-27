@@ -12,246 +12,236 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-impl GpuReader for AmdGpuReader {
-    fn get_gpu_info(&self) -> Vec<GpuInfo> {
-        let mut gpu_info = Vec::new();
+impl AmdGpuReader {
+    /// The current readings of one card.
+    fn read_card(&self, device: &AmdGpuDevice) -> Option<GpuInfo> {
+        // Get cached static device information (fetched only once)
+        let static_info = self.get_device_static_info(device);
+        let mut detail = static_info.detail.clone();
+        let device_name = static_info.name.clone();
 
-        for device in &self.devices {
-            // Get cached static device information (fetched only once)
-            let static_info = self.get_device_static_info(device);
-            let mut detail = static_info.detail.clone();
-            let device_name = static_info.name.clone();
+        // Get device info for dynamic metrics only
+        let ext_info = match device.device_handle.device_info() {
+            Ok(info) => info,
+            Err(e) => {
+                warn_throttled("amd.device_info", || {
+                    format!(
+                        "Warning: Failed to get device info for AMD GPU {}: {e}",
+                        device.device_path.pci
+                    )
+                });
+                return None; // Skip this GPU if we can't get device info
+            }
+        };
 
-            // Get device info for dynamic metrics only
-            let ext_info = match device.device_handle.device_info() {
-                Ok(info) => info,
-                Err(e) => {
-                    warn_throttled("amd.device_info", || {
+        // Update the VramUsage from the driver (following libamdgpu-top pattern)
+        // SAFETY: We handle mutex poisoning by recreating the VramUsage from fresh memory_info
+        let memory_info = {
+            let vram_usage_result = device.vram_usage.lock();
+
+            match vram_usage_result {
+                Ok(mut vram_usage) => {
+                    // Normal path: update and read
+                    vram_usage.update_usage(&device.device_handle);
+                    vram_usage.update_usable_heap_size(&device.device_handle);
+                    vram_usage.0 // VramUsage is a tuple struct wrapping drm_amdgpu_memory_info
+                }
+                Err(poisoned) => {
+                    // Mutex was poisoned - recover by getting fresh memory info
+                    // This prevents denial of service from panics in other threads
+                    warn_throttled("amd.vram_poisoned", || {
                         format!(
-                            "Warning: Failed to get device info for AMD GPU {}: {e}",
+                            "Warning: VramUsage mutex was poisoned for device {}, recovering...",
                             device.device_path.pci
                         )
                     });
-                    continue; // Skip this GPU if we can't get device info
-                }
-            };
 
-            // Update the VramUsage from the driver (following libamdgpu-top pattern)
-            // SAFETY: We handle mutex poisoning by recreating the VramUsage from fresh memory_info
-            let memory_info = {
-                let vram_usage_result = device.vram_usage.lock();
-
-                match vram_usage_result {
-                    Ok(mut vram_usage) => {
-                        // Normal path: update and read
-                        vram_usage.update_usage(&device.device_handle);
-                        vram_usage.update_usable_heap_size(&device.device_handle);
-                        vram_usage.0 // VramUsage is a tuple struct wrapping drm_amdgpu_memory_info
-                    }
-                    Err(poisoned) => {
-                        // Mutex was poisoned - recover by getting fresh memory info
-                        // This prevents denial of service from panics in other threads
-                        warn_throttled("amd.vram_poisoned", || {
-                            format!(
-                                "Warning: VramUsage mutex was poisoned for device {}, recovering...",
-                                device.device_path.pci
-                            )
-                        });
-
-                        // Try to get fresh memory info from the device
-                        match device.device_handle.memory_info() {
-                            Ok(fresh_memory_info) => {
-                                // Attempt to recover the poisoned mutex safely
-                                // into_inner() can theoretically panic if the mutex is in an
-                                // inconsistent state, though this is extremely rare with modern
-                                // standard library implementations
-                                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    poisoned.into_inner()
-                                })) {
-                                    Ok(mut guard) => {
-                                        // Successfully recovered the guard
-                                        *guard = VramUsage::new(&fresh_memory_info);
-                                        guard.update_usage(&device.device_handle);
-                                        guard.update_usable_heap_size(&device.device_handle);
-                                        guard.0
-                                    }
-                                    Err(_) => {
-                                        // Recovery failed - skip this GPU
-                                        warn_throttled("amd.vram_recovery", || {
-                                            format!(
-                                                "Critical: Failed to recover poisoned mutex for device {}, skipping",
-                                                device.device_path.pci
-                                            )
-                                        });
-                                        continue;
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                warn_throttled("amd.memory_info", || {
-                                    format!("Failed to get fresh memory info during recovery: {e}")
-                                });
-                                continue; // Skip this GPU if we can't recover
-                            }
+                    // Try to get fresh memory info from the device
+                    match device.device_handle.memory_info() {
+                        Ok(fresh_memory_info) => {
+                            let mut guard = replace_poisoned(
+                                &device.vram_usage,
+                                poisoned,
+                                VramUsage::new(&fresh_memory_info),
+                            );
+                            guard.update_usage(&device.device_handle);
+                            guard.update_usable_heap_size(&device.device_handle);
+                            guard.0
+                        }
+                        Err(e) => {
+                            warn_throttled("amd.memory_info", || {
+                                format!("Failed to get fresh memory info during recovery: {e}")
+                            });
+                            return None; // Skip this GPU if we can't recover
                         }
                     }
                 }
-            };
-
-            // Get dynamic sensor information
-            let sensors = libamdgpu_top::stat::Sensors::new(
-                &device.device_handle,
-                &device.device_path.pci,
-                &ext_info,
-            );
-
-            // Add dynamic sensor data to details
-            //
-            // The tachometer reading is published twice on purpose: once as
-            // the typed `GpuInfo::fan_speed_rpm` field that the TUI and the
-            // Prometheus exporter read, and once as the `Fan Speed` detail
-            // string that snapshots and the cross-reader overwrite guard in
-            // `intel_gpu_level_zero::apply_fan` still depend on. Both come
-            // from the same `sensors.fan_rpm` value so they cannot disagree.
-            // The link and memory-clock readings travel as dedicated series
-            // (`pcie_gen_current` / `pcie_width_current` /
-            // `clock_memory_current`), so they no longer churn the
-            // `all_smi_gpu_info` label set.
-            let fan_speed_rpm = sensors.as_ref().and_then(|s| {
-                insert_sensor_details(
-                    &mut detail,
-                    s.current_link.map(|l| (l.r#gen, l.width)),
-                    s.fan_rpm,
-                    s.mclk,
-                )
-            });
-
-            let mut utilization = 0.0;
-            let mut power_consumption = 0.0;
-            let mut metrics_edge_temp: Option<u32> = None;
-            let mut frequency: u32 = 0;
-            let mut metrics_has_gfx_activity = false;
-
-            // Try to get metrics from GpuMetrics first with validation
-            if let Ok(metrics) = GpuMetrics::get_from_sysfs_path(&device.device_path.sysfs_path) {
-                if let Some(gfx_activity) = metrics.get_average_gfx_activity() {
-                    // Validate utilization is within reasonable bounds
-                    utilization = (gfx_activity as f64).clamp(0.0, MAX_GPU_UTILIZATION);
-                    metrics_has_gfx_activity = true;
-                }
-                // v1.4 / v1.5 tables carry `curr_socket_power` and no
-                // average; every other table carries the average only.
-                let socket_power = metrics
-                    .get_average_socket_power()
-                    .or_else(|| metrics.get_current_socket_power().map(u32::from));
-                if let (Some(header), Some(raw)) = (metrics.get_header(), socket_power)
-                    && let Some(watts) = metrics_socket_power_watts(header.format_revision, raw)
-                {
-                    power_consumption = watts;
-                }
-                metrics_edge_temp = metrics.get_temperature_edge().map(u32::from);
-                if let Some(freq) = metrics.get_current_gfxclk() {
-                    // Validate frequency
-                    frequency = (freq as u32).min(MAX_GPU_FREQ_MHZ);
-                }
             }
+        };
 
-            // gpu_metrics revisions libamdgpu_top cannot parse yield no GFX
-            // activity at all; only then fall back to the kernel's busy counter.
-            if !metrics_has_gfx_activity
-                && let Some(busy) = read_gpu_busy_percent(&device.device_path.sysfs_path)
+        // Get dynamic sensor information
+        let sensors = libamdgpu_top::stat::Sensors::new(
+            &device.device_handle,
+            &device.device_path.pci,
+            &ext_info,
+        );
+
+        // Add dynamic sensor data to details
+        //
+        // The tachometer reading is published twice on purpose: once as
+        // the typed `GpuInfo::fan_speed_rpm` field that the TUI and the
+        // Prometheus exporter read, and once as the `Fan Speed` detail
+        // string that snapshots and the cross-reader overwrite guard in
+        // `intel_gpu_level_zero::apply_fan` still depend on. Both come
+        // from the same `sensors.fan_rpm` value so they cannot disagree.
+        // The link and memory-clock readings travel as dedicated series
+        // (`pcie_gen_current` / `pcie_width_current` /
+        // `clock_memory_current`), so they no longer churn the
+        // `all_smi_gpu_info` label set.
+        let fan_speed_rpm = sensors.as_ref().and_then(|s| {
+            insert_sensor_details(
+                &mut detail,
+                s.current_link.map(|l| (l.r#gen, l.width)),
+                s.fan_rpm,
+                s.mclk,
+            )
+        });
+
+        let mut utilization = 0.0;
+        let mut power_consumption = 0.0;
+        let mut metrics_edge_temp: Option<u32> = None;
+        let mut frequency: u32 = 0;
+        let mut metrics_has_gfx_activity = false;
+
+        // Try to get metrics from GpuMetrics first with validation
+        if let Ok(metrics) = GpuMetrics::get_from_sysfs_path(&device.device_path.sysfs_path) {
+            if let Some(gfx_activity) = metrics.get_average_gfx_activity() {
+                // Validate utilization is within reasonable bounds
+                utilization = (gfx_activity as f64).clamp(0.0, MAX_GPU_UTILIZATION);
+                metrics_has_gfx_activity = true;
+            }
+            // v1.4 / v1.5 tables carry `curr_socket_power` and no
+            // average; every other table carries the average only.
+            let socket_power = metrics
+                .get_average_socket_power()
+                .or_else(|| metrics.get_current_socket_power().map(u32::from));
+            if let (Some(header), Some(raw)) = (metrics.get_header(), socket_power)
+                && let Some(watts) = metrics_socket_power_watts(header.format_revision, raw)
             {
-                utilization = busy;
+                power_consumption = watts;
             }
-
-            let temperature = select_temperature_celsius(
-                metrics_edge_temp,
-                sensors
-                    .as_ref()
-                    .and_then(|s| s.edge_temp.as_ref())
-                    .map(|t| t.current.max(0) as u32),
-                sensors
-                    .as_ref()
-                    .and_then(|s| s.junction_temp.as_ref())
-                    .map(|t| t.current.max(0) as u32),
-            );
-
-            // Fallback to sensors if metrics failed or missing (with validation)
-            if let Some(ref s) = sensors {
-                if power_consumption == 0.0 {
-                    if let Some(ref p) = s.average_power {
-                        power_consumption = hwmon_power_watts(p.value);
-                    } else if let Some(ref p) = s.input_power {
-                        power_consumption = hwmon_power_watts(p.value);
-                    }
-                }
-                if frequency == 0
-                    && let Some(clk) = s.sclk
-                {
-                    frequency = clk.min(MAX_GPU_FREQ_MHZ);
-                }
+            metrics_edge_temp = metrics.get_temperature_edge().map(u32::from);
+            if let Some(freq) = metrics.get_current_gfxclk() {
+                // Validate frequency
+                frequency = (freq as u32).min(MAX_GPU_FREQ_MHZ);
             }
-
-            // Use memory_info from VramUsage (already updated above)
-            // The update_usable_heap_size() call updates total_heap_size from vram_gtt_info()
-            // but we do it once per update cycle, not repeated queries
-
-            // Get VRAM size - try multiple sources in order with validation
-            // Current max is MI325X with 288GB, but we allow headroom for future models
-            // Use saturating operations to prevent any possibility of overflow
-            let total_memory = if memory_info.vram.total_heap_size > 0 {
-                memory_info.vram.total_heap_size.min(MAX_GPU_MEMORY_BYTES)
-            } else if memory_info.vram.usable_heap_size > 0 {
-                memory_info.vram.usable_heap_size.min(MAX_GPU_MEMORY_BYTES)
-            } else {
-                0
-            };
-
-            // Validate used memory doesn't exceed total - use saturating_sub to prevent underflow
-            // in case of driver reporting incorrect values
-            let used_memory = memory_info.vram.heap_usage.min(total_memory);
-
-            let info = GpuInfo {
-                uuid: format!("GPU-{}", device.device_path.pci), // AMD doesn't have UUIDs like NVIDIA, use PCI
-                time: jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
-                name: device_name, // Use cached device name
-                device_type: "GPU".to_string(),
-                host_id: get_hostname(),
-                hostname: get_hostname(),
-                instance: get_hostname(),
-                utilization,
-                ane_utilization: 0.0,
-                dla_utilization: None,
-                tensorcore_utilization: None,
-                temperature,
-                used_memory,
-                total_memory,
-                frequency,
-                power_consumption,
-                gpu_core_count: None,
-                // AMD GPUs surface temperature through libamdgpu_top; NVML
-                // thermal-threshold and P-state APIs do not apply here.
-                temperature_threshold_slowdown: None,
-                temperature_threshold_shutdown: None,
-                temperature_threshold_max_operating: None,
-                temperature_threshold_acoustic: None,
-                performance_state: None,
-                fan_speed_rpm,
-                // NVIDIA-specific hardware details (NUMA, GSP firmware,
-                // NvLink, GPM) do not apply to AMD — leave them at the
-                // "unavailable" defaults so consumers render them as
-                // missing rather than zero.
-                numa_node_id: None,
-                gsp_firmware_mode: None,
-                gsp_firmware_version: None,
-                nvlink_remote_devices: Vec::new(),
-                gpm_metrics: None,
-                detail,
-            };
-            gpu_info.push(info);
         }
 
-        gpu_info
+        // gpu_metrics revisions libamdgpu_top cannot parse yield no GFX
+        // activity at all; only then fall back to the kernel's busy counter.
+        if !metrics_has_gfx_activity
+            && let Some(busy) = read_gpu_busy_percent(&device.device_path.sysfs_path)
+        {
+            utilization = busy;
+        }
+
+        let temperature = select_temperature_celsius(
+            metrics_edge_temp,
+            sensors
+                .as_ref()
+                .and_then(|s| s.edge_temp.as_ref())
+                .map(|t| t.current.max(0) as u32),
+            sensors
+                .as_ref()
+                .and_then(|s| s.junction_temp.as_ref())
+                .map(|t| t.current.max(0) as u32),
+        );
+
+        // Fallback to sensors if metrics failed or missing (with validation)
+        if let Some(ref s) = sensors {
+            if power_consumption == 0.0 {
+                if let Some(ref p) = s.average_power {
+                    power_consumption = hwmon_power_watts(p.value);
+                } else if let Some(ref p) = s.input_power {
+                    power_consumption = hwmon_power_watts(p.value);
+                }
+            }
+            if frequency == 0
+                && let Some(clk) = s.sclk
+            {
+                frequency = clk.min(MAX_GPU_FREQ_MHZ);
+            }
+        }
+
+        // Use memory_info from VramUsage (already updated above)
+        // The update_usable_heap_size() call updates total_heap_size from vram_gtt_info()
+        // but we do it once per update cycle, not repeated queries
+
+        // Get VRAM size - try multiple sources in order with validation
+        // Current max is MI325X with 288GB, but we allow headroom for future models
+        // Use saturating operations to prevent any possibility of overflow
+        let total_memory = if memory_info.vram.total_heap_size > 0 {
+            memory_info.vram.total_heap_size.min(MAX_GPU_MEMORY_BYTES)
+        } else if memory_info.vram.usable_heap_size > 0 {
+            memory_info.vram.usable_heap_size.min(MAX_GPU_MEMORY_BYTES)
+        } else {
+            0
+        };
+
+        // Validate used memory doesn't exceed total - use saturating_sub to prevent underflow
+        // in case of driver reporting incorrect values
+        let used_memory = memory_info.vram.heap_usage.min(total_memory);
+
+        let info = GpuInfo {
+            uuid: format!("GPU-{}", device.device_path.pci), // AMD doesn't have UUIDs like NVIDIA, use PCI
+            time: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+            name: device_name, // Use cached device name
+            device_type: "GPU".to_string(),
+            host_id: get_hostname(),
+            hostname: get_hostname(),
+            instance: get_hostname(),
+            utilization,
+            ane_utilization: 0.0,
+            dla_utilization: None,
+            tensorcore_utilization: None,
+            temperature,
+            used_memory,
+            total_memory,
+            frequency,
+            power_consumption,
+            gpu_core_count: None,
+            // AMD GPUs surface temperature through libamdgpu_top; NVML
+            // thermal-threshold and P-state APIs do not apply here.
+            temperature_threshold_slowdown: None,
+            temperature_threshold_shutdown: None,
+            temperature_threshold_max_operating: None,
+            temperature_threshold_acoustic: None,
+            performance_state: None,
+            fan_speed_rpm,
+            // NVIDIA-specific hardware details (NUMA, GSP firmware,
+            // NvLink, GPM) do not apply to AMD — leave them at the
+            // "unavailable" defaults so consumers render them as
+            // missing rather than zero.
+            numa_node_id: None,
+            gsp_firmware_mode: None,
+            gsp_firmware_version: None,
+            nvlink_remote_devices: Vec::new(),
+            gpm_metrics: None,
+            detail,
+        };
+        Some(info)
+    }
+}
+
+impl GpuReader for AmdGpuReader {
+    fn get_gpu_info(&self) -> Vec<GpuInfo> {
+        for_each_card(
+            &self.devices,
+            |device| device.device_path.pci.to_string(),
+            |device| self.read_card(device),
+        )
     }
 
     fn get_process_info(&self) -> Vec<ProcessInfo> {
