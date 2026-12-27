@@ -232,21 +232,17 @@ fn parse_card(
     }
 }
 
+/// First usable value among `keys`. Non-finite and negative values are treated
+/// like unparsable ones, so the next key name is tried.
 fn lookup_f64(card: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<f64> {
-    for key in keys {
-        if let Some(val) = card.get(*key) {
-            if let Some(n) = val.as_f64() {
-                return Some(n);
-            }
+    keys.iter()
+        .filter_map(|key| card.get(*key))
+        .filter_map(|val| {
             // rocm-smi often stringifies numbers: "45.0", "23".
-            if let Some(s) = val.as_str()
-                && let Ok(n) = s.trim().parse::<f64>()
-            {
-                return Some(n);
-            }
-        }
-    }
-    None
+            val.as_f64()
+                .or_else(|| val.as_str()?.trim().parse::<f64>().ok())
+        })
+        .find(|n| n.is_finite() && *n >= 0.0)
 }
 
 fn lookup_u64(card: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<u64> {
@@ -389,5 +385,35 @@ mod tests {
         }"#;
         let gpus = parse_rocm_smi_json(json, "u@h", "h", "t").unwrap();
         assert_eq!(gpus[0].used_memory, 500_000);
+    }
+
+    #[test]
+    fn non_finite_and_negative_numbers_become_zero() {
+        // Quoted and bare, since rocm-smi emits both.
+        for bad in [
+            r#""nan""#,
+            r#""inf""#,
+            r#""-inf""#,
+            r#""1e999""#,
+            r#""-5""#,
+            "-5",
+        ] {
+            let json = format!(
+                r#"{{"card0": {{
+                    "GPU use (%)": {bad},
+                    "GPU Memory Allocated (VRAM%)": {bad},
+                    "VRAM Total Memory (B)": "1000",
+                    "Temperature (C)": {bad},
+                    "Power (W)": {bad}
+                }}}}"#
+            );
+            let gpu = parse_rocm_smi_json(&json, "u@h", "h", "t")
+                .unwrap()
+                .remove(0);
+            assert_eq!(gpu.utilization, 0.0, "{bad}");
+            assert_eq!(gpu.used_memory, 0, "{bad}");
+            assert_eq!(gpu.temperature, 0, "{bad}");
+            assert_eq!(gpu.power_consumption, 0.0, "{bad}");
+        }
     }
 }

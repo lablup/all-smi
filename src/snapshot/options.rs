@@ -25,6 +25,11 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{SnapshotArgs, SnapshotFormat, SnapshotIncludes};
 use crate::common::config_file::SnapshotSettings;
 use crate::device::{ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, ProcessInfo};
+use crate::parsing::sanitize::{
+    MAX_DEVICES_PER_TYPE, MAX_PROCESS_ROWS, MAX_TEXT_BYTES, sanitize_chassis, sanitize_cpu,
+    sanitize_gpu, sanitize_memory, sanitize_process, sanitize_rows, sanitize_storage,
+    sanitize_text_in_place,
+};
 use crate::storage::info::StorageInfo;
 
 /// The JSON schema version emitted by snapshot JSON output. Bumped whenever a
@@ -217,6 +222,64 @@ impl Snapshot {
     }
 }
 
+/// Row caps applied by [`Snapshot::sanitize_untrusted`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IngestLimits {
+    /// Rows kept in each of the GPU, CPU, memory, chassis, and storage sections.
+    pub devices_per_type: usize,
+    /// Rows kept in the process section.
+    pub process_rows: usize,
+}
+
+impl IngestLimits {
+    /// A snapshot that describes one host. Same caps as a Prometheus scrape.
+    pub const SINGLE_HOST: Self = Self {
+        devices_per_type: MAX_DEVICES_PER_TYPE,
+        process_rows: MAX_PROCESS_ROWS,
+    };
+
+    /// A recorded frame. Recordings of a cluster hold many hosts per frame.
+    pub const RECORDING: Self = Self {
+        devices_per_type: 65_536,
+        process_rows: MAX_PROCESS_ROWS,
+    };
+}
+
+impl Snapshot {
+    /// Make a snapshot that came from outside this process safe to display.
+    ///
+    /// Truncates each section to `limits`, then removes terminal control
+    /// characters from every string and bounds its length.
+    pub fn sanitize_untrusted(&mut self, limits: &IngestLimits) {
+        let devices = limits.devices_per_type;
+        sanitize_text_in_place(&mut self.timestamp, MAX_TEXT_BYTES);
+        sanitize_text_in_place(&mut self.hostname, MAX_TEXT_BYTES);
+        if let Some(rows) = &mut self.gpus {
+            sanitize_rows(rows, devices, sanitize_gpu);
+        }
+        if let Some(rows) = &mut self.cpus {
+            sanitize_rows(rows, devices, sanitize_cpu);
+        }
+        if let Some(rows) = &mut self.memory {
+            sanitize_rows(rows, devices, sanitize_memory);
+        }
+        if let Some(rows) = &mut self.chassis {
+            sanitize_rows(rows, devices, sanitize_chassis);
+        }
+        if let Some(rows) = &mut self.processes {
+            sanitize_rows(rows, limits.process_rows, sanitize_process);
+        }
+        if let Some(rows) = &mut self.storage {
+            sanitize_rows(rows, devices, sanitize_storage);
+        }
+        for error in &mut self.errors {
+            for s in [&mut error.section, &mut error.kind, &mut error.message] {
+                sanitize_text_in_place(s, MAX_TEXT_BYTES);
+            }
+        }
+    }
+}
+
 /// Hard-failure marker attached to `anyhow` errors when no devices were
 /// collected for any sample. `main.rs` distinguishes this from soft errors
 /// so it can map it to exit code 1 specifically while keeping soft failures
@@ -337,3 +400,7 @@ mod tests {
         assert_eq!(snap.device_count(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "sanitize_tests.rs"]
+pub(crate) mod sanitize_tests;

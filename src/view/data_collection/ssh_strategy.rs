@@ -48,6 +48,7 @@ use crate::network::ssh_decision::{
 use crate::network::ssh_host_key::build_verifier;
 use crate::network::ssh_target::SshTarget;
 use crate::network::ssh_transport::{SshFallbackPolicy, SshTransport, StrictHostKey};
+use crate::parsing::sanitize::{MAX_DEVICES_PER_TYPE, sanitize_gpu, sanitize_rows};
 use crate::snapshot::options::Snapshot;
 
 use super::aggregator::DataAggregator;
@@ -471,7 +472,8 @@ async fn exec_and_parse(
     };
 
     match gpus {
-        Ok(gpus) => {
+        Ok(mut gpus) => {
+            sanitize_host_gpus(&mut gpus, hostname);
             status.mark_success();
             Ok((gpus, status))
         }
@@ -503,6 +505,20 @@ fn parse_native_snapshot(
             .insert("transport".to_string(), "ssh/native".to_string());
     }
     Ok(gpus)
+}
+
+/// Bound and sanitize the device rows one remote host returned, whichever
+/// transport produced them.
+fn sanitize_host_gpus(gpus: &mut Vec<GpuInfo>, hostname: &str) {
+    if gpus.len() > MAX_DEVICES_PER_TYPE {
+        tracing::warn!(
+            host = %hostname,
+            reported = gpus.len(),
+            cap = MAX_DEVICES_PER_TYPE,
+            "remote host reported too many devices, truncating"
+        );
+    }
+    sanitize_rows(gpus, MAX_DEVICES_PER_TYPE, sanitize_gpu);
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -606,6 +622,66 @@ mod tests {
             Err(other) => panic!("expected Other err, got {other:?}"),
             Ok(_) => panic!("expected err, got Ok"),
         }
+    }
+}
+
+/// Remote output is bounded and stripped of terminal controls (issue #564).
+#[cfg(test)]
+mod untrusted_output {
+    use super::*;
+    use crate::parsing::sanitize::is_terminal_unsafe;
+    use crate::snapshot::options::sanitize_tests::{TAINT, tainted_snapshot_json};
+
+    const ROWS: usize = MAX_DEVICES_PER_TYPE + 1;
+
+    fn check(mut gpus: Vec<GpuInfo>) {
+        assert_eq!(gpus.len(), ROWS, "the fixture must exceed the cap");
+        sanitize_host_gpus(&mut gpus, "h");
+        assert_eq!(gpus.len(), MAX_DEVICES_PER_TYPE);
+        for gpu in gpus {
+            assert!(!gpu.detail.is_empty());
+            for s in [&gpu.name, &gpu.uuid, &gpu.instance]
+                .into_iter()
+                .chain(gpu.detail.keys())
+                .chain(gpu.detail.values())
+            {
+                assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_snapshot() {
+        let mut json = tainted_snapshot_json();
+        let gpu = json["gpus"][0].clone();
+        json["gpus"] = vec![gpu; ROWS].into();
+        let output = ExecOutput {
+            stdout: json.to_string(),
+            stderr: String::new(),
+            exit_status: Some(0),
+        };
+        check(parse_native_snapshot(&output, "u@h:22", "h", "t").unwrap());
+    }
+
+    #[test]
+    fn nvidia_smi() {
+        // The CSV is split into lines first, so a field cannot hold a break.
+        let csv: String = (0..ROWS)
+            .map(|i| format!("{i}, GPU\u{1b}-{i}, N\u{7}1, 1\u{1b}.0, 1, 1, 1, 1, 1, 1\n"))
+            .collect();
+        check(parse_nvidia_smi_csv(&csv, "u@h:22", "h", "t").unwrap());
+    }
+
+    #[test]
+    fn rocm_smi() {
+        let mut json = serde_json::json!({"system": {"Driver version": format!("6{TAINT}")}});
+        for i in 0..ROWS {
+            json[format!("card{i}")] = serde_json::json!({
+                "Card series": format!("Card{TAINT}"),
+                "Unique ID": format!("0x{i}{TAINT}"),
+            });
+        }
+        check(parse_rocm_smi_json(&json.to_string(), "u@h:22", "h", "t").unwrap());
     }
 }
 

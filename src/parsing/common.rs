@@ -16,6 +16,8 @@
 
 use std::str::FromStr;
 
+use super::sanitize::is_terminal_unsafe;
+
 /// Parse a number from a string after sanitizing by removing commas, underscores, and trimming.
 /// Returns None if parsing fails.
 pub fn parse_number<T: FromStr>(s: &str) -> Option<T> {
@@ -23,11 +25,13 @@ pub fn parse_number<T: FromStr>(s: &str) -> Option<T> {
     cleaned.parse::<T>().ok()
 }
 
-/// Strip control characters (including ANSI escape sequences like `\x1b[2J`)
-/// from a string. Prevents TUI escape injection when label values from remote
+/// Strip control characters (including the ESC of ANSI escape sequences like
+/// `\x1b[2J`) and the other characters [`is_terminal_unsafe`] covers from a
+/// string. Unlike [`super::sanitize::sanitize_text`], whitespace controls are
+/// deleted, not replaced by a space. Prevents TUI escape injection when label values from remote
 /// metrics are rendered in terminal output.
 pub fn strip_control_chars(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    s.chars().filter(|c| !is_terminal_unsafe(*c)).collect()
 }
 
 /// Sanitize a quoted label/value by trimming whitespace, removing surrounding

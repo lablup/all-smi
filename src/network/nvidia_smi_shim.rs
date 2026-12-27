@@ -214,11 +214,13 @@ fn is_missing(s: &str) -> bool {
     )
 }
 
+/// Non-finite and negative values are treated as missing: no queried field
+/// can legitimately hold one, and they would spread into totals and gauges.
 fn parse_f64(s: &str) -> Option<f64> {
     if is_missing(s) {
         return None;
     }
-    s.parse::<f64>().ok()
+    s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 #[cfg(test)]
@@ -387,5 +389,21 @@ mod tests {
         assert!(NVIDIA_SMI_COMMAND.contains("utilization.gpu,memory.used,memory.total"));
         assert!(NVIDIA_SMI_COMMAND.contains("temperature.gpu,clocks.current.graphics,power.draw"));
         assert!(NVIDIA_SMI_COMMAND.contains("--format=csv,noheader,nounits"));
+    }
+
+    #[test]
+    fn non_finite_and_negative_numbers_become_zero() {
+        for bad in ["nan", "inf", "-inf", "infinity", "1e999", "-5"] {
+            let csv = format!("0, GPU-a, N1, 1.0, {bad}, {bad}, {bad}, {bad}, {bad}, {bad}\n");
+            let gpu = parse_nvidia_smi_csv(&csv, "u@h", "h", "t")
+                .unwrap()
+                .remove(0);
+            assert_eq!(gpu.utilization, 0.0, "{bad}");
+            assert_eq!(gpu.used_memory, 0, "{bad}");
+            assert_eq!(gpu.total_memory, 0, "{bad}");
+            assert_eq!(gpu.temperature, 0, "{bad}");
+            assert_eq!(gpu.frequency, 0, "{bad}");
+            assert_eq!(gpu.power_consumption, 0.0, "{bad}");
+        }
     }
 }

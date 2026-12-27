@@ -21,6 +21,7 @@ use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
 use crate::network::metrics_parser::ParsedProcessRow;
+use crate::parsing::sanitize::{sanitize_process, sanitize_storage};
 use crate::storage::info::StorageInfo;
 
 /// Result type for data collection operations
@@ -61,6 +62,14 @@ impl CollectionData {
             connection_statuses: Vec::new(),
             remote_process_info: Vec::new(),
         }
+    }
+
+    /// Sanitize the strings of a local tick that other users on the host
+    /// control: process rows and mount points. Device rows come from the kernel
+    /// and vendor libraries and are left alone.
+    pub fn sanitize_local(&mut self) {
+        self.process_info.iter_mut().for_each(sanitize_process);
+        self.storage_info.iter_mut().for_each(sanitize_storage);
     }
 }
 

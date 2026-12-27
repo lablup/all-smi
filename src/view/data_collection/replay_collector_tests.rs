@@ -126,3 +126,49 @@ async fn playback_loops_at_the_end_when_asked_to() {
     let state = playback.state.lock().await;
     assert!(!state.replay.as_ref().unwrap().paused);
 }
+
+/// A recording whose strings hold control characters is clean in the state,
+/// and no tab renders an escape the renderers did not emit (issue #564).
+#[tokio::test(start_paused = true)]
+async fn recorded_strings_reach_the_terminal_without_control_characters() {
+    use crate::cli::ViewArgs;
+    use crate::parsing::sanitize::is_terminal_unsafe;
+    use crate::snapshot::options::sanitize_tests::{TAINT, tainted_snapshot_json};
+    use crate::ui::text::assert_only_renderer_escapes;
+    use crate::view::frame_renderer::FrameRenderer;
+    use crate::view::render_snapshot::{HeavyCache, RenderSnapshot};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tainted.ndjson");
+    let header =
+        serde_json::json!({"schema": 1, "header": true, "hosts": [format!("node{TAINT}")]});
+    std::fs::write(&path, format!("{header}\n{}\n", tainted_snapshot_json())).unwrap();
+
+    let mut app = AppState::new();
+    app.is_local_mode = false;
+    app.replay = Some(initial_replay_state(1.0, false));
+    let state = Arc::new(Mutex::new(app));
+    let mut driver = ReplayDriver::open(path).unwrap();
+    assert_eq!(driver.total_hosts(), ["node "]);
+    driver.tick(state.clone()).await.unwrap();
+
+    let mut state = state.lock().await;
+    assert_eq!(state.tabs, ["All", "Users", "Topology", "node "]);
+    let gpu = &state.gpu_info[0];
+    let process = &state.process_info[0];
+    for s in [&gpu.host_id, &gpu.name, &process.command, &process.user] {
+        assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+    }
+
+    let args = ViewArgs {
+        replay: Some("tainted.ndjson".into()),
+        ..ViewArgs::empty()
+    };
+    for tab in 0..state.tabs.len() {
+        state.current_tab = tab;
+        state.mark_data_changed();
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let (frame, _) = FrameRenderer::render_main(&snapshot, &args, 200, 60, None);
+        assert_only_renderer_escapes(&frame);
+    }
+}
