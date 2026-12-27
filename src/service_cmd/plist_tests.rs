@@ -185,12 +185,12 @@ fn the_rotating_log_goes_next_to_the_launchd_log() {
     assert_eq!(value(&render(Scope::User, None)).as_deref(), Some(user));
 
     // The account cannot write to root's directory, and gets its own there.
+    // Joined here as well, because this test also runs on Windows, where the
+    // separator differs.
+    let own = Path::new("/var/log/all-smi").join("_all-smi");
+    let own = format!("<string>{}</string>", own.display());
     for (scope, account, expected) in [
-        (
-            Scope::System,
-            "_all-smi",
-            "<string>/var/log/all-smi/_all-smi</string>",
-        ),
+        (Scope::System, "_all-smi", own.as_str()),
         (Scope::System, "root", system),
         (Scope::User, "_all-smi", user),
     ] {
