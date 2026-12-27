@@ -261,7 +261,7 @@ Comma-separated sections: gpu, cpu, memory, chassis, process (default: gpu,cpu,m
 Rotate a segment at this size, such as 10M or 2G (default: 100M; 0 disables rotation).
 .TP
 .B \-\-max\-files \fIN\fR
-Maximum number of segments to keep (default: 10).
+Maximum number of segments to keep (default: 10). With 1, the active file starts over at each rollover.
 .TP
 .B \-\-compress \fICODEC\fR
 zstd, gzip, or none. Overrides the file extension.

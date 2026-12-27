@@ -27,12 +27,19 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use zstd::stream::write::Encoder as ZstdEncoder;
 
 use crate::cli::RecordCompression;
+
+/// How long written lines may stay in process memory before the next
+/// [`RotatingWriter::write_line`] pushes them to the file. The check runs
+/// only when a line is written, so a crash loses at most this much time plus
+/// one recording interval.
+const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Which codec wraps the underlying file.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -92,9 +99,9 @@ impl ActiveSegment {
             Codec::Plain => Ok(Self::Plain(buf)),
             Codec::Zstd => {
                 let mut enc = ZstdEncoder::new(buf, 3)?;
-                // Auto-flush every few MB on the encoder side so a mid-run
-                // `zstd -dc file | head` can actually see the head of the
-                // stream. Level 3 keeps CPU cheap.
+                // Level 3 keeps CPU cheap. The checksum lets a decoder
+                // detect corruption at the end of the frame. Flushing is
+                // timed by `RotatingWriter::write_line`, not here.
                 enc.include_checksum(true)?;
                 Ok(Self::Zstd(enc))
             }
@@ -102,6 +109,10 @@ impl ActiveSegment {
         }
     }
 
+    /// Push everything written so far to the file, so that it can be decoded
+    /// from there. The compressed stream stays open: zstd ends the current
+    /// block and gzip does a sync flush, neither starts a new frame or member.
+    /// There is no `fsync`, which could stall the record loop on a slow disk.
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Plain(w) => w.flush(),
@@ -184,15 +195,19 @@ pub struct RotatingWriter {
     /// Keep track of rotated segment paths in chronological order (oldest
     /// first) so we can evict the head cheaply. Bounded by `max_files - 1`.
     rotated_segments: Vec<PathBuf>,
+    /// [`FLUSH_INTERVAL`], except in tests.
+    flush_interval: Duration,
+    /// When the active segment was opened or last flushed.
+    last_flush: Instant,
 }
 
 impl RotatingWriter {
     /// Create a new writer and open the first segment.
     ///
-    /// `max_size = 0` disables rotation entirely. `max_files = 1` means
-    /// "keep the active file only; on rollover, just truncate it" — in
-    /// practice the caller usually pairs a sane `max_size` with
-    /// `max_files >= 2`.
+    /// `max_size = 0` disables rotation entirely. `max_files = 1` keeps the
+    /// active file only: a rollover removes it and creates it again, so the
+    /// frames recorded before the rollover are gone. In practice the caller
+    /// usually pairs a sane `max_size` with `max_files >= 2`.
     pub fn new(
         base: impl Into<PathBuf>,
         codec: Codec,
@@ -215,7 +230,16 @@ impl RotatingWriter {
             active_bytes: 0,
             next_rollover_index: 1,
             rotated_segments: Vec::new(),
+            flush_interval: FLUSH_INTERVAL,
+            last_flush: Instant::now(),
         })
+    }
+
+    /// Override the flush interval. `Duration::ZERO` flushes every line.
+    #[cfg(test)]
+    pub(crate) fn with_flush_interval(mut self, interval: Duration) -> Self {
+        self.flush_interval = interval;
+        self
     }
 
     /// Write a full NDJSON line (must already include the trailing `\n`).
@@ -224,6 +248,10 @@ impl RotatingWriter {
     /// a rollover. Rollover is checked *after* the write, so a single
     /// oversized frame produces a segment larger than the threshold — we
     /// never split a frame across files.
+    ///
+    /// Without a rollover, lines that have been in memory for longer than
+    /// [`FLUSH_INTERVAL`] are flushed to the file, so a killed recorder loses
+    /// a bounded tail.
     pub fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
         let segment = self
             .active
@@ -233,7 +261,12 @@ impl RotatingWriter {
         self.active_bytes += line.len() as u64;
 
         if self.max_size > 0 && self.active_bytes >= self.max_size {
+            // Finishing the segment writes everything out.
             self.rollover()?;
+            self.last_flush = Instant::now();
+        } else if self.last_flush.elapsed() >= self.flush_interval {
+            segment.flush()?;
+            self.last_flush = Instant::now();
         }
         Ok(())
     }
@@ -247,6 +280,9 @@ impl RotatingWriter {
     /// 3. Trim the rotated-segments list to `max_files - 1` by deleting
     ///    the oldest.
     /// 4. Open a new active segment at `base`.
+    ///
+    /// With `max_files = 1` there is no history to keep, so the base file is
+    /// removed instead of steps 2 and 3.
     fn rollover(&mut self) -> io::Result<()> {
         let active = self
             .active
@@ -254,8 +290,10 @@ impl RotatingWriter {
             .expect("RotatingWriter::active was already taken");
         active.finish()?;
 
-        // If max_files is 1 there is no history — truncate in place.
+        // `open_secure` only ever creates files, so the finished segment has
+        // to be removed first.
         if self.max_files <= 1 {
+            remove_stale_segment(&self.base)?;
             self.active = Some(ActiveSegment::open(&self.base, self.codec)?);
             self.active_bytes = 0;
             self.next_rollover_index = self.next_rollover_index.saturating_add(1);
@@ -263,36 +301,8 @@ impl RotatingWriter {
         }
 
         let rolled_path = rotated_path(&self.base, self.next_rollover_index);
-        // Remove any pre-existing rotated file at the same name (shouldn't
-        // happen under normal operation, but allow idempotent restarts).
-        // Before removing, refuse to unlink a symlink at that path — a
-        // co-tenant pre-planting a symlink to an unrelated file would
-        // otherwise cause us to delete the symlink's own target at the
-        // next rename step (rename happily follows symlinks on the
-        // destination side). `symlink_metadata` does NOT traverse the
-        // link, so we inspect the link itself.
-        match fs::symlink_metadata(&rolled_path) {
-            Ok(m) if m.file_type().is_symlink() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "refusing to rotate onto symlink at `{}`",
-                        rolled_path.display()
-                    ),
-                ));
-            }
-            Ok(_) => {
-                // Plain file or directory: remove only if a regular file.
-                // Leaving it alone and letting `fs::rename` fail is also
-                // acceptable, but `remove_file` matches historical
-                // behaviour for idempotent restarts.
-                let _ = fs::remove_file(&rolled_path);
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                // Normal case — nothing at the rotated path.
-            }
-            Err(e) => return Err(e),
-        }
+        // Normally nothing is there, but allow idempotent restarts.
+        remove_stale_segment(&rolled_path)?;
         fs::rename(&self.base, &rolled_path)?;
         self.rotated_segments.push(rolled_path);
         self.next_rollover_index = self.next_rollover_index.saturating_add(1);
@@ -355,6 +365,32 @@ fn rotated_path(base: &Path, index: u32) -> PathBuf {
     };
     let new_name = format!("{stem}.{index:04}{suffix}");
     dir.join(new_name)
+}
+
+/// Remove a regular file at `path` so that [`open_secure`] or a rename can
+/// put a new one there. A missing file is not an error.
+///
+/// `symlink_metadata` inspects the link itself, not its target: a symlink,
+/// which a co-tenant may have planted, is refused with `PermissionDenied`
+/// and left alone.
+fn remove_stale_segment(path: &Path) -> io::Result<()> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("refusing to rotate onto symlink at `{}`", path.display()),
+            ));
+        }
+        Ok(_) => fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match removed {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io::Error::new(
+            e.kind(),
+            format!("cannot remove old segment `{}`: {e}", path.display()),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Open a recording file without following symlinks or clobbering an
@@ -512,6 +548,100 @@ mod tests {
             files.len() <= 3,
             "max_files not respected, found: {files:?}"
         );
+    }
+
+    /// Decode `path` with `codec`, returning what the decoder produced
+    /// before the end of the data. A file that is still being written ends
+    /// without its frame trailer; that error is ignored.
+    fn decode_available(path: &Path, codec: Codec) -> Vec<u8> {
+        let file = std::fs::File::open(path).unwrap();
+        let mut reader: Box<dyn Read> = match codec {
+            Codec::Plain => Box::new(file),
+            Codec::Zstd => Box::new(zstd::stream::read::Decoder::new(file).unwrap()),
+            Codec::Gzip => Box::new(flate2::read::GzDecoder::new(file)),
+        };
+        let mut out = Vec::new();
+        let _ = reader.read_to_end(&mut out);
+        out
+    }
+
+    fn rollover_with_a_single_file(codec: Codec, name: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        // 3-byte lines, 6-byte threshold: the second line triggers a rollover.
+        let mut w = RotatingWriter::new(&path, codec, 6, 1).unwrap();
+        w.write_line(b"l0\n").unwrap();
+        w.write_line(b"l1\n").unwrap();
+        w.write_line(b"l2\n").unwrap();
+        assert_eq!(w.active_bytes(), 3);
+        w.finish().unwrap();
+        assert_eq!(decode_available(&path, codec), b"l2\n");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn rollover_with_a_single_file_restarts_the_active_file() {
+        rollover_with_a_single_file(Codec::Plain, "rec.ndjson");
+    }
+
+    #[test]
+    fn rollover_with_a_single_file_restarts_the_active_file_zstd() {
+        rollover_with_a_single_file(Codec::Zstd, "rec.ndjson.zst");
+    }
+
+    #[test]
+    fn rollover_with_a_single_file_restarts_the_active_file_gzip() {
+        rollover_with_a_single_file(Codec::Gzip, "rec.ndjson.gz");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_stale_segment_refuses_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, "keep\n").unwrap();
+        let link = dir.path().join("rec.ndjson");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = remove_stale_segment(&link).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+
+        remove_stale_segment(&target).unwrap();
+        assert!(!target.exists());
+        remove_stale_segment(&target).expect("a missing file is not an error");
+    }
+
+    // Unix only: `share_mode(0)` blocks a second handle on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn lines_reach_the_file_before_finish() {
+        for (codec, name) in [
+            (Codec::Plain, "rec.ndjson"),
+            (Codec::Zstd, "rec.ndjson.zst"),
+            (Codec::Gzip, "rec.ndjson.gz"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            let mut w = RotatingWriter::new(&path, codec, 0, 1)
+                .unwrap()
+                .with_flush_interval(Duration::ZERO);
+            for line in ["l0\n", "l1\n", "l2\n"] {
+                w.write_line(line.as_bytes()).unwrap();
+            }
+            assert_eq!(decode_available(&path, codec), b"l0\nl1\nl2\n", "{codec:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_default_interval_does_not_flush_every_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec.ndjson");
+        let mut w = RotatingWriter::new(&path, Codec::Plain, 0, 1).unwrap();
+        w.write_line(b"l0\n").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
     }
 
     /// F1: `ActiveSegment::open` must refuse to follow a pre-planted

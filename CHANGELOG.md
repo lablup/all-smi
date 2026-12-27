@@ -2,6 +2,12 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## Unreleased
+
+- Fixed `all-smi record --max-files 1` exiting with "File exists" at the first rollover. The active file is now removed and started again (#569).
+- `record` now flushes its output about every 5 seconds, so a killed recorder loses seconds of frames instead of everything still in its buffers (#569).
+- `view --replay` now plays a `.zst` or `.gz` recording that was cut off by a crash up to its last complete frame instead of ending with a read error (#569).
+
 ## v0.31.3 (2026/12/27)
 
 - Added the Home and End keys to the GPU list, the process list, and the Users tab. The TUI help listed them, but nothing handled them (#559).

@@ -38,7 +38,8 @@
 //! Schema mismatches (`schema != 1`) raise [`ReplayError::UnsupportedSchema`]
 //! exactly once per file; partial/corrupted tail lines are logged and
 //! skipped so an operator who killed `record` mid-frame still gets the
-//! usable portion of the stream.
+//! usable portion of the stream. The same holds for a `.zst` or `.gz` file
+//! that ends without its trailer.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -1040,12 +1041,54 @@ fn open_reader(path: &Path) -> io::Result<BufReader<Box<dyn Read + Send>>> {
             // file with a clean error instead of attempting to honour an
             // unreasonable memory request.
             dec.window_log_max(ZSTD_WINDOW_LOG_MAX)?;
-            Box::new(dec)
+            Box::new(CutOffTailAsEof::new(dec, path))
         }
-        Some("gz") => Box::new(GzDecoder::new(file)),
+        Some("gz") => Box::new(CutOffTailAsEof::new(GzDecoder::new(file), path)),
         _ => Box::new(file),
     };
     Ok(BufReader::with_capacity(64 * 1024, boxed))
+}
+
+/// A decoder whose stream may stop without its trailer.
+///
+/// A recorder that was killed never writes the end of the zstd frame or gzip
+/// member, and the decoder reports that as `UnexpectedEof` after it has
+/// returned everything before it. That is the end of such a recording, not a
+/// read error. Other errors, such as corrupt data, are passed on.
+struct CutOffTailAsEof<R> {
+    decoder: R,
+    path: PathBuf,
+    ended: bool,
+}
+
+impl<R> CutOffTailAsEof<R> {
+    fn new(decoder: R, path: &Path) -> Self {
+        Self {
+            decoder,
+            path: path.to_path_buf(),
+            ended: false,
+        }
+    }
+}
+
+impl<R: Read> Read for CutOffTailAsEof<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.ended {
+            return Ok(0);
+        }
+        match self.decoder.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                self.ended = true;
+                tracing::warn!(
+                    path = %self.path.display(),
+                    error = %e,
+                    "replay: recording was cut off, playing the frames before that point"
+                );
+                Ok(0)
+            }
+            result => result,
+        }
+    }
 }
 
 /// Consume one line from `reader`, bounded by [`MAX_LINE_BYTES`].
@@ -1285,6 +1328,67 @@ mod tests {
         }
         let r = Replayer::open(&path).unwrap();
         assert!(r.current().is_some(), "zstd stream primes frame 0");
+    }
+
+    /// A recorder that was killed leaves a compressed stream without its
+    /// trailer. Every frame it flushed plays, then the recording ends.
+    /// Unix only: the file is copied while the writer still holds it.
+    #[cfg(unix)]
+    #[test]
+    fn replayer_plays_frames_before_an_unterminated_compressed_tail() {
+        use crate::record::writer::{Codec, RotatingWriter};
+        for (codec, name) in [(Codec::Zstd, "live.zst"), (Codec::Gzip, "live.gz")] {
+            let dir = tempfile::tempdir().unwrap();
+            let live = dir.path().join(name);
+            let copy = dir.path().join(format!("killed-{name}"));
+            let mut w = RotatingWriter::new(&live, codec, 0, 1)
+                .unwrap()
+                .with_flush_interval(Duration::ZERO);
+            for i in 0..5 {
+                let line = format!(
+                    "{{\"schema\":1,\"timestamp\":\"2026-04-20T00:00:{i:02}Z\",\"hostname\":\"a\",\"gpus\":[]}}\n"
+                );
+                w.write_line(line.as_bytes()).unwrap();
+            }
+            std::fs::copy(&live, &copy).unwrap();
+            assert_eq!(playable_frames(&copy), 5, "{codec:?}");
+
+            // Wherever the file stops, what is before that point plays.
+            let bytes = std::fs::read(&copy).unwrap();
+            let mut last = 0;
+            for len in 0..=bytes.len() {
+                std::fs::write(&copy, &bytes[..len]).unwrap();
+                let frames = playable_frames(&copy);
+                assert!(frames >= last, "{codec:?} cut at {len}");
+                last = frames;
+            }
+            assert_eq!(last, 5, "{codec:?}");
+        }
+    }
+
+    /// Play `path` to its end and count the data frames.
+    #[cfg(unix)]
+    fn playable_frames(path: &Path) -> usize {
+        let mut r = Replayer::open(path).expect("a cut-off recording opens");
+        let mut frames = usize::from(r.current().is_some());
+        while r.next().expect("a cut-off tail is not an error").is_some() {
+            frames += 1;
+        }
+        assert!(r.at_eof());
+        frames
+    }
+
+    #[test]
+    fn replayer_still_reports_corrupt_compressed_data() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["bad.ndjson.zst", "bad.ndjson.gz"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [b'x'; 64]).unwrap();
+            assert!(
+                matches!(Replayer::open(&path), Err(ReplayError::Io(_))),
+                "{name}"
+            );
+        }
     }
 
     /// Regression guard for the index-frame fast-path off-by-one: when the
