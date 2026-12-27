@@ -16,6 +16,8 @@ Candidates are probed in order and the first existing file wins, so a per-user f
 
 Pass `--config <PATH>` to any subcommand to override the discovery and force a specific file. A missing or malformed `--config` target is a hard error (exit 2); implicit discovery silently falls back to defaults when no candidate file exists. To print the active path for the current user without writing any file, run `all-smi config path` (also surfaced in `all-smi --help` under the "Configuration file" section).
 
+On Linux and macOS, root skips a discovered config file that another user could have written. The file and every directory above it must belong to root, must not be writable by other users, and must not be writable by a group other than gid 0. A skipped file is reported once with `config: ignoring <path>: <reason>`, and the search goes on with the next candidate. This applies when `sudo` keeps your `HOME` or `XDG_CONFIG_HOME`, as it does on macOS by default and with `sudo -E`: `sudo all-smi` then no longer applies your own config. It also applies in a container that runs as root with a config file mounted from another uid. To use such a file, pass it with `--config <PATH>`, which is never filtered, or create the machine-wide file as root. Runs as a normal user are not affected.
+
 ### Precedence
 
 Highest to lowest: **CLI flag > environment variable > config file > compiled default.** For example, `--port 9091` beats `ALL_SMI_API_PORT=9200` beats `[api] port = 9300` in `config.toml` beats the compiled default of `9090`. Env-var names follow the canonical pattern `ALL_SMI_<SECTION>_<KEY>` in upper-snake; legacy aliases from earlier releases (`ALL_SMI_ALERT_TEMP`, `ALL_SMI_ENERGY_PRICE`, etc.) keep working.
@@ -27,7 +29,7 @@ The snapshot format and some SSH flags have current precedence exceptions; see [
 - `all-smi config init [--force]` writes a commented example config to the platform-canonical path. Refuses to overwrite without `--force`. The file is created with `O_NOFOLLOW` and mode `0o600` on Unix.
 - `all-smi config print [--format toml|json] [--show-secrets]` prints the fully merged effective configuration. `webhook_url` is redacted unless `--show-secrets` is passed.
 - `all-smi config validate [<path>] [--strict]` parses a config file and reports any errors (with line/column on parse failures). Exit 0 valid, 2 invalid. `--strict` rejects unknown keys.
-- `all-smi config path [--json]` prints the active config-file path with an `(active)` / `(not found)` marker, plus the candidate search order. Read-only — no file is created. The same active path is shown in `all-smi --help` under the "Configuration file" block.
+- `all-smi config path [--json]` prints the active config-file path with an `(active)` / `(not found)` marker, plus the candidate search order. A file that root skips is marked `(ignored: <reason>)`, and the JSON form lists it under `ignored`. Read-only — no file is created. The same active path is shown in `all-smi --help` under the "Configuration file" block.
 
 ### Reload
 
@@ -89,7 +91,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 | `price_per_kwh` | float | `0.12` | `ALL_SMI_ENERGY_PRICE_PER_KWH` | Electricity price in $/kWh for cost estimation. |
 | `currency` | string | `"USD"` | `ALL_SMI_ENERGY_CURRENCY` | Currency symbol shown in the TUI. |
 | `show_cost` | bool | `true` | `ALL_SMI_ENERGY_SHOW_COST` | Toggle cost column in the TUI. |
-| `wal_path` | string | platform cache dir + `all-smi/energy-wal.bin` ([cache paths](#cache-paths)) | `ALL_SMI_ENERGY_WAL_PATH` | Path to the energy write-ahead log for persistent kWh accumulation. Operator overrides support `~` expansion; when unset, the platform cache directory is used. |
+| `wal_path` | string | platform cache dir + `all-smi/energy-wal.bin` ([cache paths](#cache-paths)) | `ALL_SMI_ENERGY_WAL_PATH` | Path to the energy write-ahead log for persistent kWh accumulation. Operator overrides support `~` expansion; when unset, the platform cache directory is used. Its directory must not be a symlink, and has more requirements [for root](#cache-paths). |
 | `gap_interpolate_seconds` | integer | `10` | `ALL_SMI_ENERGY_GAP_INTERPOLATE_SECONDS` | Max gap (1–3600 s) between two power samples to interpolate across; a longer one is charged at the last reading. CPU and chassis time that was polled without a power reading for longer than this is not counted. |
 | `wal_enabled` | bool | `true` | `ALL_SMI_ENERGY_WAL_ENABLED` | Enable the WAL. Disable in read-only container environments. |
 
@@ -139,13 +141,19 @@ These variables have no config-file key; they also apply when all-smi is used as
 | Env var | Description |
 |---|---|
 | `ALL_SMI_CPU_TEMP_SENSOR` | Linux only. Selects the CPU temperature sensor: `<driver>:temp<N>` (for example `it87:temp2`), `<driver>:<label>` (for example `nct6798:CPUTIN`), or an absolute path to a `temp*_input` or thermal zone `temp` file under `/sys`. Read once per process; an invalid value is ignored and reported by `all-smi doctor`. See [Wrong or missing CPU temperature on Linux](troubleshooting.md#wrong-or-missing-cpu-temperature-on-linux). |
-| `ALL_SMI_AMD_PLUGIN` | Absolute path to the Linux AMD companion library (`liball_smi_amd.so`). See [Cargo features](LIB_mode.md#cargo-features). |
+| `ALL_SMI_AMD_PLUGIN` | Absolute path to the Linux AMD companion library (`liball_smi_amd.so`), in a [trusted location](installation.md#amd-companion-library-location). See [Cargo features](LIB_mode.md#cargo-features). |
 
 ### Cache paths
 
 The platform cache directory is `$XDG_CACHE_HOME` (or `~/.cache`) on Linux, `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows. Record output, the energy WAL, and users-CSV exports use this location consistently when no explicit path is configured.
 
-If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it. Give each all-smi instance its own `wal_path`: two running instances sharing one is unsupported and can corrupt records on Unix. On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence. The Windows service accepts a `wal_path` only in an existing directory that is owned by the system or Administrators and not writable by other accounts ([details](services.md#windows-service-control-manager)).
+If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it, and permanently when it has the totals of more than 10,000 devices. Give each all-smi instance its own `wal_path`. On Unix, API mode locks the WAL through a `<wal_path>.lock` file next to it. An instance that finds the lock taken waits up to 6 seconds for the other one to shut down. After that it logs a warning, starts from the recorded totals, and does not persist its own energy, even after the other instance exits. If the filesystem does not support locks, all-smi logs a warning and writes anyway, and two instances sharing one file can then corrupt records.
+
+The directory that holds the WAL, the Intel energy cache, or a users-CSV export must not itself be a symlink. For root on Linux and macOS, it must also meet the rule for [config files](#file-locations): it and every directory above it belong to root and are not writable by other users or by a group other than gid 0. Otherwise nothing is read or written there. For the WAL, all-smi logs a warning and the counters start from zero and stay in memory. This happens to `sudo all-smi api` with a preserved `HOME`, and to a root process whose `wal_path` is below `/tmp` or on a volume that another uid owns. Set `ALL_SMI_ENERGY_WAL_PATH` to a file in a directory that only root can write to, such as `/var/lib/all-smi/energy-wal.bin`. The packaged services already use such a directory or their own account.
+
+Energy is tracked for up to 10,000 devices. When more appear, API mode logs a warning and the TUI shows one. From 5,000 devices on, those not seen for an hour are dropped to make room. API mode with a WAL keeps the totals of up to 10,000 dropped devices and continues from them if they return. It drops devices only while it can write the WAL, so set `wal_enabled = false` on a read-only system. Without a WAL, and in the TUI, the total of a dropped device is lost.
+
+On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence. The Windows service accepts a `wal_path` only in an existing directory that is owned by the system or Administrators and not writable by other accounts ([details](services.md#windows-service-control-manager)).
 
 ### SSH settings
 

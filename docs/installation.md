@@ -55,6 +55,12 @@ Download the latest release from the [GitHub releases page](https://github.com/l
 
 > Release binaries are signed: macOS archives are notarized (so Gatekeeper does not block them as coming from an unidentified developer) and Windows x86_64 binaries are Authenticode code-signed. The Windows ARM64 (`all-smi-windows-aarch64`) binary is built on a GitHub-hosted runner and then Authenticode code-signed on the x86_64 signing runner.
 
+### AMD companion library location
+
+Every part of the plugin path, from the file up to `/`, must belong to root or the user running all-smi and must not be writable by other users, or by a group other than gid 0. all-smi skips a copy that does not meet this and tries the next location. `all-smi doctor --only amd` names the directory and the reason.
+
+On Debian and other distributions where `/usr/local/lib` belongs to `root:staff` with mode 2775, a copy in `/usr/local/lib/all-smi` is therefore refused. Install it in `/usr/lib/all-smi` instead, or run `sudo chmod g-w /usr/local/lib` if nobody in that group needs to write there. A build directory made with umask 002 is refused for the same reason; `chmod -R g-w` on it, and on the directories above it that are group-writable, fixes that.
+
 ## Option 5: Install from Cargo
 
 Install all-smi through Cargo:

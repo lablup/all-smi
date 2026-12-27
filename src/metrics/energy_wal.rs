@@ -34,6 +34,13 @@
 //! fields; the actual record width is therefore 24 bytes. The narrower
 //! number was a typo.
 //!
+//! This headerless layout is format v1. `host_hash` and `device_hash` are
+//! `EnergyKey::host_hash` and `EnergyKey::device_hash`, a hash pinned in
+//! `metrics::stable_hash` to the values every earlier release wrote, so files
+//! move between versions in both directions without a migration. A future
+//! format can announce itself in a leading record whose `joules_delta` is
+//! `0.0`, which v1 readers skip.
+//!
 //! # Crash safety
 //!
 //! Records are independent. A partial tail (program or power killed
@@ -69,12 +76,28 @@
 //! the flush task leaves the deltas pending in the integrator and tries
 //! again on its next cycle. Compaction rewrites the file from this process's
 //! totals alone, so it is off for the rest of the process once the file may
-//! hold records those totals do not cover: the startup replay failed or was
-//! never done, or the file changed while the task had no writer.
+//! hold records those totals do not cover: the startup replay failed, was never
+//! done, or found more devices than it can hold, or the file changed while
+//! the task had no writer.
 //!
-//! Two running instances must not share a WAL. Windows prevents it. Unix does
-//! not, and there completing a torn tail can misalign a record that the other
-//! instance is still writing.
+//! # One writer
+//!
+//! Two running instances must not write one WAL: completing a torn tail can
+//! misalign a record that the other is still writing. Windows prevents it
+//! with `share_mode(0)`. On Unix the API server takes an advisory lock on
+//! `<wal file name>.lock` first ([`acquire_wal_lock`]). An instance that does
+//! not get it starts from the recorded totals and does not persist its own.
+//! The lock is a separate file because compaction replaces the WAL by rename.
+//! Where locks do not work, the length checks above still stop a compaction
+//! that would delete another instance's records.
+//!
+//! # Evicted devices
+//!
+//! The integrator drops devices that have been idle for long once it tracks
+//! very many ([`PowerIntegrator::evict_idle`]). While the WAL is written, the
+//! flush task does this, right after a cycle that wrote everything, and moves
+//! the totals to the [`WalReplayIndex`]. Compaction carries them from there,
+//! and a device that returns claims its total again.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -204,6 +227,14 @@ pub fn replay_from_path(
         }
         index.accumulate(host_hash, device_hash, joules);
     }
+    if index.skipped_devices {
+        tracing::warn!(
+            "energy WAL: {} has the totals of more than {MAX_DEVICES} devices; the ones beyond \
+             that are not loaded, and this process will not compact the file so that they stay \
+             in it",
+            path.display()
+        );
+    }
 
     Ok(index)
 }
@@ -242,12 +273,148 @@ pub(crate) async fn replay_at_startup(wal_path: PathBuf) -> WalReplayIndex {
     }
 }
 
+/// Exclusive advisory lock on `<wal file name>.lock`. Held until dropped;
+/// the OS releases it when the process exits or crashes.
+#[derive(Debug)]
+pub struct WalLock {
+    /// `None` where opening the WAL is exclusive already.
+    _file: Option<File>,
+}
+
+/// Result of [`acquire_wal_lock`].
+#[derive(Debug)]
+pub enum WalLockOutcome {
+    Held(WalLock),
+    /// Another process, or another lock in this one, holds it.
+    HeldByOther,
+    /// The lock could not be attempted, for example on a filesystem without
+    /// `flock`.
+    Unavailable(io::Error),
+}
+
+/// Take the lock that makes this process the only writer of the WAL at
+/// `wal_path`. Does not wait for another holder. The lock file is left in
+/// place when the lock is released, because deleting it would let two
+/// processes hold locks on different files of the same name.
+#[cfg(unix)]
+pub fn acquire_wal_lock(wal_path: &Path) -> WalLockOutcome {
+    let try_lock = || -> Result<File, fs::TryLockError> {
+        let path = sibling_path(&expand_tilde(wal_path), "lock");
+        let path = in_trusted_dir(&path, create_trusted_dir).map_err(fs::TryLockError::Error)?;
+        let file = open_secure_append(&path, false).map_err(fs::TryLockError::Error)?;
+        file.try_lock()?;
+        Ok(file)
+    };
+    match try_lock() {
+        Ok(file) => WalLockOutcome::Held(WalLock { _file: Some(file) }),
+        Err(fs::TryLockError::WouldBlock) => WalLockOutcome::HeldByOther,
+        Err(fs::TryLockError::Error(e)) => WalLockOutcome::Unavailable(e),
+    }
+}
+
+/// Opening the WAL is exclusive on Windows (`share_mode(0)`), so there is
+/// nothing to lock.
+#[cfg(not(unix))]
+pub fn acquire_wal_lock(_wal_path: &Path) -> WalLockOutcome {
+    WalLockOutcome::Held(WalLock { _file: None })
+}
+
+/// `<file name>.<suffix>` next to the WAL at `wal_path`.
+fn sibling_path(wal_path: &Path, suffix: &str) -> PathBuf {
+    let name = wal_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("energy-wal.bin");
+    wal_path.with_file_name(format!("{name}.{suffix}"))
+}
+
+/// What a starting server gets from its WAL.
+#[cfg(feature = "cli")]
+pub(crate) struct WalStartup {
+    pub(crate) replay: WalReplayIndex,
+    /// Whether this process writes the WAL. `false` while another instance
+    /// does.
+    pub(crate) persist: bool,
+    /// Keep it until the final flush is done.
+    pub(crate) lock: Option<WalLock>,
+}
+
+/// How long a starting server waits for another one to release the lock. A
+/// predecessor that is shutting down keeps it while open requests drain (3 s,
+/// `api::shutdown::DRAIN_LIMIT`) and during its final flush.
+#[cfg(feature = "cli")]
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(6);
+
+/// How much longer than its wait a lock attempt may take. A network
+/// filesystem without a lock service can block it.
+#[cfg(feature = "cli")]
+const LOCK_GRACE: Duration = Duration::from_secs(4);
+
+/// [`acquire_wal_lock`], repeated for up to `wait` while another process
+/// holds the lock.
+#[cfg(feature = "cli")]
+fn acquire_wal_lock_within(wal_path: &Path, wait: Duration) -> WalLockOutcome {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let outcome = acquire_wal_lock(wal_path);
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !matches!(outcome, WalLockOutcome::HeldByOther) {
+            return outcome;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
+/// Lock and replay the WAL for a starting server, off the async workers.
+///
+/// The lock comes first, so that no other instance adds records between the
+/// replay and the first flush. Neither failure stops the server. `lock_wait`
+/// is [`LOCK_WAIT`] except in tests.
+#[cfg(feature = "cli")]
+pub(crate) async fn start(wal_path: &Path, lock_wait: Duration) -> WalStartup {
+    let path = wal_path.to_path_buf();
+    let attempt = tokio::task::spawn_blocking(move || acquire_wal_lock_within(&path, lock_wait));
+    // A lock granted after the timeout is released with the unused result.
+    let outcome = match tokio::time::timeout(lock_wait + LOCK_GRACE, attempt).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(e)) => WalLockOutcome::Unavailable(io::Error::other(e)),
+        Err(_) => WalLockOutcome::Unavailable(io::ErrorKind::TimedOut.into()),
+    };
+    let (persist, lock) = match outcome {
+        WalLockOutcome::Held(lock) => (true, Some(lock)),
+        WalLockOutcome::HeldByOther => {
+            tracing::warn!(
+                "energy WAL: another all-smi is using {}. This instance starts from the recorded \
+                 totals and does not persist its own. Give each instance its own energy.wal_path",
+                wal_path.display()
+            );
+            (false, None)
+        }
+        WalLockOutcome::Unavailable(e) => {
+            tracing::warn!(
+                "energy WAL: cannot lock {}: {e}; continuing without the lock. Make sure that no \
+                 other all-smi uses this file",
+                wal_path.display()
+            );
+            (true, None)
+        }
+    };
+    WalStartup {
+        replay: replay_at_startup(wal_path.to_path_buf()).await,
+        persist,
+        lock,
+    }
+}
+
 /// Hash-keyed map produced by [`replay_from_path`] and consumed by
 /// [`WalReplayIndex::seed_if_matches`] once the live label set is known.
 #[derive(Clone, Debug, Default)]
 pub struct WalReplayIndex {
     entries: std::collections::HashMap<(u64, u64), f64>,
     source: ReplaySource,
+    /// The file had more devices than fit. Compacting it would delete the
+    /// totals of the others.
+    skipped_devices: bool,
 }
 
 /// What a [`WalReplayIndex`] knows about the file on disk.
@@ -280,6 +447,7 @@ impl WalReplayIndex {
         }
     }
 
+    #[cfg(feature = "cli")]
     fn is_unloaded(&self) -> bool {
         self.source == ReplaySource::Failed
     }
@@ -299,10 +467,12 @@ impl WalReplayIndex {
     ///
     /// Respects the [`MAX_DEVICES`] cardinality cap: once the index
     /// already contains that many distinct pairs, new pairs are
-    /// silently dropped. Existing pairs keep accumulating normally.
+    /// dropped and the index is marked incomplete. Existing pairs keep
+    /// accumulating normally.
     fn accumulate(&mut self, host_hash: u64, device_hash: u64, joules: f64) {
         let pair = (host_hash, device_hash);
         if self.entries.len() >= MAX_DEVICES && !self.entries.contains_key(&pair) {
+            self.skipped_devices = true;
             return;
         }
         *self.entries.entry(pair).or_insert(0.0) += joules;
@@ -338,14 +508,37 @@ impl WalReplayIndex {
     /// WAL's accumulated Joules and remove the matched entry so a
     /// later call with the same key does not double-seed.
     ///
+    /// While the integrator has no room for the device, the total stays here
+    /// so that compaction still carries it.
+    ///
     /// Returns the number of Joules seeded (0.0 if no match).
     pub fn seed_if_matches(&mut self, key: &EnergyKey, integrator: &mut PowerIntegrator) -> f64 {
+        if !integrator.can_track(key) {
+            return 0.0;
+        }
         let hash_pair = (key.host_hash(), key.device_hash());
         if let Some(joules) = self.entries.remove(&hash_pair) {
             integrator.seed_lifetime(key.clone(), joules);
             return joules;
         }
         0.0
+    }
+
+    /// Take over the lifetime total of a device the integrator evicts, as if
+    /// it had been replayed. Returns `false`, without taking it, when the
+    /// index is full.
+    #[cfg(feature = "cli")]
+    pub(crate) fn park(&mut self, key: &EnergyKey, joules: f64) -> bool {
+        if !joules.is_finite() || joules <= 0.0 {
+            // Nothing to keep.
+            return true;
+        }
+        let pair = (key.host_hash(), key.device_hash());
+        if self.entries.len() >= MAX_DEVICES && !self.entries.contains_key(&pair) {
+            return false;
+        }
+        *self.entries.entry(pair).or_insert(0.0) += joules;
+        true
     }
 }
 
@@ -691,11 +884,26 @@ impl WalSession {
 
     /// Whether the file may hold records that this process's totals do not
     /// include. Logs the first time it keeps a due compaction from running.
-    fn must_not_compact(&mut self, wal_path: &Path, replay_failed: bool) -> bool {
-        if !self.foreign_records && !replay_failed {
+    fn must_not_compact(
+        &mut self,
+        wal_path: &Path,
+        replay_failed: bool,
+        too_many_devices: bool,
+    ) -> bool {
+        if !self.foreign_records && !replay_failed && !too_many_devices {
             return false;
         }
-        if !std::mem::replace(&mut self.compaction_skip_logged, true) {
+        if std::mem::replace(&mut self.compaction_skip_logged, true) {
+            return true;
+        }
+        if too_many_devices {
+            tracing::warn!(
+                "energy WAL: {} is due for compaction but has the totals of more than \
+                 {MAX_DEVICES} devices, which cannot all be loaded; it keeps growing, also after \
+                 a restart",
+                wal_path.display()
+            );
+        } else {
             tracing::warn!(
                 "energy WAL: {} is due for compaction but may hold totals this process has not \
                  loaded; it keeps growing until all-smi restarts",
@@ -726,6 +934,12 @@ thread_local! {
 
     /// Number of deltas those snapshots drained, the "late" ones.
     pub(crate) static LATE_DELTAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+
+    /// How far ahead of the real clock [`evict_idle_devices`] runs. An
+    /// `Instant` an hour in the past does not exist on a machine that has
+    /// just booted.
+    pub(crate) static EVICTION_CLOCK_AHEAD: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// Take what a compaction needs, under one write lock: the lifetime total
@@ -824,11 +1038,12 @@ async fn flush_cycle(
         return;
     };
 
-    let (deltas, replay_failed) = {
+    let (deltas, replay_failed, too_many_devices) = {
         let mut state = shared_state.write().await;
         let replay_failed = state.energy_wal_replay.is_unloaded();
+        let too_many_devices = state.energy_wal_replay.skipped_devices;
         let deltas = state.energy.integrator_mut().drain_wal_deltas();
-        (deltas, replay_failed)
+        (deltas, replay_failed, too_many_devices)
     };
     let path = wal_path.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
@@ -846,10 +1061,17 @@ async fn flush_cycle(
         Ok(done) => done,
         Err(e) => return session.recover_from_panic(wal_path, &e, cycle).await,
     };
+    let all_written = unwritten.is_empty() && error.is_none();
     restore_deltas(shared_state, unwritten).await;
     let writes = &mut session.writes;
     writes.note("writing to", wal_path, error.as_ref(), cycle);
-    if !too_large || cycle == Cycle::Final || session.must_not_compact(wal_path, replay_failed) {
+    if all_written && cycle == Cycle::Periodic {
+        evict_idle_devices(shared_state).await;
+    }
+    if !too_large
+        || cycle == Cycle::Final
+        || session.must_not_compact(wal_path, replay_failed, too_many_devices)
+    {
         session.writer = Some(writer);
         return;
     }
@@ -891,6 +1113,28 @@ async fn flush_cycle(
         Ok(writer) => session.attach(writer, wal_path),
         Err(e) => session.log_outage(wal_path, &e, cycle),
     }
+}
+
+/// Evict idle devices and keep their totals in the replay index.
+///
+/// Only called after a cycle that wrote everything, and it only evicts
+/// devices with nothing pending. The file then holds each evicted total
+/// already, so nothing is lost if the process dies before it compacts.
+#[cfg(feature = "cli")]
+async fn evict_idle_devices(
+    shared_state: &std::sync::Arc<tokio::sync::RwLock<crate::app_state::AppState>>,
+) {
+    let now = std::time::Instant::now();
+    #[cfg(test)]
+    let now = now + EVICTION_CLOCK_AHEAD.get();
+
+    let mut state = shared_state.write().await;
+    let state = &mut *state;
+    let index = &mut state.energy_wal_replay;
+    state
+        .energy
+        .integrator_mut()
+        .evict_idle(now, true, |key, joules| index.park(key, joules));
 }
 
 /// Put deltas that did not reach the file back, for the next cycle.
@@ -961,15 +1205,7 @@ fn compact_wal(
             };
         }
     };
-    let tmp_path = {
-        let mut tmp = resolved.clone();
-        let fname = resolved
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("energy-wal.bin");
-        tmp.set_file_name(format!("{fname}.tmp"));
-        tmp
-    };
+    let tmp_path = sibling_path(&resolved, "tmp");
 
     let prepared = write_compacted(&tmp_path, lifetime_snapshot).and_then(|new_len| {
         // Nothing may be left in the buffer when the writer is dropped,
@@ -1248,6 +1484,124 @@ mod tests {
         assert_eq!(integ.lifetime_joules(&live_key), 5_000.0);
     }
 
+    /// A file as released binaries wrote it, spelled out byte by byte so
+    /// that it does not depend on this build's hash or writer.
+    #[test]
+    fn a_wal_from_an_earlier_release_replays_with_the_same_totals() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("energy-wal.bin");
+        let host_a = 0xca7a_efab_4d38_167a_u64;
+        let gpu_uuid_0 = 0x6246_eb05_0349_3692_u64;
+        let cpu = 0x3bc8_9835_ca6d_9267_u64;
+        let mut bytes = Vec::new();
+        for (device, joules) in [(gpu_uuid_0, 1_000.0_f64), (cpu, 70.0), (gpu_uuid_0, 234.5)] {
+            bytes.extend(host_a.to_le_bytes());
+            bytes.extend(device.to_le_bytes());
+            bytes.extend(joules.to_le_bytes());
+        }
+        fs::write(&path, bytes).unwrap();
+
+        let mut integ = PowerIntegrator::default();
+        let mut index = replay_from_path(&path, &mut integ).unwrap();
+        for (key, joules) in [
+            (EnergyKey::gpu("host-a", "uuid-0"), 1_234.5),
+            (EnergyKey::cpu("host-a"), 70.0),
+        ] {
+            assert_eq!(index.seed_if_matches(&key, &mut integ), joules);
+            assert_eq!(integ.lifetime_joules(&key), joules);
+        }
+        assert!(index.is_empty());
+    }
+
+    #[test]
+    fn a_replayed_total_stays_in_the_index_while_the_integrator_is_full() {
+        let now = std::time::Instant::now();
+        let mut integ = PowerIntegrator::default();
+        for i in 0..MAX_DEVICES {
+            integ.record_sample(EnergyKey::gpu("host", format!("uuid-{i}")), now, 100.0);
+        }
+        let key = EnergyKey::gpu("host", "uuid-new");
+        let pair = (key.host_hash(), key.device_hash());
+        let mut index = WalReplayIndex::default();
+        index.accumulate(pair.0, pair.1, 500.0);
+
+        assert_eq!(index.seed_if_matches(&key, &mut integ), 0.0);
+        assert_eq!(index.lookup(pair.0, pair.1), Some(500.0));
+
+        // Once there is room, the device gets its total.
+        let later = now + crate::metrics::energy::IDLE_EVICT_AFTER;
+        integ.evict_idle(later, false, |_, _| true);
+        assert_eq!(index.seed_if_matches(&key, &mut integ), 500.0);
+        assert_eq!(integ.lifetime_joules(&key), 500.0);
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_full_index_refuses_new_totals_and_adds_to_known_ones() {
+        let mut index = WalReplayIndex::default();
+        let known = EnergyKey::gpu("host", "uuid-known");
+        let new = EnergyKey::gpu("host", "uuid-new");
+        assert!(index.park(&known, 1.0));
+        for i in 1..MAX_DEVICES as u64 {
+            index.accumulate(i, i, 1.0);
+        }
+        assert_eq!(index.len(), MAX_DEVICES);
+        assert!(!index.park(&new, 5.0));
+        assert!(index.park(&new, 0.0), "there is nothing to keep");
+        assert!(index.park(&known, 5.0));
+        assert_eq!(
+            index.lookup(known.host_hash(), known.device_hash()),
+            Some(6.0)
+        );
+        assert_eq!(index.len(), MAX_DEVICES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_lock_on_the_same_wal_is_refused_until_the_first_is_dropped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("cache").join("energy-wal.bin");
+
+        let first = acquire_wal_lock(&path);
+        assert!(matches!(first, WalLockOutcome::Held(_)), "{first:?}");
+        let second = acquire_wal_lock(&path);
+        assert!(matches!(second, WalLockOutcome::HeldByOther), "{second:?}");
+        drop(first);
+        // A process that another test is spawning holds a copy of the
+        // descriptor until its `exec`.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut third = acquire_wal_lock(&path);
+        while matches!(third, WalLockOutcome::HeldByOther) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            third = acquire_wal_lock(&path);
+        }
+        assert!(matches!(third, WalLockOutcome::Held(_)), "{third:?}");
+
+        assert!(!path.exists(), "locking does not create the WAL");
+        let lock_file = path.with_file_name("energy-wal.bin.lock");
+        let mode = fs::metadata(lock_file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_the_lock_path_is_refused() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("energy-wal.bin");
+        let target = dir.path().join("target");
+        fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("energy-wal.bin.lock")).unwrap();
+
+        let outcome = acquire_wal_lock(&path);
+        assert!(
+            matches!(&outcome, WalLockOutcome::Unavailable(e)
+                if e.kind() == io::ErrorKind::PermissionDenied),
+            "{outcome:?}"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
     #[test]
     fn missing_wal_returns_empty_index() {
         let dir = tempdir().unwrap();
@@ -1334,6 +1688,9 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         // The operator reads this in the log, so it has to say what to do.
         assert!(err.to_string().contains("ALL_SMI_ENERGY_WAL_PATH"), "{err}");
+        // The lock file is created first, so it needs the same check.
+        let lock = acquire_wal_lock(&path);
+        assert!(matches!(lock, WalLockOutcome::Unavailable(_)), "{lock:?}");
         assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
 
         // Nor is a file behind the link replayed.

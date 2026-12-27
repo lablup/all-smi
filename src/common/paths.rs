@@ -325,7 +325,7 @@ pub fn ignored_config_reason(path: &Path) -> Option<String> {
 
 /// Pick the first path from [`candidate_config_paths`] that exists on
 /// disk and passes [`default_config_trust`]. Returns `None` when there is
-/// none — in that case the loader returns compiled defaults.
+/// none, in which case the loader returns compiled defaults.
 pub fn discover_existing_config() -> Option<PathBuf> {
     candidate_config_paths()
         .into_iter()

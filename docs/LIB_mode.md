@@ -84,7 +84,7 @@ all-smi = { version = "0.31", default-features = false }
 all-smi = { version = "0.31", default-features = false, features = ["cli"] }
 ```
 
-To activate AMD monitoring, deploy a companion from the same all-smi version in one of these locations, in order: the absolute path named by `ALL_SMI_AMD_PLUGIN`, beside the current executable, `../lib/all-smi` relative to the executable, `/usr/local/lib/all-smi`, or `/usr/lib/all-smi`. The override must be absolute. The loader canonicalizes candidates and refuses a plugin file or ancestor directory that is world-writable; it never searches the current working directory or passes an unqualified name to `dlopen`. A missing native dependency, missing entry point, ABI mismatch, or wire-format mismatch yields an empty AMD reader and a precise `all-smi doctor --only amd` message.
+To activate AMD monitoring, deploy a companion from the same all-smi version in one of these locations, in order: the absolute path named by `ALL_SMI_AMD_PLUGIN`, beside the current executable, `../lib/all-smi` relative to the executable, `/usr/local/lib/all-smi`, or `/usr/lib/all-smi`. The override must be absolute. The loader canonicalizes candidates and refuses a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0; it never searches the current working directory or passes an unqualified name to `dlopen`. A missing native dependency, missing entry point, ABI mismatch, or wire-format mismatch yields an empty AMD reader and a precise `all-smi doctor --only amd` message.
 
 The repository workspace builds both artifacts with:
 
