@@ -905,6 +905,8 @@ macro_rules! parse_metric {
 See the [service guide](services.md) for installation and operating procedures. The renderers embed the canonical [systemd unit](../packaging/systemd/all-smi.service) and [launchd plist](../packaging/launchd/com.lablup.all-smi.plist).
 
 - The systemd unit restricts filesystem and privilege access, but deliberately does not enable `PrivateDevices`, `ProtectProc`, or `ProcSubset`: hardware readers need device nodes and process enumeration.
+- The unit also leaves out `ProtectClock`, which brings in a device allow-list, and `MemoryDenyWriteExecute`, which has not been tested with the vendor libraries. `CapabilityBoundingSet=` is dropped from a unit that runs as root, because it is not known whether every vendor reader works for root without capabilities. Such a unit also allows `perf_event_open`, for the Intel GPU engine counters.
+- `service install` registers an executable for the system scope only when `src/service_cmd/exe_trust.rs` finds that nobody but root or an administrator can replace it. The check runs after the elevation check and on the path that gets registered.
 - User-scope units omit account/group directives and namespace-dependent hardening that an unprivileged service manager cannot set up. `ProtectHome` is also omitted so a user's own config remains readable.
 - LaunchAgents omit `UserName`, `GroupName`, and `InitGroups`; those belong to system-scope jobs. A custom macOS service account uses its primary group rather than assuming an eponymous group exists.
 - The systemd unit provides `/run/all-smi` for a reachable Unix socket because `PrivateTmp` isolates `/tmp` in system scope.

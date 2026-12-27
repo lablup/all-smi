@@ -172,6 +172,23 @@ fn check_components(
     owners: &ProgramOwners,
     stop_at: Option<&Path>,
 ) -> Result<(), String> {
+    check_each_component(path, stop_at, |component, uid, gid, mode| {
+        if owners.cover(component, uid, gid, mode, euid) {
+            return Ok(());
+        }
+        component_verdict(uid, gid, mode, euid).map_err(|reason| format!("{reason}; {ACCEPTED}"))
+    })
+}
+
+/// Apply `verdict` to the owner, group, and mode of the
+/// [`components_below`] `stop_at`, starting with `path` itself. Its error
+/// completes "`<component>` is". A symbolic link is always refused.
+#[cfg(unix)]
+pub(crate) fn check_each_component(
+    path: &Path,
+    stop_at: Option<&Path>,
+    verdict: impl Fn(&Path, u32, u32, u32) -> Result<(), String>,
+) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
 
     if !path.is_absolute() {
@@ -181,15 +198,11 @@ fn check_components(
         let metadata = component
             .symlink_metadata()
             .map_err(|error| format!("cannot inspect {}: {error}", component.display()))?;
-        let (uid, gid, mode) = (metadata.uid(), metadata.gid(), metadata.mode());
-        let verdict = if metadata.file_type().is_symlink() {
-            Err("a symbolic link".to_string())
-        } else if owners.cover(component, uid, gid, mode, euid) {
-            Ok(())
-        } else {
-            component_verdict(uid, gid, mode, euid)
-        };
-        verdict.map_err(|reason| format!("{} is {reason}; {ACCEPTED}", component.display()))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!("{} is a symbolic link", component.display()));
+        }
+        verdict(component, metadata.uid(), metadata.gid(), metadata.mode())
+            .map_err(|reason| format!("{} is {reason}", component.display()))?;
     }
     Ok(())
 }

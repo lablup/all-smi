@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnFailure, TraceLayer};
+use tracing::Level;
+use tracing::subscriber::NoSubscriber;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::api::FrameBus;
@@ -28,6 +30,7 @@ use crate::api::collection_health::CollectionHealth;
 use crate::api::collection_loop::{
     run_collection_loop, section_timeout, supervise_collection_loop,
 };
+use crate::api::file_log;
 use crate::api::handlers::events::events_handler;
 use crate::api::handlers::snapshot::snapshot_handler;
 use crate::api::handlers::{SharedState, metrics_handler, ready_handler};
@@ -37,6 +40,39 @@ use crate::api::shutdown::{request_fatal_shutdown, shutdown_signal};
 use crate::app_state::AppState;
 use crate::cli::ApiArgs;
 use crate::common::config_file::Settings;
+use crate::common::secure_write::create_trusted_dir;
+
+/// Log to daily files in `ALL_SMI_LOG_DIR` when that is set and usable, and
+/// to standard output otherwise.
+fn init_logging() {
+    // A host may have installed a subscriber already. The Windows service
+    // host does, because stdout is void under the Service Control Manager
+    // and its logs have to reach a file under %PROGRAMDATA% instead (issue
+    // #311). Do not create a log file next to it that would stay empty.
+    let has_subscriber = tracing::dispatcher::get_default(|current| !current.is::<NoSubscriber>());
+    if !has_subscriber && let Some(dir) = file_log::dir_from_env() {
+        // Root must not write through a directory another user controls.
+        let opened = create_trusted_dir(&dir)
+            .map_err(|e| format!("could not use the log directory {}: {e}", dir.display()))
+            .and_then(|dir| file_log::init(&dir));
+        match opened {
+            Ok(_) => return,
+            Err(e) => eprintln!(
+                "warning: {e} (from {}); logging to standard output instead",
+                file_log::LOG_DIR_ENV
+            ),
+        }
+    }
+    // `try_init` rather than `init`, which panics when there already is one.
+    if tracing_subscriber::registry()
+        .with(super::log_filter())
+        .with(tracing_subscriber::fmt::layer())
+        .try_init()
+        .is_err()
+    {
+        tracing::debug!("a tracing subscriber is already installed; keeping the host's");
+    }
+}
 
 /// Run the API server with TCP and optionally Unix Domain Socket listeners.
 ///
@@ -44,24 +80,7 @@ use crate::common::config_file::Settings;
 /// because no listener could be bound, it returns with the fatal shutdown
 /// latch raised, so that the process exits with a failure status.
 pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
-    // `try_init` rather than `init`: a host may have installed a
-    // subscriber already, and `init` panics in that case. The Windows
-    // service host does exactly that, because stdout is void under the
-    // Service Control Manager and its logs have to reach a file under
-    // %PROGRAMDATA% instead (issue #311). On every other entry point
-    // nothing has registered a subscriber yet, so this still installs
-    // the stdout layer as before.
-    if tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "all_smi=debug,tower_http=debug".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .try_init()
-        .is_err()
-    {
-        tracing::debug!("a tracing subscriber is already installed; keeping the host's");
-    }
+    init_logging();
 
     println!("Starting API mode...");
     // First, so that an unusable token or allowlist stops the server before
@@ -241,7 +260,10 @@ fn router(state: ApiState, admission: &Admission, cors: CorsLayer) -> Router {
         .route("/-/ready", get(ready_handler))
         .with_state(state)
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
+        // Not at `ERROR`, the default, because a 503 is an expected answer
+        // of `/-/ready` and of `/events` at the subscriber cap. Handlers log
+        // the failures that matter themselves (issue #578).
+        .layer(TraceLayer::new_for_http().on_failure(DefaultOnFailure::new().level(Level::DEBUG)))
 }
 
 /// The listeners that `args` ask for.
@@ -351,6 +373,10 @@ fn build_cors_layer(accepts_token: bool) -> CorsLayer {
         .allow_methods([Method::GET, Method::OPTIONS])
         .allow_headers(allowed_headers)
 }
+
+#[cfg(test)]
+#[path = "server_log_tests.rs"]
+mod log_tests;
 
 #[cfg(test)]
 #[path = "server_drain_tests.rs"]

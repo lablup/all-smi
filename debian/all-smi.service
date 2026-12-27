@@ -23,6 +23,22 @@ PrivateTmp=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+LimitNOFILE=4096
+TasksMax=1024
+MemoryMax=1G
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

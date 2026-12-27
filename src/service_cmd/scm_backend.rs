@@ -48,7 +48,7 @@
 #![warn(dead_code)]
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows_service::service::{
@@ -124,6 +124,14 @@ fn open_manager(access: ServiceManagerAccess, verb: &str) -> Result<ServiceManag
     ServiceManager::local_computer(None::<&OsStr>, access).map_err(|e| map_err(verb, &e))
 }
 
+/// Fails with the elevation refusal for a caller who may not install.
+fn open_manager_for_install() -> Result<ServiceManager, ServiceError> {
+    open_manager(
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+        "install",
+    )
+}
+
 /// Open the `all-smi` service, distinguishing "not registered" from
 /// every other failure.
 fn open_service(
@@ -178,7 +186,7 @@ fn read_status(service: &Service, verb: &str) -> Result<ServiceStatus, ServiceEr
 /// Resolve the path to register, with the `\\?\` prefix
 /// `canonicalize` adds unwrapped so `services.msc` shows something an
 /// operator recognises.
-fn executable_to_register() -> Result<PathBuf, ServiceError> {
+pub(super) fn executable_to_register() -> Result<PathBuf, ServiceError> {
     let exe = current_exe_canonical()?;
     match exe.to_str() {
         Some(s) => Ok(PathBuf::from(scm::strip_verbatim_prefix(s))),
@@ -188,7 +196,7 @@ fn executable_to_register() -> Result<PathBuf, ServiceError> {
     }
 }
 
-fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
+fn build_service_info(spec: &InstallSpec) -> ServiceInfo {
     ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(scm::SERVICE_DISPLAY_NAME),
@@ -198,7 +206,7 @@ fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
         // an operator investigating a boot-time thermal event needs.
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: exe.to_path_buf(),
+        executable_path: spec.exe.clone(),
         launch_arguments: scm::LAUNCH_ARGUMENTS.iter().map(OsString::from).collect(),
         dependencies: vec![],
         // `None` means LocalSystem. NVML, the WMI thermal-zone classes
@@ -261,6 +269,13 @@ fn apply_extended_config(service: &Service, verb: &str) -> Result<(), ServiceErr
 // ---------------------------------------------------------------------
 
 impl ServiceBackend for ScmBackend {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
+        if scope == Scope::User {
+            return Err(scm::user_scope_unsupported());
+        }
+        open_manager_for_install().map(drop)
+    }
+
     fn install(&self, spec: &InstallSpec) -> Result<(), ServiceError> {
         if spec.scope == Scope::User {
             return Err(scm::user_scope_unsupported());
@@ -274,12 +289,9 @@ impl ServiceBackend for ScmBackend {
             );
         }
 
-        let exe = executable_to_register()?;
-        let info = build_service_info(&exe, spec);
-        let manager = open_manager(
-            ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
-            "install",
-        )?;
+        let exe = spec.exe.as_path();
+        let info = build_service_info(spec);
+        let manager = open_manager_for_install()?;
 
         let access = ServiceAccess::QUERY_CONFIG
             | ServiceAccess::CHANGE_CONFIG
@@ -298,8 +310,8 @@ impl ServiceBackend for ScmBackend {
             // stamp a marker. Checked before the directories are touched,
             // because they belong to that other service.
             let command_line = registered_command_line(existing).unwrap_or_default();
-            if !scm::command_line_targets(&command_line, &exe) {
-                return Err(scm::binary_path_conflict(&command_line, &exe));
+            if !scm::command_line_targets(&command_line, exe) {
+                return Err(scm::binary_path_conflict(&command_line, exe));
             }
         }
 

@@ -345,6 +345,8 @@ Webhook redirects are not followed. Configure the final destination URL directly
 
 ## Reading metrics
 
+`all-smi api` logs to standard output at `all_smi=info,tower_http=warn`, which leaves out individual requests. Start it with `RUST_LOG=all_smi=debug,tower_http=debug` to see each request, or set [`ALL_SMI_LOG_DIR`](configuration.md#other-environment-variables) to log to daily files.
+
 - GPU/NPU cards show utilization, memory, temperature, clocks, and power where the reader supports them. NVIDIA-specific views can include MIG, vGPU, PCIe, and NvLink details.
 - CPU cards show utilization, core/thread counts, clocks, and available temperature/power readings; Apple Silicon exposes P/E cluster information.
 - Memory cards show RAM and swap. The swap row is hidden when no swap is configured; active swap is highlighted in red.

@@ -20,6 +20,8 @@
 //! frames instead of silently missing them.
 
 use std::convert::Infallible;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
@@ -72,6 +74,54 @@ pub(crate) fn configured_max_subscribers() -> usize {
     )
 }
 
+/// Shortest time between two warnings about rejected subscriptions.
+const REJECTION_LOG_INTERVAL_SECS: u64 = 60;
+
+/// Limits the warning about rejected subscriptions. A client that keeps
+/// reconnecting would otherwise add a line for every attempt (issue #578).
+struct RejectionLog {
+    /// Time of the last warning plus one, or 0 before the first.
+    last: AtomicU64,
+    suppressed: AtomicU64,
+}
+
+static REJECTION_LOG: RejectionLog = RejectionLog::new();
+
+impl RejectionLog {
+    const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            suppressed: AtomicU64::new(0),
+        }
+    }
+
+    /// Whether to log a rejection at `now_secs`: `Some` with the number of
+    /// rejections left out since the last line, or `None` to leave this one
+    /// out as well.
+    fn should_log_rejection(&self, now_secs: u64) -> Option<u64> {
+        let last = self.last.load(Ordering::Relaxed);
+        let now = now_secs.saturating_add(1);
+        let is_due = last == 0 || now.abs_diff(last) >= REJECTION_LOG_INTERVAL_SECS;
+        // Of several threads that find it due, one wins the exchange.
+        if is_due
+            && self
+                .last
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            return Some(self.suppressed.swap(0, Ordering::Relaxed));
+        }
+        self.suppressed.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+}
+
+/// Seconds on a clock that never goes backwards.
+fn monotonic_secs() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_secs()
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct EventsQuery {
     /// Comma-separated section filter, same grammar as the `/snapshot`
@@ -105,15 +155,20 @@ pub async fn events_handler(
     let slot = match bus.try_sse_slot() {
         Ok(slot) => slot,
         Err(cap) => {
-            tracing::warn!(
-                current_subscribers = bus.subscriber_count(),
-                cap,
-                "rejecting SSE subscription: subscriber cap reached. Tune              ALL_SMI_API_MAX_SSE_SUBSCRIBERS or 0 to disable the cap."
-            );
+            if let Some(suppressed) = REJECTION_LOG.should_log_rejection(monotonic_secs()) {
+                tracing::warn!(
+                    current_subscribers = bus.subscriber_count(),
+                    cap,
+                    suppressed,
+                    "rejecting SSE subscriptions: subscriber cap reached. Raise \
+                     ALL_SMI_API_MAX_SSE_SUBSCRIBERS, or set it to 0 to disable the cap. Repeated at \
+                     most once a minute; `suppressed` counts the rejections since the last line."
+                );
+            }
             let body = serde_json::json!({
             "error": "subscriber_cap_exceeded",
             "message": format!(
-                "SSE subscriber cap {cap} reached; retry later or tune                  ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
+                "SSE subscriber cap {cap} reached; retry later or tune ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
             ),
         })
         .to_string();
@@ -378,6 +433,51 @@ mod tests {
         // simply must not panic. Returning the saturated ceiling is the
         // documented degraded behaviour.
         assert!(d <= Duration::from_secs(MAX_INTERVAL_SECS));
+    }
+
+    #[test]
+    fn rejections_are_logged_once_a_minute_with_a_count() {
+        let log = RejectionLog::new();
+        assert_eq!(log.should_log_rejection(0), Some(0));
+        assert_eq!(log.should_log_rejection(0), None);
+        assert_eq!(log.should_log_rejection(59), None);
+        assert_eq!(log.should_log_rejection(60), Some(2));
+        assert_eq!(log.should_log_rejection(119), None);
+        assert_eq!(log.should_log_rejection(500), Some(1));
+        assert_eq!(log.should_log_rejection(560), Some(0));
+    }
+
+    /// A thread can arrive with a slightly older time than the one that
+    /// logged last. A much older one means that the clock was set back.
+    #[test]
+    fn an_older_time_neither_repeats_the_line_nor_silences_it() {
+        let log = RejectionLog::new();
+        assert_eq!(log.should_log_rejection(1000), Some(0));
+        assert_eq!(log.should_log_rejection(999), None);
+        assert_eq!(log.should_log_rejection(10), Some(1));
+        assert_eq!(log.should_log_rejection(70), Some(0));
+    }
+
+    #[test]
+    fn concurrent_rejections_log_one_line() {
+        let log = RejectionLog::new();
+        let logged = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..100)
+                            .filter(|_| log.should_log_rejection(5).is_some())
+                            .count()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .sum::<usize>()
+        });
+        assert_eq!(logged, 1);
+        assert_eq!(log.should_log_rejection(65), Some(799));
     }
 
     #[tokio::test]

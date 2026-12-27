@@ -167,6 +167,16 @@ async fn silent_clients_do_not_block_the_server_for_good() {
 }
 
 #[test]
+fn an_empty_limit_means_the_default() {
+    for value in ["", " "] {
+        assert_eq!(parse_limit(value, 256), Ok(256));
+    }
+    assert_eq!(parse_limit(" 12 ", 256), Ok(12));
+    assert_eq!(parse_limit("0", 256), Ok(0));
+    assert!(parse_limit("many", 256).is_err());
+}
+
+#[test]
 fn every_listener_gets_a_permit_and_zero_means_no_limit() {
     let available = |max, listeners| {
         limits(max, HEADER_TIMEOUT)

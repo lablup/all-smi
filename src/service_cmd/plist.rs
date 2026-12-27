@@ -29,6 +29,7 @@
 //! |---|---|---|
 //! | `ProgramArguments` | canonicalized `current_exe()` plus `api` | same |
 //! | `StandardOutPath` / `StandardErrorPath` | `/var/log/all-smi/all-smi.log` | `~/Library/Logs/all-smi/all-smi.log` |
+//! | `EnvironmentVariables` | `ALL_SMI_LOG_DIR` from [`daemon_log_dir`] | same |
 //! | `UserName` | `--service-user` value, else `root` | dropped |
 //! | `GroupName` | dropped when `--service-user` is given, else `wheel` | dropped |
 //! | everything in [`USER_SCOPE_DROPPED_KEYS`] | kept | dropped |
@@ -45,9 +46,10 @@
 //! Omitting `GroupName` makes launchd use the account's primary group
 //! straight out of the password database, which is always right.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::Scope;
+use super::{Scope, validate_service_account};
+use crate::api::file_log::LOG_DIR_ENV;
 
 /// Marker comment stamped into every plist this tool writes.
 /// `install` and `uninstall` both refuse to touch a plist that lacks it
@@ -143,6 +145,23 @@ pub enum RenderError {
     UnsafeAccount(String),
 }
 
+/// Where the daemon keeps its daily log files: next to `log_path`, the file
+/// launchd captures, or in a directory of its own below that.
+///
+/// The directory of `log_path` stays root's in system scope, because launchd
+/// writes there. A `--service-user` account could not create files in it.
+pub fn daemon_log_dir(
+    scope: Scope,
+    log_path: &Path,
+    service_user: Option<&str>,
+) -> Option<PathBuf> {
+    let dir = log_path.parent()?;
+    Some(match service_user {
+        Some(account) if scope == Scope::System && account != "root" => dir.join(account),
+        _ => dir.to_path_buf(),
+    })
+}
+
 /// Render the plist for one install.
 ///
 /// The template is walked as a sequence of `<key>` / value pairs rather
@@ -152,11 +171,17 @@ pub enum RenderError {
 pub fn render_plist(params: &RenderParams<'_>) -> Result<String, RenderError> {
     let exec = xml_text(params.exec_path)?;
     let log = xml_text(params.log_path)?;
+    let log_dir = daemon_log_dir(params.scope, params.log_path, params.service_user)
+        .map(|dir| xml_text(&dir))
+        .transpose()?;
     let user_scope = params.scope == Scope::User;
     if let Some(account) = params.service_user
         && !user_scope
+        && !validate_service_account(account)
     {
-        validate_account(account)?;
+        return Err(RenderError::UnsafeAccount(
+            account.escape_debug().to_string(),
+        ));
     }
 
     let lines: Vec<&str> = PLIST_TEMPLATE.lines().collect();
@@ -204,6 +229,19 @@ pub fn render_plist(params: &RenderParams<'_>) -> Result<String, RenderError> {
                 out.push_str(line);
                 out.push('\n');
                 out.push_str(&format!("{indent}<string>{log}</string>\n"));
+            }
+            // launchd does not rotate the two files above, so the daemon
+            // writes its log to daily files next to them. They still get
+            // the startup messages and panics.
+            "EnvironmentVariables" => {
+                if let Some(dir) = &log_dir {
+                    out.push_str(line);
+                    out.push('\n');
+                    out.push_str(&format!("{indent}<dict>\n"));
+                    out.push_str(&format!("{indent}\t<key>{LOG_DIR_ENV}</key>\n"));
+                    out.push_str(&format!("{indent}\t<string>{dir}</string>\n"));
+                    out.push_str(&format!("{indent}</dict>\n"));
+                }
             }
             "UserName" => {
                 if !user_scope {
@@ -343,24 +381,6 @@ fn xml_escape(raw: &str) -> String {
         }
     }
     out
-}
-
-/// Reject an account name that could not be a real macOS short name.
-///
-/// This is not cosmetic. The name is written into the plist unescaped
-/// and then handed to `getpwnam` by launchd, so restricting it to the
-/// POSIX portable set keeps XML injection and shell-looking names out of
-/// a root-owned LaunchDaemon.
-fn validate_account(name: &str) -> Result<(), RenderError> {
-    let ok = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    if ok {
-        Ok(())
-    } else {
-        Err(RenderError::UnsafeAccount(name.escape_debug().to_string()))
-    }
 }
 
 // Test module lives in `plist_tests.rs` to keep this file under the

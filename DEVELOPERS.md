@@ -657,7 +657,7 @@ export SUPPRESS_LOCALHOST_WARNING=1
 
 ### Debug Logging
 
-API mode and the Windows service log through `tracing` and honor `RUST_LOG`:
+API mode and the Windows service log through `tracing` and honor `RUST_LOG`. The default is `all_smi=info,tower_http=warn`; `tower_http=debug` adds two lines per request:
 
 ```bash
 RUST_LOG=debug cargo run --bin all-smi -- api --port 9090

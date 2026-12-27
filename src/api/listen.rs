@@ -93,10 +93,7 @@ pub(crate) fn limit_from_env(var: &str, default: usize) -> usize {
         return default;
     };
     let value = value.to_string_lossy();
-    if value.trim().is_empty() {
-        return default;
-    }
-    value.trim().parse().unwrap_or_else(|e| {
+    parse_limit(&value, default).unwrap_or_else(|e| {
         tracing::warn!(
             value = %value.escape_debug(),
             error = %e,
@@ -104,6 +101,14 @@ pub(crate) fn limit_from_env(var: &str, default: usize) -> usize {
         );
         default
     })
+}
+
+/// An empty value counts as unset, as in the shipped environment file.
+fn parse_limit(value: &str, default: usize) -> Result<usize, std::num::ParseIntError> {
+    match value.trim() {
+        "" => Ok(default),
+        value => value.parse(),
+    }
 }
 
 /// Where to listen.

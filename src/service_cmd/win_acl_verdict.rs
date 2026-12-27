@@ -136,6 +136,19 @@ impl<'a> Policy<'a> {
         }
     }
 
+    /// Nobody else can replace what is in the directory `path`. Adding to
+    /// it is harmless, and by default every user may do so in `C:\`.
+    pub fn ancestor(path: &Path) -> Self {
+        // A volume's root directory can be neither deleted nor renamed, and
+        // the default permissions of a data volume grant the right to.
+        let own = if path.parent().is_some() { DELETE } else { 0 };
+        Self {
+            rights: DELETE_CHILD | CHANGE_PERMISSIONS | own,
+            account: None,
+            file: false,
+        }
+    }
+
     /// [`Policy::strict`] for a file the service reads or appends to.
     pub fn file(account: Option<&'a str>) -> Self {
         Self {

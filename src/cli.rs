@@ -1049,7 +1049,13 @@ mod tests {
                 .collect()
         };
 
-        for expected in ["user", "service-user", "now", "force"] {
+        for expected in [
+            "user",
+            "service-user",
+            "now",
+            "force",
+            "allow-untrusted-path",
+        ] {
             assert!(
                 flags("install").iter().any(|f| f == expected),
                 "`service install` must accept --{expected}, got: {:?}",
