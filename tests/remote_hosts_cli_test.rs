@@ -12,6 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//! Host lists and limits that `view` and `record` check before they start.
+//!
+//! Needs the binary, which a build without `cli` does not produce: the tests
+//! would run whatever an earlier build left in the target directory.
+
+#![cfg(feature = "cli")]
+
 use std::path::Path;
 use std::process::{Command, Output};
 
