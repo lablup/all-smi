@@ -29,6 +29,7 @@ fn every_api_argument_is_resolved_from_configuration() {
     // compiled default and ignore the operator's config file.
     let settings = Settings::default();
     let args = api_args(&settings);
+    assert_eq!(args.bind, Some(settings.api.bind));
     assert_eq!(args.port, Some(settings.api.port));
     assert_eq!(args.interval, Some(settings.api.interval_secs));
     assert_eq!(args.processes, Some(settings.api.processes));
@@ -39,10 +40,12 @@ fn every_api_argument_is_resolved_from_configuration() {
 #[test]
 fn a_configured_port_reaches_the_listener_arguments() {
     let mut settings = Settings::default();
+    settings.api.bind = "127.0.0.1".parse().unwrap();
     settings.api.port = 19191;
     settings.api.interval_secs = 7;
     settings.api.processes = true;
     let args = api_args(&settings);
+    assert_eq!(args.bind, Some(settings.api.bind));
     assert_eq!(args.port, Some(19191));
     assert_eq!(args.interval, Some(7));
     assert_eq!(args.processes, Some(true));

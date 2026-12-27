@@ -86,6 +86,7 @@ pub struct ViewSection {
 /// `[api]` section — options for `all-smi api`.
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]
 pub struct ApiSection {
+    pub bind: Option<String>,
     pub port: Option<u16>,
     /// Accept either `socket = false`/`true` or `socket = "/path"`. TOML's
     /// typed deserializer does not allow sum types natively; we route
@@ -96,6 +97,7 @@ pub struct ApiSection {
     pub process_scope: Option<String>,
     pub process_command: Option<String>,
     pub interval_secs: Option<u64>,
+    pub auth_token_file: Option<String>,
 }
 
 /// Tri-state representation of `[api].socket`.

@@ -105,6 +105,7 @@ pub fn render_toml(settings: &Settings, show_secrets: bool) -> std::io::Result<S
     writeln!(&mut out).ok();
 
     writeln!(&mut out, "[api]").ok();
+    writeln!(&mut out, "bind = \"{}\"", settings.api.bind).ok();
     writeln!(&mut out, "port = {}", settings.api.port).ok();
     write!(&mut out, "socket = ").ok();
     match &settings.api.socket {
@@ -126,6 +127,9 @@ pub fn render_toml(settings: &Settings, show_secrets: bool) -> std::io::Result<S
     )
     .ok();
     writeln!(&mut out, "interval_secs = {}", settings.api.interval_secs).ok();
+    if let Some(f) = &settings.api.auth_token_file {
+        writeln!(&mut out, "auth_token_file = \"{}\"", escape_toml(f)).ok();
+    }
     writeln!(&mut out).ok();
 
     writeln!(&mut out, "[alerts]").ok();
@@ -288,12 +292,14 @@ pub fn render_json(settings: &Settings, show_secrets: bool) -> std::io::Result<S
             "interval_secs": settings.view.interval_secs,
         },
         "api": {
+            "bind": settings.api.bind,
             "port": settings.api.port,
             "socket": socket_value,
             "processes": settings.api.processes,
             "process_scope": settings.api.process_scope.as_str(),
             "process_command": settings.api.process_command.as_str(),
             "interval_secs": settings.api.interval_secs,
+            "auth_token_file": settings.api.auth_token_file,
         },
         "alerts": {
             "temp_warn_c": settings.alerts.temp_warn_c,
@@ -520,5 +526,30 @@ mod tests {
         let json: JsonValue = serde_json::from_str(&render_json(&s, false).unwrap()).unwrap();
         assert_eq!(json["api"]["process_scope"], "all");
         assert_eq!(json["api"]["process_command"], "argv0");
+    }
+
+    #[test]
+    fn network_settings_are_printed_and_round_trip() {
+        let mut s = Settings::default();
+        assert!(
+            render_toml(&s, false)
+                .unwrap()
+                .contains("bind = \"0.0.0.0\"")
+        );
+        s.api.bind = "::1".parse().unwrap();
+        s.api.auth_token_file = Some("/etc/all-smi/api-token".to_string());
+        let (raw, unknown) =
+            all_smi::common::config_file::parse_toml(&render_toml(&s, false).unwrap()).unwrap();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        let api = raw.api.expect("[api]");
+        assert_eq!(api.bind.as_deref(), Some("::1"));
+        assert_eq!(
+            api.auth_token_file.as_deref(),
+            Some("/etc/all-smi/api-token")
+        );
+
+        let json: JsonValue = serde_json::from_str(&render_json(&s, false).unwrap()).unwrap();
+        assert_eq!(json["api"]["bind"], "::1");
+        assert_eq!(json["api"]["auth_token_file"], "/etc/all-smi/api-token");
     }
 }

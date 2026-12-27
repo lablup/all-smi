@@ -840,6 +840,18 @@ mod tests {
         }
     }
 
+    /// The API token is not a setting, so `config print` never has it. The
+    /// name alone has to be enough here (issue #563).
+    #[test]
+    fn env_dump_redacts_the_bearer_tokens() {
+        for redact in redact_modes() {
+            for name in ["ALL_SMI_API_AUTH_TOKEN", "ALL_SMI_AUTH_TOKEN"] {
+                let dump = env_of(&[(name, "example-value")], &redact);
+                assert_eq!(dump, format!("{name}={REDACT_SECRET_VALUE}\n"));
+            }
+        }
+    }
+
     #[test]
     fn env_dump_drops_url_userinfo() {
         for redact in redact_modes() {

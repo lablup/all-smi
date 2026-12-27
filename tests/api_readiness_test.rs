@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use all_smi::api::FrameBus;
+use all_smi::api::admission::Admission;
 use all_smi::api::build_router;
 use all_smi::api::collection_health::CollectionHealth;
 use all_smi::api::server_state::ApiState;
@@ -62,7 +63,10 @@ fn router_and_loop() -> (Router, Loop) {
     let state = Arc::new(RwLock::new(AppState::default()));
     let health = Arc::new(CollectionHealth::new(interval, 10 * interval, false));
     let bus = FrameBus::new(interval, ProcessPolicy::default());
-    let router = build_router(ApiState::new(state.clone(), bus, health.clone()));
+    let router = build_router(
+        ApiState::new(state.clone(), bus, health.clone()),
+        &Admission::open(),
+    );
     (router, Loop { state, health })
 }
 

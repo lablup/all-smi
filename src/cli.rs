@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -120,6 +121,14 @@ pub enum Commands {
 
 #[derive(Parser, Clone)]
 pub struct ApiArgs {
+    /// The IPv4 or IPv6 address to listen on for the API server.
+    ///
+    /// `127.0.0.1` or `::1` accepts connections from this host only,
+    /// `0.0.0.0` on every IPv4 interface, and `::` on every IPv6
+    /// interface. When omitted, value is taken from the config file, the
+    /// `ALL_SMI_API_BIND` env var, or the compiled default (0.0.0.0).
+    #[arg(long, value_name = "ADDR")]
+    pub bind: Option<IpAddr>,
     /// The port to listen on for the API server. Use 0 to disable TCP listener.
     ///
     /// When omitted, value is taken from the config file, the
@@ -160,9 +169,11 @@ pub struct ApiArgs {
     #[arg(long, value_enum)]
     pub process_command: Option<CommandPolicy>,
     /// Unix domain socket path for local IPC (Unix only).
-    /// When specified without a value, uses platform default:
-    /// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
-    /// - macOS: /tmp/all-smi.sock
+    ///
+    /// Without a value, uses `all-smi.sock` in the first usable of: the
+    /// systemd `$RUNTIME_DIRECTORY`; `/var/run` as root;
+    /// `$XDG_RUNTIME_DIR`; and `all-smi-<uid>` in the temporary
+    /// directory, which only the user can access. The log names the path.
     #[cfg(unix)]
     #[arg(short, long, num_args = 0..=1, default_missing_value = "")]
     pub socket: Option<String>,
@@ -173,6 +184,7 @@ impl ApiArgs {
     /// `default_mode` redispatch in `main.rs` and the Windows service host.
     pub fn empty() -> Self {
         Self {
+            bind: None,
             port: None,
             interval: None,
             processes: None,
@@ -187,6 +199,7 @@ impl ApiArgs {
     /// file and environment, so an explicit option wins over both.
     pub fn merge_settings(&mut self, settings: &Settings) {
         let api = &settings.api;
+        self.bind.get_or_insert(api.bind);
         self.port.get_or_insert(api.port);
         self.interval.get_or_insert(api.interval_secs);
         // `Some(false)` is an explicit `--processes=false` and stays.

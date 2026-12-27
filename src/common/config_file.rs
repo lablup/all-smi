@@ -39,6 +39,7 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use toml::Value as TomlValue;
@@ -199,6 +200,8 @@ pub struct ViewSettings {
 
 #[derive(Debug, Clone)]
 pub struct ApiSettings {
+    /// Address of the TCP listener (issue #563).
+    pub bind: IpAddr,
     pub port: u16,
     pub socket: SocketSetting,
     pub processes: bool,
@@ -207,6 +210,10 @@ pub struct ApiSettings {
     /// How much of each command line is exported (issue #566).
     pub process_command: CommandPolicy,
     pub interval_secs: u64,
+    /// File with the bearer token that TCP clients have to send (issue #563).
+    /// A token given through the environment is not part of the settings, so
+    /// that printing them cannot disclose it.
+    pub auth_token_file: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -254,12 +261,14 @@ impl Default for Settings {
             local: LocalSettings::default(),
             view: ViewSettings::default(),
             api: ApiSettings {
+                bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 port: 9090,
                 socket: SocketSetting::Unset,
                 processes: false,
                 process_scope: ProcessScope::default(),
                 process_command: CommandPolicy::default(),
                 interval_secs: 3,
+                auth_token_file: None,
             },
             alerts: AlertConfig::default(),
             energy: EnergyConfig::default(),
@@ -416,6 +425,18 @@ fn first_trusted(
                 }
             }
         })
+}
+
+/// Parse the address that `all-smi api` listens on. An error stops startup in
+/// every source: falling back to the default would expose the API more than
+/// the operator asked for (issue #563).
+pub(super) fn parse_bind(value: &str) -> Result<IpAddr, String> {
+    value.trim().parse().map_err(|_| {
+        format!(
+            "must be an IPv4 or IPv6 address such as 127.0.0.1 or ::1, got `{}`",
+            value.escape_debug()
+        )
+    })
 }
 
 /// Schema-version gate. Returning an error short-circuits `load`.
@@ -585,12 +606,14 @@ fn scan_unknown_subkeys(top: &toml::map::Map<String, TomlValue>, out: &mut BTree
     check(
         "api",
         &[
+            "bind",
             "port",
             "socket",
             "processes",
             "process_scope",
             "process_command",
             "interval_secs",
+            "auth_token_file",
         ],
         out,
         top,
