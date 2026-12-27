@@ -634,8 +634,6 @@ mod tests {
     /// Verbatim `lspci -nn` line from a live 8x RBLN-CA22 (ATOM Plus) node.
     const REBELLIONS_LSPCI_LINE: &str = "03:00.0 Processing accelerators [1200]: Rebellions Inc. RBLN-CA22 (PF) [1eff:1220] (rev 03)";
 
-    /// Regression: any accel node that was not a Google TPU was taken for a
-    /// Gaudi, so a REBEL100 host reported Intel Gaudi next to Rebellions.
     #[test]
     fn a_device_that_appears_late_is_latched() {
         let presence = Presence::new();
@@ -666,6 +664,8 @@ mod tests {
         assert_eq!(probes.get(), 1);
     }
 
+    /// Regression: any accel node that was not a Google TPU was taken for a
+    /// Gaudi, so a REBEL100 host reported Intel Gaudi next to Rebellions.
     #[test]
     fn only_habana_accel_nodes_are_gaudi() {
         assert!(accel_vendor_is_habana("0x1da3\n"));

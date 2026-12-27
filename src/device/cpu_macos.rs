@@ -901,8 +901,7 @@ mod tests {
             reader.read_intel_smc_metrics_with(start + Duration::from_secs(secs), || {
                 opens.set(opens.get() + 1);
                 if reachable {
-                    // A null connection: it opens, and every read fails.
-                    Ok(SMC::from_conn(0))
+                    Ok(SMC::unreadable())
                 } else {
                     Err("unreachable")
                 }

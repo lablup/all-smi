@@ -52,6 +52,7 @@ mod loader;
 mod point;
 mod refresh;
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -64,6 +65,8 @@ pub use loader::prepare_sysman_env_for_legacy_runtime;
 #[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
 // Only the Windows reader uses it.
 pub(crate) use loader::reenumerate;
+#[doc(hidden)]
+pub use loader::set_loader_paths_for_test;
 pub(crate) use loader::with_runtime;
 pub use loader::{LevelZeroInit, LevelZeroProbe, SysmanRoute, probe};
 pub(crate) use point::{
@@ -94,6 +97,8 @@ pub struct LevelZeroState {
     /// An unchanged one avoids re-running the PCI lookup on every refresh
     /// once we've discovered the card is invisible to L0.
     pub(crate) bound_generation: u64,
+    /// The address the handles belong to.
+    pub(crate) bound_bdf: String,
     /// Consecutive refreshes of a bound card without a single reading.
     pub(crate) empty_refreshes: u32,
     /// Resolved L0 device handle for the card, when binding succeeded.
@@ -126,6 +131,7 @@ impl LevelZeroState {
     fn bind(&mut self, runtime: &loader::LzRuntime, pci_bdf: &str) {
         let previous = std::mem::take(self);
         self.bound_generation = runtime.generation;
+        self.bound_bdf = pci_bdf.to_string();
         self.device = runtime.devices_by_pci.get(pci_bdf).copied();
         let Some(device) = self.device else {
             return;
@@ -258,7 +264,8 @@ impl LevelZeroReadout {
 ///
 /// A card without a handle, or whose handles stopped returning anything (a
 /// driver reload or a display-driver reset), makes the devices be enumerated
-/// again, at most once per [`REENUMERATE_INTERVAL`].
+/// again, at most once per [`REENUMERATE_INTERVAL`]. A loader library that
+/// was missing is looked for again as well.
 ///
 /// `pci_bdf` must be the canonical lowercase string per
 /// [`normalise_pci_bdf`].
@@ -275,7 +282,7 @@ pub fn refresh_at(
     now: Instant,
 ) -> Option<LevelZeroReadout> {
     let readout = with_runtime(|runtime| {
-        if runtime.generation != state.bound_generation {
+        if runtime.generation != state.bound_generation || state.bound_bdf != pci_bdf {
             state.bind(runtime, pci_bdf);
         }
         state.device?;
@@ -424,18 +431,44 @@ pub fn engine_count(state: &LevelZeroState) -> usize {
     state.engine_samples.len()
 }
 
-/// Snapshot the BDF strings the L0 runtime knows about, sorted to
-/// give the caller a deterministic ordinal mapping. Used by the
-/// Windows reader to pair L0 device handles with WMI Intel video
-/// controllers when no shared per-card identifier is available
-/// (`Win32_VideoController.PNPDeviceID` does not expose the BDF in a
-/// stable, parseable form across driver versions).
+/// The BDF strings of the devices the last enumeration found, sorted.
 ///
-/// A card keeps its place in the list while an enumeration does not find it.
 /// Returns an empty list when the L0 runtime is unavailable.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // Only the Windows reader uses it.
 pub fn enumerated_pci_bdfs() -> Vec<String> {
-    with_runtime(|runtime| runtime.known_bdfs.iter().cloned().collect()).unwrap_or_default()
+    with_runtime(current_bdfs).unwrap_or_default()
+}
+
+fn current_bdfs(runtime: &loader::LzRuntime) -> Vec<String> {
+    let mut bdfs: Vec<String> = runtime.devices_by_pci.keys().cloned().collect();
+    bdfs.sort();
+    bdfs
+}
+
+/// Addresses to pair with `cards` cards by position. Used by the Windows
+/// reader, because no shared per-card identifier is available
+/// (`Win32_VideoController.PNPDeviceID` does not expose the BDF in a stable,
+/// parseable form across driver versions).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // Only the Windows reader uses it.
+pub(crate) fn pci_bdfs_for_cards(cards: usize) -> Vec<String> {
+    with_runtime(|runtime| bdfs_for_cards(current_bdfs(runtime), &runtime.known_bdfs, cards))
+        .unwrap_or_default()
+}
+
+/// `current` when it covers every card. When it is shorter, a card is missing
+/// from the last enumeration, and pairing by position would shift the ones
+/// after it, so the remembered addresses are used. They are not used
+/// otherwise, because they include those of cards that were moved.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn bdfs_for_cards(
+    current: Vec<String>,
+    known: &BTreeSet<String>,
+    cards: usize,
+) -> Vec<String> {
+    if current.len() >= cards {
+        current
+    } else {
+        known.iter().cloned().collect()
+    }
 }
 
 /// Convenience for diagnostics: number of power domains the L0 layer

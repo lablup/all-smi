@@ -249,6 +249,53 @@ fn a_cgroup_with_a_finite_limit_is_a_container() {
     }
 }
 
+/// Containers whose limit is on a parent cgroup, or that have none. The
+/// fixtures carry no readable limit, so only the marker can tell.
+#[test]
+fn containers_without_a_limit_of_their_own_are_recognised() {
+    // systemd-nspawn or LXC running systemd: the service path looks like a
+    // host's, and only the inherited `cpuset.cpus.effective` is limited.
+    let service = "/system.slice/x.service";
+    let nspawn = cgroup_v2_root(
+        service,
+        &[
+            ("run/systemd/container", "systemd-nspawn\n"),
+            ("sys/fs/cgroup/system.slice/x.service/cpuset.cpus", "\n"),
+            ("sys/fs/cgroup/cpuset.cpus.effective", "4-7\n"),
+        ],
+    );
+    assert!(ContainerInfo::is_in_container_at(nspawn.path()));
+
+    let pod = "/kubepods.slice/kubepods-burstable.slice/cri-containerd-abc.scope";
+    let kubernetes = cgroup_v2_root(pod, &[]);
+    assert!(ContainerInfo::is_in_container_at(kubernetes.path()));
+
+    for cgroup in ["/", "/user.slice/user-1000.slice/libpod-abc.scope"] {
+        let podman = cgroup_v2_root(cgroup, &[("run/.containerenv", "")]);
+        assert!(ContainerInfo::is_in_container_at(podman.path()), "{cgroup}");
+    }
+}
+
+/// The counters are summed, which must not overflow.
+#[test]
+fn extreme_cpu_counters_do_not_overflow() {
+    let info = ContainerInfo {
+        is_container: false,
+        cpu_quota: None,
+        cpu_period: None,
+        cpu_shares: None,
+        cpuset_cpus: None,
+        effective_cpu_count: 1.0,
+        memory_limit_bytes: None,
+        memory_soft_limit_bytes: None,
+        memory_swap_limit_bytes: None,
+    };
+    let max = u64::MAX;
+    let stat = format!("cpu  {max} 0 0 {max} {max} 0 0 0 0 0\n");
+    let (utilization, _) = parse_cpu_stat_with_container_limits(&stat, &info);
+    assert!((0.0..=100.0).contains(&utilization), "{utilization}");
+}
+
 #[test]
 fn container_markers_need_no_limit() {
     let docker = cgroup_v2_root("/system.slice/docker-abc.scope", &[]);

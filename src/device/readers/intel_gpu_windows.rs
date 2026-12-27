@@ -338,7 +338,7 @@ impl IntelWindowsGpuReader {
     /// stronger matching when needed.
     fn augment_with_level_zero(&self, gpus: &mut [GpuInfo]) {
         use crate::device::readers::intel_gpu_level_zero as l0;
-        let bdfs = l0::enumerated_pci_bdfs();
+        let bdfs = l0::pci_bdfs_for_cards(gpus.len());
         // A card without a BDF is never refreshed below, so nothing else
         // would look for it again.
         if bdfs.len() < gpus.len() {

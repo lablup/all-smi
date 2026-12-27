@@ -114,14 +114,52 @@ impl StubControl {
         }
     }
 
-    fn fail_init(&self, fails: bool) {
+    fn init_calls(&self) -> i32 {
         // SAFETY: as above.
         unsafe {
-            let call: libloading::Symbol<unsafe extern "C" fn(i32)> =
-                self.0.get(b"stub_fail_init\0").expect("symbol");
-            call(i32::from(fails));
+            let call: libloading::Symbol<unsafe extern "C" fn() -> i32> =
+                self.0.get(b"stub_init_calls\0").expect("symbol");
+            call()
         }
     }
+
+    fn fail_init(&self, fails: bool) {
+        self.set(b"stub_fail_init\0", fails);
+    }
+
+    fn hide_devices(&self, hidden: bool) {
+        self.set(b"stub_hide_devices\0", hidden);
+    }
+
+    fn set(&self, switch: &[u8], on: bool) {
+        // SAFETY: both switches take one `int`.
+        unsafe {
+            let call: libloading::Symbol<unsafe extern "C" fn(i32)> =
+                self.0.get(switch).expect("symbol");
+            call(i32::from(on));
+        }
+    }
+}
+
+/// Set in the child process of a test that needs a runtime nothing in this
+/// process has initialised.
+const CHILD_ENV: &str = "ALL_SMI_LEVEL_ZERO_STUB_CHILD";
+const CHILD_MARKER: &str = "level-zero-child-assertions-ran";
+
+/// Run the test `name` alone in a process of its own.
+fn run_in_child(name: &str) {
+    let output = new_command(std::env::current_exe().expect("test binary"))
+        .args([name, "--exact", "--nocapture"])
+        .env(CHILD_ENV, "1")
+        .output()
+        .expect("run the child test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(CHILD_MARKER),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    println!("{MARKER}");
 }
 
 fn blank_gpu_info() -> GpuInfo {
@@ -376,53 +414,92 @@ fn looking_for_a_missing_card_does_not_disturb_the_others() {
     println!("{MARKER}");
 }
 
-/// Initialisation is retried after it failed, for a service that starts
-/// before the driver. It runs in a process of its own, because this one may
-/// have initialised the runtime already.
+/// An enumeration that finds nothing, as while a driver restarts, must not
+/// take the handles of a card that still answers.
 #[test]
-fn a_failed_initialisation_is_retried() {
+fn an_empty_enumeration_keeps_the_healthy_cards() {
     if !armed() {
         return;
     }
-    const CHILD_ENV: &str = "ALL_SMI_LEVEL_ZERO_STUB_CHILD";
-    const CHILD_MARKER: &str = "late-driver-assertions-ran";
-    if std::env::var_os(CHILD_ENV).is_none() {
-        let output = new_command(std::env::current_exe().expect("test binary"))
-            .args([
-                "a_failed_initialisation_is_retried",
-                "--exact",
-                "--nocapture",
-            ])
-            .env(CHILD_ENV, "1")
-            .output()
-            .expect("run the child test");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains(CHILD_MARKER),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        println!("{MARKER}");
+    let _stub = take_stub();
+    let control = StubControl::open();
+    let start = next_clock();
+    let mut card = l0::LevelZeroState::empty();
+    let mut missing = l0::LevelZeroState::empty();
+    assert!(l0::refresh_at(&mut card, BDF_A, start).is_some());
+
+    control.hide_devices(true);
+    // Not finding this one is what asks for the enumeration.
+    assert!(l0::refresh_at(&mut missing, "0000:ff:00.0", start).is_none());
+    let during = l0::refresh_at(&mut card, BDF_A, start + Duration::from_secs(1));
+    control.hide_devices(false);
+
+    let engine = during
+        .expect("still bound")
+        .primary_engine_utilization
+        .expect("engine delta");
+    assert!((engine.value - 25.0).abs() < 1e-9, "got {}", engine.value);
+    println!("{MARKER}");
+}
+
+/// The loader keeps the result of its first `zeInit` for the life of the
+/// process, so a failed one is not repeated. On Windows it still is.
+#[test]
+fn a_failed_initialisation_is_not_repeated() {
+    if !armed() || cfg!(target_os = "windows") {
         return;
     }
-
+    if std::env::var_os(CHILD_ENV).is_none() {
+        return run_in_child("a_failed_initialisation_is_not_repeated");
+    }
     let control = StubControl::open();
     control.fail_init(true);
+    let start = Instant::now();
+    let mut state = l0::LevelZeroState::empty();
+    assert!(l0::refresh(&mut state, BDF_A).is_none());
+    control.fail_init(false);
+    for hours in 1..4 {
+        let now = start + Duration::from_secs(hours * 7200);
+        assert!(l0::refresh_at(&mut state, BDF_A, now).is_none());
+    }
+    assert_eq!(control.init_calls(), 1);
+    println!("{CHILD_MARKER}");
+}
+
+/// A loader installed after all-smi started is found, with a growing delay
+/// between the attempts.
+#[test]
+fn a_loader_that_is_installed_late_is_found() {
+    if !armed() {
+        return;
+    }
+    if std::env::var_os(CHILD_ENV).is_none() {
+        return run_in_child("a_loader_that_is_installed_late_is_found");
+    }
+    let stub = std::env::split_paths(&std::env::var_os("LD_LIBRARY_PATH").expect("stub path"))
+        .map(|dir| dir.join("libze_loader.so.1"))
+        .find(|path| path.is_file())
+        .expect("the stub is on LD_LIBRARY_PATH");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let installed = dir.path().join("libze_loader.so.1");
+    let path: &'static str = Box::leak(installed.to_str().expect("UTF-8").into());
+    // SAFETY: only the stub is put there.
+    unsafe { l0::set_loader_paths_for_test(Box::leak(Box::new([path]))) };
+
     let mut state = l0::LevelZeroState::empty();
     assert!(l0::refresh(&mut state, BDF_A).is_none());
     let start = Instant::now();
-    let at = |secs: u64| start + Duration::from_secs(secs);
+    let mut found_at = |secs: u64| {
+        l0::refresh_at(&mut state, BDF_A, start + Duration::from_secs(secs))
+            .is_some_and(|readout| readout.has_fresh_data())
+    };
 
-    // One retry after the interval, which fails and doubles the delay.
-    assert!(l0::refresh_at(&mut state, BDF_A, at(60)).is_none());
-    control.fail_init(false);
-    assert!(l0::refresh_at(&mut state, BDF_A, at(61)).is_none());
-    assert!(
-        l0::refresh_at(&mut state, BDF_A, at(62)).is_none(),
-        "no retry inside the back-off"
-    );
-    assert!(l0::refresh_at(&mut state, BDF_A, at(180)).is_none());
-    let readout = l0::refresh_at(&mut state, BDF_A, at(181)).expect("bound after the retry");
-    assert!(readout.has_fresh_data());
+    // One attempt after the interval, which fails and doubles the delay.
+    assert!(!found_at(60));
+    std::fs::copy(stub, &installed).expect("install the loader");
+    assert!(!found_at(61));
+    assert!(!found_at(179), "no attempt inside the back-off");
+    assert!(!found_at(180), "the attempt that finds it");
+    assert!(found_at(181));
     println!("{CHILD_MARKER}");
 }

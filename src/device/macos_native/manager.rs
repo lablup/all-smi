@@ -259,7 +259,7 @@ impl Default for NativeMetricsConfig {
     fn default() -> Self {
         Self {
             sample_interval_ms: 100, // 100ms sample window
-            sample_count: 4,         // Average 4 samples (like macmon)
+            sample_count: 4,         // Unused
             enable_smc: true,
         }
     }
@@ -655,9 +655,9 @@ fn ensure_manager(
     // `collection_lock` and is then served from the cache.
     //
     // The thread holds its own `Arc`, and nothing joins it. It calls
-    // `collect_once` on that
-    // handle directly rather than through `get_native_metrics_manager`,
-    // whose lock this function's caller is holding.
+    // `collect_once` on that handle directly rather than through
+    // `get_native_metrics_manager`, whose lock this function's caller is
+    // holding.
     let warm_up = Arc::clone(&manager);
     let spawned = thread::Builder::new()
         .name("all-smi-native-warmup".to_string())

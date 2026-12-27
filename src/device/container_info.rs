@@ -175,12 +175,20 @@ impl ContainerInfo {
             return true;
         }
 
+        // Podman and CRI-O, and systemd as the init of any container
+        // (nspawn, LXC). Their limits can be on a parent cgroup, where the
+        // check for a limit below does not see them.
+        if root.join("run/.containerenv").exists() || root.join("run/systemd/container").exists() {
+            return true;
+        }
+
         // Check /proc/self/cgroup for container indicators
         if let Ok(cgroup_content) = fs::read_to_string(root.join("proc/self/cgroup")) {
             for line in cgroup_content.lines() {
                 if line.contains("/docker/")
                     || line.contains("/lxc/")
                     || line.contains("/kubepods/")
+                    || line.contains("/kubepods.slice/")
                     || line.contains("/containerd/")
                     || line.contains("/podman/")
                     || line.contains("/machine.slice/")
@@ -594,8 +602,10 @@ pub fn parse_cpu_stat_with_container_limits(
             let irq: u64 = fields[6].parse().unwrap_or(0);
             let softirq: u64 = fields[7].parse().unwrap_or(0);
 
-            let total_time = user + nice + system + idle + iowait + irq + softirq;
-            let active_time = total_time - idle - iowait;
+            let total_time = [user, nice, system, idle, iowait, irq, softirq]
+                .into_iter()
+                .fold(0, u64::saturating_add);
+            let active_time = total_time.saturating_sub(idle).saturating_sub(iowait);
 
             if total_time > 0 {
                 let raw_utilization = (active_time as f64 / total_time as f64) * 100.0;

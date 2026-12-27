@@ -24,7 +24,7 @@ use libloading::Library;
 use once_cell::sync::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_void;
-use std::sync::{Mutex, Once};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
@@ -133,10 +133,29 @@ pub unsafe fn prepare_sysman_env_for_legacy_runtime() {
 
 /// The process-wide runtime. First caller pays the dlopen +
 /// `zeInit` + driver/device enumeration cost; later callers reuse the
-/// cached [`LzRuntime`]. Holds `None` while the runtime cannot be
-/// loaded, the typical case on a host without the Intel L0 loader.
+/// cached [`LzRuntime`]. Holds the stage that failed while there is no
+/// runtime, the typical case on a host without the Intel L0 loader.
 /// [`reenumerate`] refreshes the content.
-static LZ_RUNTIME: OnceCell<Mutex<Option<LzRuntime>>> = OnceCell::new();
+static LZ_RUNTIME: OnceCell<Mutex<Result<LzRuntime, LevelZeroInit>>> = OnceCell::new();
+
+/// Replaces [`LIBZE_PATHS`] in a test.
+static TEST_PATHS: OnceCell<&'static [&'static str]> = OnceCell::new();
+
+fn loader_paths() -> &'static [&'static str] {
+    TEST_PATHS.get().copied().unwrap_or(LIBZE_PATHS)
+}
+
+/// Look for the loader at `paths` only, so that a test can add it later on a
+/// host that has a real one installed. Must run before the first use.
+///
+/// # Safety
+///
+/// A library found there is loaded, which runs its initialisers. It must be a
+/// Level Zero loader.
+#[doc(hidden)]
+pub unsafe fn set_loader_paths_for_test(paths: &'static [&'static str]) {
+    let _ = TEST_PATHS.set(paths);
+}
 
 /// Spaces the enumerations, the first one included.
 static REENUMERATE_GATE: RetryGate = RetryGate::new();
@@ -164,6 +183,17 @@ pub enum LevelZeroInit {
     /// Initialisation completed. Says nothing about how many devices were
     /// found; see [`LevelZeroProbe::device_count`].
     Ok,
+}
+
+impl LevelZeroInit {
+    /// Whether another attempt in this process can end differently.
+    ///
+    /// The Linux loader keeps the result of its first `zeInit`, and stays
+    /// mapped after it is closed, so only a loader that was not there yet is
+    /// worth looking for again. Whether that holds on Windows is not known.
+    fn is_worth_retrying(self) -> bool {
+        self == Self::LoaderMissing || cfg!(target_os = "windows")
+    }
 }
 
 /// How Sysman was enabled, recorded only when initialisation succeeded.
@@ -220,7 +250,7 @@ pub fn probe() -> LevelZeroProbe {
             .copied()
             .unwrap_or((None, LevelZeroInit::LoaderMissing, None));
     LevelZeroProbe {
-        searched_paths: LIBZE_PATHS,
+        searched_paths: loader_paths(),
         loaded_path,
         init,
         sysman_route,
@@ -241,9 +271,8 @@ pub(crate) struct LzRuntime {
     /// device handle for that card, from the last enumeration. Lookups
     /// during refresh are O(1).
     pub(crate) devices_by_pci: HashMap<String, zes_device_handle_t_send>,
-    /// Every BDF any enumeration has reported, sorted. The Windows reader
-    /// pairs cards by position in this list, so a card that is missing from
-    /// one enumeration must not shift the ones after it.
+    /// Every BDF any enumeration has reported, sorted. See
+    /// [`super::bdfs_for_cards`].
     pub(crate) known_bdfs: BTreeSet<String>,
     /// Counts the enumerations from 1. A handle resolved under an earlier
     /// generation must not be used again.
@@ -271,15 +300,20 @@ impl std::fmt::Debug for zes_device_handle_t_send {
     }
 }
 
-/// Lazy-initialised Level Zero runtime. The first caller pays the cost
-/// of dlopen + `zeInit` + driver/device enumeration; later callers
-/// reuse the cached [`LzRuntime`]. Returns `None` on init failure.
-pub(crate) fn ensure_runtime() -> Option<&'static Mutex<Option<LzRuntime>>> {
-    Some(LZ_RUNTIME.get_or_init(|| {
-        let runtime = initialize_runtime();
-        schedule_next(Instant::now(), runtime.is_some());
-        Mutex::new(runtime)
-    }))
+/// Lazy-initialised Level Zero runtime, locked. The first caller pays the
+/// cost of dlopen + `zeInit` + driver/device enumeration.
+///
+/// A panic while the lock was held leaves either the old or the new runtime,
+/// both usable, so a poisoned lock is not an error.
+fn lock_runtime() -> MutexGuard<'static, Result<LzRuntime, LevelZeroInit>> {
+    LZ_RUNTIME
+        .get_or_init(|| {
+            let runtime = initialize_runtime();
+            schedule_next(Instant::now(), runtime.is_ok());
+            Mutex::new(runtime)
+        })
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Block [`reenumerate`] after an attempt at `now`: for a fixed interval once
@@ -296,8 +330,10 @@ fn schedule_next(now: Instant, loaded: bool) {
 /// Look for the devices again, unless that was done too recently.
 ///
 /// A loaded runtime is enumerated again without another `dlopen` or
-/// `zeInit`; one that is not loaded is initialised from the start. Every
-/// card binds anew at its next refresh, because the generation changes.
+/// `zeInit`, and every card then binds anew at its next refresh, because the
+/// generation changes. An enumeration that finds nothing where devices were
+/// known changes nothing: a card that still answers keeps its handles. A
+/// loader that was missing is looked for again.
 ///
 /// Takes the runtime lock, so it must not be called from inside
 /// [`with_runtime`].
@@ -305,47 +341,49 @@ pub(crate) fn reenumerate(now: Instant) {
     if REENUMERATE_GATE.is_blocked(now) {
         return;
     }
-    let Some(Ok(mut guard)) = ensure_runtime().map(Mutex::lock) else {
-        return;
-    };
+    let mut guard = lock_runtime();
     // Another card may have done it while this one waited for the lock.
     if REENUMERATE_GATE.is_blocked(now) {
         return;
     }
     match guard.as_mut() {
-        Some(runtime) => {
-            runtime.devices_by_pci = enumerate_devices(&runtime.api);
-            runtime
-                .known_bdfs
-                .extend(runtime.devices_by_pci.keys().cloned());
-            runtime.generation += 1;
-            debug!(
-                "Level Zero: enumerated again, {} device(s)",
-                runtime.devices_by_pci.len()
-            );
+        Ok(runtime) => {
+            let devices = enumerate_devices(&runtime.api);
+            debug!("Level Zero: enumerated again, {} device(s)", devices.len());
+            if !devices.is_empty() || runtime.devices_by_pci.is_empty() {
+                runtime.known_bdfs.extend(devices.keys().cloned());
+                runtime.devices_by_pci = devices;
+                runtime.generation += 1;
+            }
         }
-        None => *guard = initialize_runtime(),
+        Err(failed) if failed.is_worth_retrying() => *guard = initialize_runtime(),
+        Err(failed) => {
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                warn!(
+                    "Level Zero did not initialise ({failed:?}); Intel GPU readings from it stay \
+                     unavailable until all-smi is restarted"
+                );
+            });
+        }
     }
-    schedule_next(now, guard.is_some());
+    schedule_next(now, guard.is_ok());
 }
 
 /// Convenience wrapper used by callers that just want to run a closure
 /// against the runtime, treating any layer of initialisation failure
 /// as "L0 unavailable" → returns `None`.
 pub(crate) fn with_runtime<R>(f: impl FnOnce(&LzRuntime) -> R) -> Option<R> {
-    let lock = ensure_runtime()?;
-    let guard = lock.lock().ok()?;
-    let runtime = guard.as_ref()?;
-    Some(f(runtime))
+    lock_runtime().as_ref().ok().map(f)
 }
 
-fn initialize_runtime() -> Option<LzRuntime> {
+fn initialize_runtime() -> Result<LzRuntime, LevelZeroInit> {
     // Try every candidate path until one loads and resolves all
     // symbols. A failure here is the normal case on a host without the
     // L0 runtime — we log at debug, never warn or error.
     let mut loaded: Option<LoadedLibrary> = None;
     let mut loaded_path: Option<&'static str> = None;
-    for path in LIBZE_PATHS {
+    for path in loader_paths() {
         // SAFETY: see `try_load_library`'s safety contract — we only
         // load canonical Level Zero loader paths.
         if let Some(lib) = unsafe { try_load_library(path) } {
@@ -357,7 +395,7 @@ fn initialize_runtime() -> Option<LzRuntime> {
     }
     let Some(loaded) = loaded else {
         record_init(None, LevelZeroInit::LoaderMissing, None);
-        return None;
+        return Err(LevelZeroInit::LoaderMissing);
     };
 
     let api = loaded.api;
@@ -369,7 +407,7 @@ fn initialize_runtime() -> Option<LzRuntime> {
             "Level Zero: loader does not expose zesInit and {SYSMAN_ENV_KEY}=1 was not set before zeInit; degrading"
         );
         record_init(loaded_path, LevelZeroInit::SysmanUnavailable, None);
-        return None;
+        return Err(LevelZeroInit::SysmanUnavailable);
     }
 
     // SAFETY: api function pointers were resolved from the library
@@ -379,7 +417,7 @@ fn initialize_runtime() -> Option<LzRuntime> {
     if init_res != ffi::ZE_RESULT_SUCCESS {
         debug!("Level Zero: zeInit returned {init_res}; degrading");
         record_init(loaded_path, LevelZeroInit::ZeInitFailed(init_res), None);
-        return None;
+        return Err(LevelZeroInit::ZeInitFailed(init_res));
     }
 
     if let Some(zes_init) = api.zes_init {
@@ -391,7 +429,7 @@ fn initialize_runtime() -> Option<LzRuntime> {
         if sysman_res != ffi::ZE_RESULT_SUCCESS {
             debug!("Level Zero: zesInit returned {sysman_res}; degrading");
             record_init(loaded_path, LevelZeroInit::ZesInitFailed(sysman_res), None);
-            return None;
+            return Err(LevelZeroInit::ZesInitFailed(sysman_res));
         }
     }
 
@@ -409,7 +447,7 @@ fn initialize_runtime() -> Option<LzRuntime> {
         debug!("Level Zero: zeInit succeeded but no devices visible to L0");
     }
 
-    Some(LzRuntime {
+    Ok(LzRuntime {
         _library: loaded.library,
         api,
         known_bdfs: devices_by_pci.keys().cloned().collect(),

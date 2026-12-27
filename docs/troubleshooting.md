@@ -118,11 +118,11 @@ These recover on their own, without a restart of all-smi:
 | What was missing | Looked for again |
 |---|---|
 | Intel GPU temperature, power, frequency, and engine readings from Level Zero after the driver was reloaded or reset | every 60 seconds, once a card has returned nothing for 5 collections |
-| The Level Zero runtime, when it could not be loaded | after 60 seconds, doubling to 1 hour |
+| The Level Zero loader library, when it was not installed | after 60 seconds, doubling to 1 hour |
 | An NVIDIA GPU on Windows in `all-smi api`, when the driver was not ready at startup | after 60 seconds, doubling to 15 minutes |
-| The SMC on an Intel Mac, when it could not be opened, and SMC temperature sensors on any Mac, when none was found | every 60 seconds |
+| The SMC on an Intel Mac, when it could not be opened, and SMC temperature sensors on any Mac, when reading the sensor list failed | every 60 seconds |
 
-The TUI and `all-smi snapshot` detect an NVIDIA GPU on Windows only at startup. The `level_zero.*` checks of `all-smi doctor` report the first attempt of the doctor process itself.
+Restart all-smi on Linux when the loader library was installed but the Intel driver was not ready: the loader keeps the result of its first initialisation, and all-smi logs a warning that says so. The TUI and `all-smi snapshot` detect an NVIDIA GPU on Windows only at startup. The `level_zero.*` checks of `all-smi doctor` report the first attempt of the doctor process itself.
 
 ## NPU rows disappear or come back late
 

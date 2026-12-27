@@ -48,8 +48,8 @@
  * ## What it does NOT verify
  *
  * Whether a real driver invalidates handles on a reset the way
- * `stub_reset_driver` does, real driver behaviour in general, plausible value ranges, error paths a real driver
- * would take, Windows and `ze_loader.dll` (out of scope, see the issue),
+ * `stub_reset_driver` does, real driver behaviour in general, plausible
+ * value ranges, error paths a real driver would take, Windows and `ze_loader.dll` (out of scope, see the issue),
  * and any Sysman domain not implemented below. A green run here means the
  * plumbing and the layouts are right, not that an Intel GPU would report
  * anything in particular.
@@ -89,6 +89,11 @@ static _Atomic int enumerated_epoch;
 /* Calls on an outdated handle after the new handles had been enumerated. */
 static _Atomic int stale_calls;
 static _Atomic int init_fails;
+static _Atomic int init_calls;
+/* The real loader keeps the result of its first `zeInit`: 0 before that
+ * call, then 1 for success and 2 for failure. */
+static _Atomic int init_result;
+static _Atomic int devices_hidden;
 
 static void *current(int *objects) { return &objects[atomic_load(&epoch)]; }
 
@@ -117,8 +122,18 @@ ZE_APIEXPORT int ZE_APICALL stub_stale_calls(void) {
     return atomic_load(&stale_calls);
 }
 
+/* Whether the driver is unavailable. Only the first `zeInit` notices. */
 ZE_APIEXPORT void ZE_APICALL stub_fail_init(int fails) {
     atomic_store(&init_fails, fails);
+}
+
+ZE_APIEXPORT int ZE_APICALL stub_init_calls(void) {
+    return atomic_load(&init_calls);
+}
+
+/* Makes device enumeration come back empty while the handles keep working. */
+ZE_APIEXPORT void ZE_APICALL stub_hide_devices(int hidden) {
+    atomic_store(&devices_hidden, hidden);
 }
 
 /* Two devices at addresses that exercise a non-trivial bus byte and a
@@ -207,8 +222,12 @@ static ze_result_t stub_enumerate(uint32_t *pCount, void **buffer,
 
 ZE_APIEXPORT ze_result_t ZE_APICALL zeInit(ze_init_flags_t flags) {
     (void)flags;
-    return atomic_load(&init_fails) ? ZE_RESULT_ERROR_UNINITIALIZED
-                                    : ZE_RESULT_SUCCESS;
+    atomic_fetch_add(&init_calls, 1);
+    int unset = 0;
+    atomic_compare_exchange_strong(&init_result, &unset,
+                                   atomic_load(&init_fails) ? 2 : 1);
+    return atomic_load(&init_result) == 2 ? ZE_RESULT_ERROR_UNINITIALIZED
+                                          : ZE_RESULT_SUCCESS;
 }
 
 ZE_APIEXPORT ze_result_t ZE_APICALL zesInit(zes_init_flags_t flags) {
@@ -227,6 +246,9 @@ ZE_APIEXPORT ze_result_t ZE_APICALL zeDeviceGet(ze_driver_handle_t hDriver,
                                                 ze_device_handle_t *phDevices) {
     if (hDriver != (ze_driver_handle_t)&stub_driver) {
         return ZE_RESULT_ERROR_INVALID_ARGUMENT;
+    }
+    if (atomic_load(&devices_hidden)) {
+        return stub_enumerate(pCount, (void **)phDevices, NULL, 0);
     }
     void *items[] = {current(stub_device_a), current(stub_device_b)};
     atomic_store(&enumerated_epoch, atomic_load(&epoch));
