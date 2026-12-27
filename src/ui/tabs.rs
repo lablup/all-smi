@@ -86,6 +86,15 @@ pub fn host_tab_count(tabs: &[String]) -> usize {
     tabs.iter().filter(|t| !is_reserved_tab(t)).count()
 }
 
+/// Whether a device row belongs on the tab of host `tab`.
+///
+/// `hostname` is what the host reports for itself, so it counts only for a
+/// row without a `host_id`, which a recording can contain. Otherwise one host
+/// could put its rows on another host's tab (#576).
+pub(crate) fn row_is_on_host_tab(tab: &str, host_id: &str, hostname: &str) -> bool {
+    host_id == tab || (host_id.is_empty() && hostname == tab)
+}
+
 /// Label of `tab` in the tab strip.
 fn tab_label(tab: &str, status: Option<&ConnectionStatus>) -> String {
     let Some(status) = status.filter(|_| tab != "All") else {
@@ -379,5 +388,12 @@ mod tests {
         assert_eq!(offset(0, 4, 80), 4);
         // Too narrow for any tab: start at the selected one.
         assert_eq!(offset(3, 0, 20), 2);
+    }
+
+    #[test]
+    fn a_reported_hostname_does_not_place_a_row_on_another_tab() {
+        assert!(row_is_on_host_tab("b:9090", "b:9090", "node-b"));
+        assert!(!row_is_on_host_tab("b:9090", "a:9090", "b:9090"));
+        assert!(row_is_on_host_tab("node-b", "", "node-b"));
     }
 }

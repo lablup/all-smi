@@ -273,9 +273,18 @@ async fn run_remote(opts: RecorderOptions, stop: Arc<StopSignal>) -> Result<()> 
     if hosts.is_empty() {
         bail!("--source=remote found no valid hosts in --hosts or --hostfile");
     }
+    // Before the first socket is opened.
+    let descriptor_limit = crate::utils::fd_limit::raise_nofile_soft_limit();
     let collector = RemoteCollectorBuilder::new()
         .with_hosts(hosts.clone())
+        .with_descriptor_limit(descriptor_limit)
         .build();
+    for warning in collector.startup_warnings() {
+        eprintln!("Warning: {warning}");
+    }
+    if collector.refused_hosts(&hosts) == hosts.len() {
+        bail!("nothing to record: no host may be contacted (see the warning above)");
+    }
 
     let mut writer =
         RotatingWriter::new(&opts.output, opts.codec, opts.max_size, opts.max_files)

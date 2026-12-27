@@ -67,7 +67,8 @@ impl AppConfig {
     /// Deadline for one remote collection tick across every host.
     pub const REMOTE_SCRAPE_BUDGET_MS: u64 = 4000;
     pub const POOL_IDLE_TIMEOUT_SECS: u64 = 60;
-    pub const POOL_MAX_IDLE_PER_HOST: usize = 200;
+    /// Each refresh makes one request per host, so one idle connection is enough.
+    pub const POOL_MAX_IDLE_PER_HOST: usize = 1;
     pub const TCP_KEEPALIVE_SECS: u64 = 30;
     pub const HTTP2_KEEPALIVE_SECS: u64 = 30;
     pub const RETRY_ATTEMPTS: u32 = 3;

@@ -1001,6 +1001,15 @@ above which the integrator switches from trapezoidal to hold-last
 integration. Default: 10.
 .SH ENVIRONMENT
 .TP
+.B ALL_SMI_AUTH_TOKEN
+Bearer token that \fBview\fR and \fBrecord \-\-source remote\fR send to every remote host. It is sent only over https:// and to loopback. Other hosts are not contacted while it is set.
+.TP
+.B ALL_SMI_ALLOW_INSECURE_AUTH
+Set to 1 or true to send the token over cleartext HTTP to non\-loopback hosts too.
+.TP
+.B HTTP_PROXY\fR, \fBHTTPS_PROXY\fR, \fBALL_PROXY\fR, \fBNO_PROXY
+Proxy for HTTP remote monitoring. It also applies to loopback addresses, and it can read the token in requests to http:// hosts.
+.TP
 .B ALL_SMI_AMD_PLUGIN
 Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
 .TP

@@ -38,11 +38,11 @@ fn parse_skips_comments_blanks_and_invalid_entries() {
 
 #[test]
 fn parse_caps_host_count_with_one_warning() {
-    let content: String = (0..MAX_HOSTFILE_HOSTS + 5)
+    let content: String = (0..MAX_REMOTE_HOSTS + 5)
         .map(|i| format!("node-{i}:9090\n"))
         .collect();
     let parsed = parse_hostfile_content(&content);
-    assert_eq!(parsed.hosts.len(), MAX_HOSTFILE_HOSTS);
+    assert_eq!(parsed.hosts.len(), MAX_REMOTE_HOSTS);
     assert_eq!(parsed.warnings.len(), 1);
 }
 
@@ -52,7 +52,24 @@ fn merge_hosts_dedups_by_identity_preserving_order() {
         &strings(&["http://a:9090", "b:9090"]),
         &strings(&["a:9090", "c:9090", "http://b:9090"]),
     );
-    assert_eq!(merged, strings(&["http://a:9090", "b:9090", "c:9090"]));
+    assert_eq!(
+        merged.hosts,
+        strings(&["http://a:9090", "b:9090", "c:9090"])
+    );
+    assert!(merged.warnings.is_empty());
+}
+
+#[test]
+fn merge_hosts_caps_the_merged_list_with_a_warning() {
+    let list = |prefix: &str, n: usize| -> Vec<String> {
+        (0..n).map(|i| format!("{prefix}{i}:9090")).collect()
+    };
+    let cli = list("cli", 600);
+    let merged = merge_hosts(&cli, &list("file", 600));
+    assert_eq!(merged.hosts.len(), MAX_REMOTE_HOSTS);
+    assert_eq!(merged.hosts[..600], cli[..]);
+    assert_eq!(merged.warnings.len(), 1);
+    assert!(merged.warnings[0].contains("1200"), "{:?}", merged.warnings);
 }
 
 #[test]

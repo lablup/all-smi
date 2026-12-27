@@ -22,6 +22,7 @@ use crate::device::{
     AppleSiliconCpuInfo, CpuInfo, CpuPlatformType, CpuTier, GpmMetrics, GpuInfo, MemoryInfo,
     MigGpuInfo, MigInstanceInfo, NvLinkRemoteDevice, NvLinkRemoteType, VgpuHostInfo, VgpuInfo,
 };
+use crate::metrics::energy::MAX_POWER_WATTS;
 use crate::storage::info::StorageInfo;
 
 use super::prometheus_labels::Labels;
@@ -144,6 +145,46 @@ impl ParsedProcessRow {
     }
 }
 
+/// What every device row of one scrape shares.
+#[derive(Clone, Copy)]
+struct RowContext<'a> {
+    /// Configured identifier of the scraped host.
+    host: &'a str,
+    /// When the scrape was parsed, as shown in a row.
+    time: &'a str,
+}
+
+/// Bound a remote sample to the physical range of its metric, so that a
+/// broken or hostile exporter cannot plant a number hundreds of digits wide.
+///
+/// The line grammar admits only digits and dots and drops infinities, so
+/// `value` is never negative or NaN here. Families with a range check of
+/// their own (DLA, CPU tiers, PEs) drop such samples instead.
+fn bounded_value(metric_name: &str, value: f64) -> f64 {
+    match metric_name {
+        "gpu_utilization"
+        | "cpu_utilization"
+        | "cpu_core_utilization"
+        | "cpu_s_core_utilization"
+        | "cpu_p_core_utilization"
+        | "cpu_e_core_utilization"
+        | "memory_utilization"
+        | "vgpu_utilization"
+        | "vgpu_memory_utilization"
+        | "mig_instance_utilization_gpu"
+        | "mig_instance_utilization_memory" => value.clamp(0.0, 100.0),
+        // 100% per core.
+        "process_cpu_percent" => value.min(100.0 * MAX_CPU_CORES as f64),
+        "gpu_power_consumption_watts"
+        | "cpu_power_consumption_watts"
+        | "gpu_power_limit_max_watts"
+        | "gpu_card_power_watts" => value.min(MAX_POWER_WATTS),
+        // Milliwatts, despite its name.
+        "ane_utilization" => value.min(MAX_POWER_WATTS * 1000.0),
+        _ => value,
+    }
+}
+
 pub struct MetricsParser;
 
 impl MetricsParser {
@@ -231,6 +272,7 @@ impl MetricsParser {
         let Some(pid) = labels.get("pid").and_then(|s| s.parse::<u32>().ok()) else {
             return;
         };
+        let value = bounded_value(metric_name, value);
         // `gpu_index` is authoritative for the Users tab, but fall back
         // to `device_id` to stay compatible with any dashboard still
         // emitting only the legacy label.
@@ -331,8 +373,10 @@ impl MetricsParser {
         metric_name: &str,
         labels: &Labels<'_>,
         value: f64,
-        host: &str,
+        ctx: RowContext<'_>,
     ) {
+        let host = ctx.host;
+        let value = bounded_value(metric_name, value);
         // NPU lines carry the same accumulator as GPU lines (both funnel into
         // `gpu_info_map`), so a row may label its device name as either `gpu`
         // or `npu` depending on the vendor exporter. Prefer `gpu` when both
@@ -368,9 +412,7 @@ impl MetricsParser {
             detail.insert("index".to_string(), gpu_index.to_string());
             let new_gpu = GpuInfo {
                 uuid: gpu_uuid.to_string(),
-                time: jiff::ZonedDateTime::now()
-                    .strftime("%Y-%m-%d %H:%M:%S")
-                    .to_string(),
+                time: ctx.time.to_string(),
                 name: gpu_name.to_string(),
                 device_type: "GPU".to_string(), // Default to GPU, can be overridden by gpu_info metric
                 host_id: host.to_string(),      // Host identifier (e.g., "10.82.128.41:9090")
@@ -712,9 +754,11 @@ impl MetricsParser {
         metric_name: &str,
         labels: &Labels<'_>,
         value: f64,
-        host: &str,
+        ctx: RowContext<'_>,
         tier_state: &mut CpuTierParseState,
     ) {
+        let host = ctx.host;
+        let value = bounded_value(metric_name, value);
         let cpu_model = crate::get_label_or_default!(labels, "cpu_model");
         // Keep the full host address including port
         let cpu_index = crate::get_label_or_default!(labels, "index", "0");
@@ -758,9 +802,7 @@ impl MetricsParser {
                 apple_silicon_info: None,
                 cpu_tiers: Vec::new(),
                 per_core_utilization: Vec::new(),
-                time: jiff::ZonedDateTime::now()
-                    .strftime("%Y-%m-%d %H:%M:%S")
-                    .to_string(),
+                time: ctx.time.to_string(),
             }
         });
 
@@ -921,8 +963,10 @@ impl MetricsParser {
         metric_name: &str,
         labels: &Labels<'_>,
         value: f64,
-        host: &str,
+        ctx: RowContext<'_>,
     ) {
+        let host = ctx.host;
+        let value = bounded_value(metric_name, value);
         // Keep the full host address including port
         let memory_index = crate::get_label_or_default!(labels, "index", "0");
         let memory_key = format!("{host}:{memory_index}");
@@ -944,9 +988,7 @@ impl MetricsParser {
                 swap_used_bytes: 0,
                 swap_free_bytes: 0,
                 utilization: 0.0,
-                time: jiff::ZonedDateTime::now()
-                    .strftime("%Y-%m-%d %H:%M:%S")
-                    .to_string(),
+                time: ctx.time.to_string(),
             });
 
         crate::update_metric_field!(metric_name, value, memory_info, {
@@ -1323,6 +1365,7 @@ impl VgpuParseState {
     }
 
     fn process(&mut self, metric_name: &str, labels: &Labels<'_>, value: f64, host: &str) {
+        let value = bounded_value(metric_name, value);
         let gpu_uuid = labels
             .get("gpu_uuid")
             .map(str::to_string)
@@ -1492,6 +1535,7 @@ impl MigParseState {
     }
 
     fn process(&mut self, metric_name: &str, labels: &Labels<'_>, value: f64, host: &str) {
+        let value = bounded_value(metric_name, value);
         let gpu_uuid = labels
             .get("gpu_uuid")
             .map(str::to_string)
@@ -3832,5 +3876,61 @@ all_smi_cpu_tier_core_count{cpu_model=\"ARM\", instance=\"node\", hostname=\"nod
                 .collect::<Vec<_>>(),
             vec![Some(0), Some(1), Some(2)]
         );
+    }
+
+    /// Issue #576: a reading outside its physical range must not reach the
+    /// TUI, where it would be hundreds of characters wide.
+    #[test]
+    fn oversized_percentages_and_watts_are_clamped() {
+        use crate::device::readers::detail_keys::CARD_POWER_WATTS_DETAIL_KEY;
+
+        let gpu = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0""#;
+        let vgpu = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0",vgpu_id="0",vgpu_uuid="V""#;
+        let mig = r#"gpu="G",instance="n",gpu_uuid="U",gpu_index="0",mig_instance="0""#;
+        let cpu = r#"cpu_model="Apple M9",instance="n",index="0""#;
+        let mut text = String::new();
+        for (metric, labels, value) in [
+            ("gpu_utilization", gpu, "1000"),
+            ("gpu_power_consumption_watts", gpu, "1000000000"),
+            ("gpu_power_limit_max_watts", gpu, "1000000000"),
+            ("gpu_card_power_watts", gpu, "1000000000"),
+            ("ane_utilization", gpu, "1000000000000"),
+            ("cpu_utilization", cpu, "1000"),
+            ("cpu_p_core_utilization", cpu, "1000"),
+            ("cpu_power_consumption_watts", cpu, "1000000000"),
+            ("memory_utilization", r#"instance="n",index="0""#, "1000"),
+            ("vgpu_utilization", vgpu, "1000"),
+            ("vgpu_memory_utilization", vgpu, "1000"),
+            ("mig_instance_utilization_gpu", mig, "1000"),
+            ("mig_instance_utilization_memory", mig, "1000"),
+            ("process_cpu_percent", r#"pid="7",gpu_index="0""#, "9999999"),
+        ] {
+            text.push_str(&format!("all_smi_{metric}{{{labels}}} {value}\n"));
+        }
+        text.push_str(&format!(
+            "all_smi_cpu_core_utilization{{{cpu},core_id=\"0\",core_type=\"P\"}} 1000\n"
+        ));
+
+        let parsed = create_test_parser().parse_metrics(&text, "h:9090", &create_test_regex());
+        let gpu = &parsed.gpu_info[0];
+        assert_eq!(gpu.utilization, 100.0);
+        assert_eq!(gpu.power_consumption, MAX_POWER_WATTS);
+        assert_eq!(gpu.detail["power_limit_max"], "100000");
+        assert_eq!(gpu.detail[CARD_POWER_WATTS_DETAIL_KEY], "100000.00");
+        assert_eq!(gpu.ane_utilization, MAX_POWER_WATTS * 1000.0);
+        let cpu = &parsed.cpu_info[0];
+        assert_eq!(cpu.utilization, 100.0);
+        assert_eq!(cpu.power_consumption, Some(MAX_POWER_WATTS));
+        assert_eq!(cpu.per_core_utilization[0].utilization, 100.0);
+        let apple = cpu.apple_silicon_info.as_ref().unwrap();
+        assert_eq!(apple.p_core_utilization, 100.0);
+        assert_eq!(parsed.memory_info[0].utilization, 100.0);
+        let vgpu = &parsed.vgpu_info[0].vgpus[0];
+        assert_eq!(vgpu.gpu_utilization, Some(100));
+        assert_eq!(vgpu.memory_utilization, Some(100));
+        let mig = &parsed.mig_info[0].instances[0];
+        assert_eq!(mig.utilization_gpu, Some(100));
+        assert_eq!(mig.utilization_memory, Some(100));
+        assert_eq!(parsed.process_info[0].cpu_pct_tenths, 1_024_000);
     }
 }
