@@ -37,6 +37,7 @@
 //!   attacker on a shared host could pre-plant a symlink at. Honour
 //!   the same threat model here: skip with a stderr warning rather
 //!   than blindly rename through the link.
+//! * Never move the WAL away from a running all-smi that holds its lock.
 
 use std::path::Path;
 
@@ -90,6 +91,10 @@ fn migrate_legacy_cache_root(old_root: &Path, new_root: &Path) {
     // existed) or each `try_move` reports its own error.
     let _ = std::fs::create_dir_all(new_root);
     for name in MIGRATION_TARGETS {
+        if *name == WAL_FILE {
+            move_wal(&old_root.join(name), &new_root.join(name));
+            continue;
+        }
         try_move(&old_root.join(name), &new_root.join(name));
     }
     // Deliberately do NOT remove the (possibly-empty) old_root —
@@ -99,7 +104,34 @@ fn migrate_legacy_cache_root(old_root: &Path, new_root: &Path) {
 /// Per-platform entries we attempt to migrate. The user-CSV files
 /// (`users-<timestamp>.csv`) are excluded by design — see the module
 /// docs.
-const MIGRATION_TARGETS: &[&str] = &["records", "energy-wal.bin"];
+const MIGRATION_TARGETS: &[&str] = &["records", WAL_FILE];
+
+const WAL_FILE: &str = "energy-wal.bin";
+
+/// [`try_move`] for the energy WAL, unless a running all-smi is writing it.
+/// That one would go on writing the moved file without holding the lock for
+/// its new path.
+fn move_wal(src: &Path, dst: &Path) {
+    #[cfg(feature = "cli")]
+    let _lock = {
+        use crate::metrics::energy_wal::{WalLockOutcome, acquire_wal_lock};
+        // Locking creates a file, so only do it when there is work.
+        if src.symlink_metadata().is_err() || dst.symlink_metadata().is_ok() {
+            return;
+        }
+        match acquire_wal_lock(src) {
+            WalLockOutcome::HeldByOther => {
+                eprintln!(
+                    "all-smi: not migrating {}, because a running all-smi uses it",
+                    src.display()
+                );
+                return;
+            }
+            outcome => outcome,
+        }
+    };
+    try_move(src, dst);
+}
 
 /// Rename `src` to `dst` with the safety invariants described in the
 /// module docs. Public-but-`pub(crate)` so the unit tests in this file
@@ -188,6 +220,35 @@ mod tests {
         try_move(&src, &dst);
         assert!(dst.exists(), "destination must be created");
         assert!(!src.exists(), "source must be moved");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"payload");
+    }
+
+    #[cfg(all(unix, feature = "cli"))]
+    #[test]
+    fn a_wal_in_use_is_not_migrated() {
+        use crate::metrics::energy_wal::{WalLockOutcome, acquire_wal_lock};
+        let root = tempdir();
+        let (old, new) = (root.path().join("old"), root.path().join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        let (src, dst) = (old.join(WAL_FILE), new.join(WAL_FILE));
+        std::fs::write(&src, b"payload").unwrap();
+
+        let lock = acquire_wal_lock(&src);
+        assert!(matches!(lock, WalLockOutcome::Held(_)));
+        migrate_legacy_cache_root(&old, &new);
+        assert!(src.exists() && !dst.exists());
+
+        drop(lock);
+        // A process that another test is spawning can hold a copy of the
+        // descriptor for a moment.
+        for _ in 0..1000 {
+            migrate_legacy_cache_root(&old, &new);
+            if dst.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!src.exists());
         assert_eq!(std::fs::read(&dst).unwrap(), b"payload");
     }
 

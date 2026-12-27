@@ -17,7 +17,7 @@ use crate::common::config_file::DisplaySettings;
 use crate::device::{
     ChassisInfo, CpuInfo, GpuInfo, MemoryInfo, MigGpuInfo, ProcessInfo, VgpuHostInfo,
 };
-use crate::metrics::energy::EnergyAccountant;
+use crate::metrics::energy::{EnergyAccountant, MAX_DEVICES};
 use crate::metrics::energy_wal::WalReplayIndex;
 use crate::network::metrics_parser::ParsedProcessRow;
 use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
@@ -420,6 +420,10 @@ pub struct AppState {
     /// seeds the integrator's lifetime counter so Prometheus stays
     /// monotonic across restarts.
     pub energy_wal_replay: WalReplayIndex,
+    /// A flush task writes the energy totals to the WAL (api mode only).
+    /// It then also evicts idle devices, because it can keep their totals.
+    /// Otherwise the collectors evict them.
+    pub energy_wal_persisting: bool,
     /// The Prometheus exposition served by `/metrics` in api mode,
     /// rendered once per collection tick by the collection loop instead of
     /// once per scrape (issue #503). Starts as the not-ready render
@@ -563,6 +567,7 @@ impl AppState {
             energy,
             energy_config,
             energy_wal_replay: WalReplayIndex::default(),
+            energy_wal_persisting: false,
             metrics_body: axum::body::Bytes::new(),
             display_config: DisplaySettings {
                 color_scheme: "default".to_string(),
@@ -608,6 +613,36 @@ impl AppState {
     /// the Users-tab aggregation) are invalidated.
     pub fn mark_data_changed(&mut self) {
         self.data_version = self.data_version.wrapping_add(1);
+    }
+
+    /// For the collectors to call after they fed a cycle's power samples.
+    ///
+    /// Tells the operator when devices are refused, and evicts idle ones.
+    /// Without a flush task there is no WAL to keep the totals in, so they go
+    /// with the devices. With one, the flush task evicts.
+    pub(crate) fn finish_energy_cycle(&mut self, now: Instant) {
+        if self.energy.integrator_mut().take_cap_notice() {
+            let _ = self.notifications.warning(format!(
+                "Energy: {MAX_DEVICES} devices tracked, the maximum. New ones are not counted \
+                 until idle ones are dropped"
+            ));
+        }
+        if !self.energy_wal_persisting {
+            self.energy
+                .integrator_mut()
+                .evict_idle(now, false, |_, _| true);
+        }
+    }
+
+    /// Just enough devices for an eviction, last seen an hour ago.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fill_energy_with_idle_devices(&mut self) {
+        use crate::metrics::energy::{EVICT_PRESSURE, EnergyKey, IDLE_EVICT_AFTER};
+        let then = Instant::now() - IDLE_EVICT_AFTER;
+        for i in 0..EVICT_PRESSURE {
+            let key = EnergyKey::gpu("host", format!("uuid-{i}"));
+            self.energy.integrator_mut().record_sample(key, then, 100.0);
+        }
     }
 
     /// Increment *both* version counters: the UI dirtiness counter so
