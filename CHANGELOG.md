@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+- **Breaking:** `all-smi api --processes` now exports only processes that use an accelerator. On NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs it used to export every process on the host. Set `--process-scope all`, `[api] process_scope = "all"`, or `ALL_SMI_API_PROCESS_SCOPE=all` to restore that. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host needs `all` to export any (#566).
+- Added `--process-command full|argv0|omit` (`process_command`, `ALL_SMI_API_PROCESS_COMMAND`) to limit the command lines in `/metrics`, `/snapshot`, and `/events`. An unknown value for this or for the scope stops all-smi with an error (#566).
+- Fixed `/snapshot?include=process` returning processes from a server started without `--processes` when no recent frame existed (#566).
+- Fixed container, pod, namespace, and hypervisor names with a quote, backslash, or line break making `/metrics` unparseable (#566).
+- `all-smi doctor` now removes the alert webhook URL and credentials in URLs from its reports and bundles, also with `--include-identifiers`, and the invoking user's name under `sudo`. `--bundle` always writes a new file with mode 0600, replaces a symlink instead of failing on it, and refuses a directory, device, or pipe (#566).
+- Remote recordings store `host:port` in their header instead of the full target URL, which could contain credentials (#566).
+- Library: `api::FrameBus::new` and `run_collection_loop` take a `ProcessPolicy`, `ConfigError` has a new `Env` variant, `RedactOptions` has a new `extra_usernames` field, and `GpuReader` has a new method with a default (#566).
+- Fixed vendor tools being killed at the timeout, with their output lost, when they print more than a pipe buffer (64 KiB on Linux). This left readers such as `rbln-stat`, `furiosa-smi`, `nvidia-smi`, and `lspci` empty on hosts with many devices (#560).
+- Fixed background processes of a timed-out tool being left running on Linux and macOS (#560).
+- Vendor tools now run from an absolute path, with the usual install directories searched before `PATH`. A copy elsewhere on `PATH` is used only when those directories have none, and a `PATH` entry that is relative, contains `..`, or contains shell characters such as parentheses is ignored (#560).
+- `all-smi doctor` now checks the same `nvidia-smi`, `hl-smi`, and `rbln-stat` binaries that the readers run (#560).
+- A vendor tool that hangs in the driver no longer blocks collection. After 8 runs of a command that have not ended, it is not started again until some of them do (#560).
+- Removed the HTTP request to the cloud metadata address at startup. EC2 is now recognised from the DMI vendor strings, and `AWS_METADATA_CHECK_ENABLED` has no effect (#560).
+- EC2 and Google Cloud instances on which `systemd-detect-virt` answers `amazon` or `google` are now labelled `AWS EC2` and `Google Cloud`. This also changes the labels of the `all_smi_virtualization_info` metric (#560).
 - Fixed `view --ssh` ignoring hashed `known_hosts` entries. `--ssh-strict-host-key accept-new` now rejects a changed key for a host known through a hashed entry, and the default `yes` accepts the key saved there (#561).
 - `view --ssh` now rejects keys on `@revoked` lines in `known_hosts`, under `yes` and `accept-new` (#561).
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
@@ -21,6 +35,11 @@
 - Host and device names, the Users tab, vGPU and MIG rows, and the connection-lost box also stay aligned with double-width characters, and the help popup keeps its right border at every width (#570).
 - The whole TIME+ header is now clickable, and an invalid regex in the filter bar shows a one-line reason instead of shifting the screen (#570).
 - TUI totals no longer overflow for extreme values from a remote host or a recording (#570).
+- Fixed devices getting no energy accounting for the rest of the run once 10,000 had been seen. Devices idle for an hour are now dropped when 5,000 or more are tracked, API mode keeps their totals in the WAL, and reaching the limit is reported (#568).
+- Fixed a recorded energy total being lost on restart when the device limit was reached before its device appeared (#568).
+- Pinned the hash that identifies devices in the energy WAL, so a future Rust release cannot orphan the recorded totals. Existing files stay valid in both directions (#568).
+- On Unix, a second `all-smi api` on the same energy WAL no longer writes to it. It waits up to 6 seconds for the first one to shut down, then logs a warning and starts from the recorded totals (#568).
+- Moving the energy WAL from `~/.cache` to a newly configured cache directory is skipped while a running all-smi on Unix uses the file (#568).
 
 ## v0.31.3 (2026/12/27)
 

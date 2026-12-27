@@ -14,10 +14,10 @@
 
 use crate::device::GpuReader;
 use crate::device::common::constants::FURIOSA_HBM3_MEMORY_BYTES;
-use crate::device::common::execute_command_default;
 use crate::device::common::parsers::{
     parse_device_id, parse_frequency_mhz, parse_memory_mb_to_bytes, parse_power, parse_temperature,
 };
+use crate::device::common::tool_path::FURIOSA_SMI;
 use crate::device::readers::common_cache::{
     COALESCE_WINDOW, CoalescedSlot, DetailBuilder, DeviceStaticInfo,
 };
@@ -569,7 +569,7 @@ static FURIOSA_JSON_FLAG: OnceLock<&str> = OnceLock::new();
 fn furiosa_smi_json(subcommand: &str) -> Option<String> {
     // Fast path: flag already detected, just run the command.
     if let Some(flag) = FURIOSA_JSON_FLAG.get() {
-        let output = execute_command_default("furiosa-smi", &[subcommand, flag, "json"]).ok()?;
+        let output = FURIOSA_SMI.execute(&[subcommand, flag, "json"]).ok()?;
         return if output.status == 0 && !output.stdout.is_empty() {
             Some(output.stdout)
         } else {
@@ -579,7 +579,7 @@ fn furiosa_smi_json(subcommand: &str) -> Option<String> {
 
     // Slow path (first call only): probe with --format first (RNGD), then --output (Warboy).
     // Reuse the successful probe result directly instead of discarding it.
-    if let Ok(output) = execute_command_default("furiosa-smi", &[subcommand, "--format", "json"])
+    if let Ok(output) = FURIOSA_SMI.execute(&[subcommand, "--format", "json"])
         && output.status == 0
         && !output.stdout.is_empty()
     {
@@ -589,7 +589,9 @@ fn furiosa_smi_json(subcommand: &str) -> Option<String> {
 
     // Fall back to --output (Warboy)
     let _ = FURIOSA_JSON_FLAG.set("--output");
-    let output = execute_command_default("furiosa-smi", &[subcommand, "--output", "json"]).ok()?;
+    let output = FURIOSA_SMI
+        .execute(&[subcommand, "--output", "json"])
+        .ok()?;
     if output.status == 0 && !output.stdout.is_empty() {
         Some(output.stdout)
     } else {

@@ -24,6 +24,7 @@ use all_smi::cli::DoctorArgs;
 use all_smi::doctor::{
     CheckOutcome, DoctorOptions, Summary, checks as doctor_checks, passes_filter, run,
 };
+use all_smi::utils::command::new_command;
 
 fn empty_doctor_args() -> DoctorArgs {
     DoctorArgs {
@@ -171,6 +172,7 @@ fn redaction_scrubs_default_targets() {
     let opts = RedactOptions {
         hostname: Some("myserver".to_string()),
         username: Some("alice".to_string()),
+        extra_usernames: Vec::new(),
         scrub_kernel_pointers: true,
         enabled: true,
     };
@@ -226,4 +228,87 @@ fn outcome_serde_shape_is_stable() {
     assert_eq!(j["duration_ms"], 42);
     // `fix` omitted when None so consumers don't have to handle null.
     assert!(j.get("fix").is_none());
+}
+
+/// A `--remote-check` target with userinfo, end to end through the binary:
+/// the credentials appear in no report and in no bundle entry (issue #566).
+#[test]
+fn remote_check_credentials_never_reach_the_output() {
+    use std::io::Read;
+
+    // A port that was just free, so the connection is refused.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("free port")
+        .port();
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    for (run, extra) in [&["--json"][..], &["--include-identifiers"][..], &[][..]]
+        .into_iter()
+        .enumerate()
+    {
+        for (kind, scheme) in ["http://", ""].into_iter().enumerate() {
+            let bundle = dir.path().join(format!("bundle-{run}-{kind}.tar.gz"));
+            let output = new_command(env!("CARGO_BIN_EXE_all-smi"))
+                .args(["doctor", "--only", "network,env"])
+                .args(extra)
+                .arg("--bundle")
+                .arg(&bundle)
+                .arg("--remote-check")
+                .arg(format!("{scheme}exampleuser:examplepass@127.0.0.1:{port}"))
+                .env(
+                    "ALL_SMI_ALERTS_WEBHOOK_URL",
+                    "https://hooks.example/examplepass",
+                )
+                .env(
+                    "ALL_SMI_VIEW_HOSTS",
+                    "http://exampleuser:examplepass@node:9090",
+                )
+                .output()
+                .expect("run all-smi doctor");
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(stdout.contains("***@"), "{stdout}");
+
+            let file = std::fs::File::open(&bundle).expect("bundle");
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+            let mut texts = vec![("stdout".to_string(), stdout)];
+            for entry in archive.entries().expect("entries") {
+                let mut entry = entry.expect("entry");
+                let name = entry.path().expect("path").display().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).expect("read entry");
+                texts.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+            assert!(texts.iter().any(|(name, _)| name.ends_with("env.txt")));
+            for (name, text) in &texts {
+                assert!(!text.contains("exampleuser"), "{name}: {text}");
+                assert!(!text.contains("examplepass"), "{name}: {text}");
+            }
+        }
+    }
+}
+
+/// A variable that is not UTF-8 breaks neither the environment checks nor the
+/// bundle.
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_variable_does_not_break_the_report() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bundle = dir.path().join("bundle.tar.gz");
+    let output = new_command(env!("CARGO_BIN_EXE_all-smi"))
+        .args(["doctor", "--only", "env", "--bundle"])
+        .arg(&bundle)
+        .env(
+            "BACKENDAI_EXAMPLE",
+            std::ffi::OsStr::from_bytes(b"examplevalue\xff"),
+        )
+        .output()
+        .expect("run all-smi doctor");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(!stdout.contains("panicked"), "{stdout}");
+    assert!(!stdout.contains("examplevalue"), "{stdout}");
+    assert!(bundle.is_file());
 }

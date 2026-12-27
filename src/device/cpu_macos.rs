@@ -19,13 +19,14 @@ use crate::device::macos_native::get_native_metrics_manager;
 use crate::device::macos_native::smc::SmcConnection;
 
 use crate::device::apple_core_layout::{CoreLayout, gpu_core_count_from_ioreg};
+use crate::device::common::command_executor::{CommandOptions, execute_command};
+use crate::device::common::constants::macos_tools;
 use crate::device::cpu_macos_intel::IntelCpuHardware;
 use crate::device::{
     AppleSiliconCpuInfo, CoreType, CoreUtilization, CpuInfo, CpuPlatformType, CpuReader,
     CpuSocketInfo,
 };
 use crate::utils::cached_probe::CachedProbe;
-use crate::utils::command::new_command;
 use crate::utils::system::get_hostname;
 use std::ffi::CString;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -35,9 +36,13 @@ use sysinfo::System;
 /// (cpu_model, core_layout, gpu_core_count)
 type AppleSiliconHwInfo = (String, CoreLayout, u32);
 
-/// How long a failed Apple Silicon hardware probe waits before it spawns
-/// `sysctl`/`ioreg` again (issue #501).
+/// How long a failed Apple Silicon hardware probe waits before it runs again
+/// (issue #501).
 const HARDWARE_PROBE_RETRY: Duration = Duration::from_secs(60);
+
+/// `ioreg` normally answers in about 50 ms. The probe runs under a lock, so a
+/// stuck one must not hold it for long.
+const IOREG_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Read an integer sysctl by name without spawning `sysctl`.
 ///
@@ -69,6 +74,46 @@ fn sysctl_u64(name: &str) -> Option<u64> {
         4 => Some(value & u64::from(u32::MAX)),
         _ => None,
     }
+}
+
+/// Read a string sysctl by name without spawning `sysctl`, trimmed.
+/// Returns `None` for a missing key and for an empty value.
+fn sysctl_string(name: &str) -> Option<String> {
+    let name = CString::new(name).ok()?;
+    let mut size: libc::size_t = 0;
+    // SAFETY: `name` is NUL-terminated. A null output buffer asks the kernel
+    // to store the value's length in `size`; no new value is set.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || size == 0 {
+        return None;
+    }
+    let mut value = vec![0u8; size];
+    // SAFETY: `name` is NUL-terminated; `value` is writable for `size` bytes,
+    // and the kernel updates `size` to the bytes written; no new value is set.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    value.truncate(size);
+    let text = value.split(|byte| *byte == 0).next()?;
+    let text = String::from_utf8_lossy(text).trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 pub struct MacOsCpuReader {
@@ -156,7 +201,7 @@ impl MacOsCpuReader {
         instance: String,
         time: String,
     ) -> Result<CpuInfo, Box<dyn std::error::Error>> {
-        // sysctl/ioreg run once on success, and at most once per
+        // The probe runs once on success, and at most once per
         // HARDWARE_PROBE_RETRY while the probe keeps failing (issue #501).
         let (cpu_model, core_layout, gpu_core_count) = self
             .hardware_probe
@@ -495,29 +540,17 @@ impl MacOsCpuReader {
         hardware
     }
 
-    /// Fast method to get Apple Silicon hardware info using sysctl and ioreg
-    /// This is ~50x faster than system_profiler (~10ms vs ~500ms)
+    /// Get Apple Silicon hardware info from in-process sysctl reads and one
+    /// `ioreg` run, much faster than `system_profiler` (~500ms).
     /// Returns (cpu_model, core_layout, gpu_core_count). Caching is the
     /// caller's job (`hardware_probe`).
     fn probe_apple_silicon_hardware(
         &self,
     ) -> Result<AppleSiliconHwInfo, Box<dyn std::error::Error>> {
-        // Get CPU model using sysctl (fast: ~10ms vs system_profiler ~500ms)
-        let cpu_model = self.get_cpu_model_sysctl()?;
+        let cpu_model = sysctl_string("machdep.cpu.brand_string")
+            .ok_or("Failed to get CPU model from sysctl")?;
 
-        // Read both perflevel names and counts in one call. `sysctl` exits
-        // non-zero when a name key is absent (M1-M3 on older macOS), so only
-        // stdout is parsed and the exit status is deliberately ignored.
-        let output = new_command("sysctl")
-            .args([
-                "hw.perflevel0.name",
-                "hw.perflevel0.physicalcpu",
-                "hw.perflevel1.name",
-                "hw.perflevel1.physicalcpu",
-            ])
-            .output()?;
-
-        let core_layout = CoreLayout::from_sysctl_output(&String::from_utf8_lossy(&output.stdout));
+        let core_layout = CoreLayout::from_sysctl(sysctl_string, sysctl_u64);
 
         // Any layout that names no cores at all is unusable.
         if core_layout.total_cores() == 0 {
@@ -532,66 +565,22 @@ impl MacOsCpuReader {
         Ok((cpu_model, core_layout, gpu_core_count))
     }
 
-    /// Get CPU model from sysctl machdep.cpu.brand_string
-    /// This is significantly faster than system_profiler (~10ms vs ~500ms)
-    fn get_cpu_model_sysctl(&self) -> Result<String, Box<dyn std::error::Error>> {
-        let output = new_command("sysctl")
-            .args(["-n", "machdep.cpu.brand_string"])
-            .output()?;
-
-        let cpu_brand = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-        // Extract chip name from brand string
-        // e.g., "Apple M2 Pro" -> "Apple M2 Pro"
-        if cpu_brand.starts_with("Apple M") {
-            Ok(cpu_brand)
-        } else if cpu_brand.is_empty() {
-            Err("Failed to get CPU model from sysctl".into())
-        } else {
-            // For other cases, return as-is
-            Ok(cpu_brand)
-        }
-    }
-
     /// GPU core count from ioreg (faster than system_profiler), estimated
     /// from `cpu_model` when ioreg publishes no `gpu-core-count`; 0 when
     /// neither knows.
     fn get_gpu_core_count_ioreg(&self, cpu_model: &str) -> u32 {
-        let output = new_command("ioreg")
-            .args(["-rc", "AGXAccelerator", "-d1"])
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default();
+        let options = CommandOptions {
+            timeout: Some(IOREG_TIMEOUT),
+            check_status: false,
+        };
+        let output = execute_command(
+            macos_tools::IOREG,
+            &["-rc", "AGXAccelerator", "-d1"],
+            &options,
+        )
+        .map(|output| output.stdout)
+        .unwrap_or_default();
         gpu_core_count_from_ioreg(&output, cpu_model).unwrap_or(0)
-    }
-
-    #[allow(dead_code)] // Kept as fallback, but get_gpu_core_count_ioreg() is preferred
-    fn get_gpu_core_count(&self) -> Result<u32, Box<dyn std::error::Error>> {
-        let output = new_command("system_profiler")
-            .arg("SPDisplaysDataType")
-            .arg("-json")
-            .output()?;
-
-        let output_str = String::from_utf8_lossy(&output.stdout);
-
-        // Parse JSON to find GPU core count
-        // Look for "sppci_cores" field in the JSON output
-        for line in output_str.lines() {
-            if line.contains("sppci_cores") {
-                // Extract the value between quotes after the colon
-                if let Some(value_part) = line.split(':').nth(1)
-                    && let Some(start_quote) = value_part.find('"')
-                    && let Some(end_quote) = value_part[start_quote + 1..].find('"')
-                {
-                    let core_str = &value_part[start_quote + 1..start_quote + 1 + end_quote];
-                    if let Ok(count) = core_str.parse::<u32>() {
-                        return Ok(count);
-                    }
-                }
-            }
-        }
-
-        Err("Failed to parse GPU core count".into())
     }
 
     /// L2 cache size in MB for the perflevel behind `tier`, read once.
@@ -632,36 +621,6 @@ impl MacOsCpuReader {
 
         // Single refresh per collection cycle
         self.system.write().unwrap().refresh_cpu_usage();
-    }
-
-    #[allow(dead_code)] // Kept as fallback method when sysinfo is unavailable
-    fn get_cpu_utilization_iostat(&self) -> Result<f64, Box<dyn std::error::Error>> {
-        // Fallback method using iostat (kept for compatibility)
-        let output = new_command("iostat").args(["-c", "1"]).output()?;
-
-        let iostat_output = String::from_utf8_lossy(&output.stdout);
-
-        // Parse CPU utilization from iostat output
-        for line in iostat_output.lines() {
-            if line.contains("avg-cpu") {
-                continue;
-            }
-            if line
-                .trim()
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_digit())
-            {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                if fields.len() >= 6 {
-                    // iostat format: %user %nice %system %iowait %steal %idle
-                    let idle = fields[5].parse::<f64>().unwrap_or(0.0);
-                    return Ok(100.0 - idle);
-                }
-            }
-        }
-
-        Ok(0.0)
     }
 
     /// Estimate per-cluster utilization from cluster residency when sysinfo
@@ -902,6 +861,19 @@ mod tests {
         if let Some(bytes) = sysctl_u64("hw.perflevel0.l2cachesize") {
             assert!(bytes > 0);
         }
+    }
+
+    #[test]
+    fn sysctl_string_reads_text_without_the_terminator() {
+        let model = sysctl_string("machdep.cpu.brand_string").expect("brand string");
+        assert!(!model.contains('\0'));
+        assert_eq!(model, model.trim());
+    }
+
+    #[test]
+    fn sysctl_string_missing_key_is_none() {
+        assert_eq!(sysctl_string("hw.perflevel9.no_such_key"), None);
+        assert_eq!(sysctl_string("bad\0name"), None);
     }
 
     #[test]

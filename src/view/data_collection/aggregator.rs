@@ -73,6 +73,9 @@ impl DataAggregator {
             if let Some(watts) = gpu.power_consumption_reading() {
                 let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
                 samples.push((key, Some(watts)));
+            } else {
+                let key = EnergyKey::gpu(gpu.hostname.clone(), gpu.uuid.clone());
+                state.energy.integrator_mut().note_seen(&key, now);
             }
         }
 
@@ -112,6 +115,7 @@ impl DataAggregator {
             }
             integrator.record_sample(key, now, watts);
         }
+        state.finish_energy_cycle(now);
     }
 
     fn update_cpu_history(&self, state: &mut AppState) {
@@ -424,6 +428,16 @@ mod tests {
         assert_eq!(integrator.session_joules(&EnergyKey::chassis("")), 0.0);
         assert!(integrator.session_joules(&gpu) > 0.0);
         assert!(integrator.has_samples(&EnergyKey::cpu("")));
+    }
+
+    /// Unix only: on Windows an `Instant` an hour ago may not exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_cycle_evicts_devices_that_have_been_idle() {
+        let mut state = AppState::new();
+        state.fill_energy_with_idle_devices();
+        DataAggregator::new().update_energy_counters(&mut state);
+        assert_eq!(state.energy.integrator().iter_stats().count(), 0);
     }
 
     #[test]

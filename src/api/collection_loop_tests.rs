@@ -23,15 +23,19 @@ use std::time::{Duration, Instant};
 use axum::extract::State;
 use tokio::sync::RwLock;
 
-use super::{Collected, integrate_power_samples, publish_tick, run_loop_with};
+use super::{Collected, CollectionReaders, integrate_power_samples, publish_tick, run_loop_with};
 use crate::api::FrameBus;
 use crate::api::handlers::{SharedState, metrics_handler};
 use crate::api::metrics::render::{
     MetricsRenderInputs, RENDER_COUNT, render_prometheus_exposition,
 };
 use crate::app_state::AppState;
-use crate::device::{ChassisInfo, CpuInfo, MemoryInfo};
+use crate::device::process_list::{CommandPolicy, ProcessPolicy, ProcessScope};
+use crate::device::{
+    ChassisInfo, ChassisReader, CpuInfo, GpuInfo, GpuReader, MemoryInfo, ProcessInfo,
+};
 use crate::metrics::energy::{EnergyAccountant, EnergyKey};
+use crate::storage::disk_cache::DiskCache;
 
 fn memory() -> MemoryInfo {
     MemoryInfo {
@@ -86,7 +90,7 @@ async fn tick_period_does_not_include_the_collection_time() {
     const INTERVAL: Duration = Duration::from_millis(400);
     const COLLECT: Duration = Duration::from_millis(200);
 
-    let bus = FrameBus::new(INTERVAL);
+    let bus = FrameBus::new(INTERVAL, ProcessPolicy::default());
     let mut rx = bus.subscribe();
     let task = tokio::spawn(run_loop_with(
         shared_state(),
@@ -127,7 +131,7 @@ async fn tick_period_does_not_include_the_collection_time() {
 /// timer could not fire until the collect returned.
 #[tokio::test(flavor = "current_thread")]
 async fn a_blocking_collect_leaves_the_async_worker_free() {
-    let bus = FrameBus::new(Duration::from_secs(60));
+    let bus = FrameBus::new(Duration::from_secs(60), ProcessPolicy::default());
     let mut rx = bus.subscribe();
     let started = Instant::now();
     let task = tokio::spawn(run_loop_with(
@@ -167,7 +171,7 @@ async fn a_blocking_collect_leaves_the_async_worker_free() {
 /// tick publishes.
 #[tokio::test]
 async fn a_panicking_reader_does_not_end_the_loop() {
-    let bus = FrameBus::new(Duration::from_millis(20));
+    let bus = FrameBus::new(Duration::from_millis(20), ProcessPolicy::default());
     let mut rx = bus.subscribe();
     let state = shared_state();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -202,7 +206,7 @@ async fn a_panicking_reader_does_not_end_the_loop() {
 #[tokio::test(flavor = "current_thread")]
 async fn metrics_body_is_rendered_once_per_tick_not_per_scrape() {
     let state = shared_state();
-    let bus = FrameBus::new(Duration::from_secs(3));
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
 
     let before = body_of(&state).await;
     let before = std::str::from_utf8(&before).expect("utf-8");
@@ -286,4 +290,188 @@ fn unread_power_does_not_advance_the_energy_counters() {
         assert!(integrator.has_samples(&key));
         assert_eq!(integrator.lifetime_joules(&key), 0.0, "{key:?}");
     }
+}
+
+struct NoChassis;
+
+impl ChassisReader for NoChassis {
+    fn get_chassis_info(&self) -> Option<ChassisInfo> {
+        None
+    }
+}
+
+/// Reports one GPU process and lists no system processes.
+struct OneProcess;
+
+impl GpuReader for OneProcess {
+    fn get_gpu_info(&self) -> Vec<GpuInfo> {
+        Vec::new()
+    }
+
+    fn get_process_info(&self) -> Vec<ProcessInfo> {
+        vec![ProcessInfo {
+            device_id: 0,
+            device_uuid: "GPU-A".to_string(),
+            pid: 100,
+            process_name: "python".to_string(),
+            used_memory: 1024,
+            cpu_percent: 1.0,
+            memory_percent: 1.0,
+            memory_rss: 0,
+            memory_vms: 0,
+            user: "alice".to_string(),
+            state: "R".to_string(),
+            start_time: "0".to_string(),
+            cpu_time: 0,
+            command: "python train.py".to_string(),
+            ppid: 1,
+            threads: 1,
+            uses_gpu: true,
+            priority: 20,
+            nice_value: 0,
+            gpu_utilization: 0.0,
+        }]
+    }
+}
+
+/// Reports this process as its only GPU process and lists system processes.
+struct OwnProcess;
+
+impl GpuReader for OwnProcess {
+    fn get_gpu_info(&self) -> Vec<GpuInfo> {
+        Vec::new()
+    }
+
+    fn get_process_info(&self) -> Vec<ProcessInfo> {
+        let mut rows = OneProcess.get_process_info();
+        rows[0].pid = std::process::id();
+        rows
+    }
+
+    fn includes_system_processes(&self) -> bool {
+        true
+    }
+}
+
+/// The scope the server runs with decides which rows the loop collects
+/// (issue #566).
+#[test]
+fn the_loop_collects_the_configured_process_scope() {
+    for (scope, others_expected) in [(ProcessScope::Gpu, false), (ProcessScope::All, true)] {
+        let readers = CollectionReaders {
+            gpu_readers: vec![Box::new(OwnProcess)],
+            cpu_readers: Vec::new(),
+            memory_readers: Vec::new(),
+            chassis_reader: Box::new(NoChassis),
+            disks: std::sync::Mutex::new(DiskCache::new()),
+            hostname: "node-1".to_string(),
+            process_policy: ProcessPolicy {
+                enabled: true,
+                scope,
+                command: CommandPolicy::Full,
+            },
+        };
+        let rows = readers.collect().processes;
+        assert!(
+            rows.iter()
+                .any(|row| row.pid == std::process::id() && row.uses_gpu),
+            "{scope}"
+        );
+        assert_eq!(
+            rows.iter().any(|row| !row.uses_gpu),
+            others_expected,
+            "{scope}"
+        );
+    }
+}
+
+/// The command policy reaches `/metrics` and the published frame alike, and
+/// leaves the label set the remote parser reads as it is (issue #566).
+#[tokio::test]
+async fn the_command_policy_applies_to_metrics_and_frames_alike() {
+    for (command, expected) in [
+        (CommandPolicy::Full, "python train.py"),
+        (CommandPolicy::Argv0, "python"),
+        (CommandPolicy::Omit, ""),
+    ] {
+        let policy = ProcessPolicy {
+            enabled: true,
+            scope: ProcessScope::Gpu,
+            command,
+        };
+        let readers = CollectionReaders {
+            gpu_readers: vec![Box::new(OneProcess)],
+            cpu_readers: Vec::new(),
+            memory_readers: Vec::new(),
+            chassis_reader: Box::new(NoChassis),
+            disks: std::sync::Mutex::new(DiskCache::new()),
+            hostname: "node-1".to_string(),
+            process_policy: policy,
+        };
+        let state = shared_state();
+        let bus = FrameBus::new(Duration::from_secs(3), policy);
+        publish_tick(&state, &bus, "node-1", policy.enabled, readers.collect()).await;
+
+        let frame = bus.latest().await.expect("a published frame");
+        let rows = frame.snapshot.processes.as_ref().expect("process rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].command, expected);
+
+        let body = body_of(&state).await;
+        let body = std::str::from_utf8(&body).expect("utf-8");
+        let labels = format!(
+            "{{pid=\"100\", name=\"python\", user=\"alice\", device_id=\"0\", \
+             gpu_index=\"0\", device_uuid=\"GPU-A\", command=\"{expected}\"}}"
+        );
+        for family in [
+            "all_smi_process_memory_used_bytes",
+            "all_smi_process_start_time_seconds",
+            "all_smi_process_cpu_percent",
+        ] {
+            assert!(
+                body.contains(&format!("{family}{labels} ")),
+                "{family}{labels} missing in:\n{body}"
+            );
+        }
+    }
+}
+
+/// The flush task evicts while it persists, because only it knows what the
+/// WAL holds. Without one, the collection loop does.
+/// Unix only: on Windows an `Instant` an hour ago may not exist.
+#[cfg(unix)]
+#[test]
+fn a_cycle_evicts_idle_devices_unless_their_totals_are_persisted() {
+    use crate::metrics::energy::EVICT_PRESSURE;
+    for (persisting, left) in [(true, EVICT_PRESSURE), (false, 0)] {
+        let mut state = AppState::new();
+        state.energy_wal_persisting = persisting;
+        state.fill_energy_with_idle_devices();
+        integrate_power_samples(&mut state, &[], &[], &[]);
+        assert_eq!(state.energy.integrator().iter_stats().count(), left);
+    }
+}
+
+/// The TUI has no log output, so the warning is also a notification.
+#[test]
+fn refused_devices_are_reported_once() {
+    use crate::metrics::energy::MAX_DEVICES;
+    let mut state = AppState::new();
+    let now = Instant::now();
+    for i in 0..MAX_DEVICES + 10 {
+        let key = EnergyKey::gpu("host", format!("uuid-{i}"));
+        state.energy.integrator_mut().record_sample(key, now, 100.0);
+    }
+    state.finish_energy_cycle(now);
+    let message = state.notifications.get_current_message().unwrap();
+    assert!(message.contains("10000 devices tracked"), "{message}");
+
+    state.notifications.clear();
+    let refused = EnergyKey::gpu("host", "uuid-refused");
+    state
+        .energy
+        .integrator_mut()
+        .record_sample(refused, now, 1.0);
+    state.finish_energy_cycle(now);
+    assert!(!state.notifications.has_notification());
 }

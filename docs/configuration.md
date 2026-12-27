@@ -65,8 +65,14 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 |-----|------|---------|---------|-------------|
 | `port` | integer | `9090` | `ALL_SMI_API_PORT` | TCP port for the Prometheus metrics endpoint. `0` disables TCP. |
 | `socket` | bool or string | `false` | `ALL_SMI_API_SOCKET` | Unix socket: `false` = disabled, `true` = platform default path, or an explicit path string. |
-| `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Include per-process GPU metrics in `/metrics` output. |
+| `processes` | bool | `false` | `ALL_SMI_API_PROCESSES` | Export the process list in `/metrics`, `/snapshot`, and `/events`. |
+| `process_scope` | string | `gpu` | `ALL_SMI_API_PROCESS_SCOPE` | Which processes to export when `processes` is on: `gpu` (processes that use an accelerator) or `all` (every process on the host, on readers that list them). See the [compatibility note](#process-export-compatibility). |
+| `process_command` | string | `full` | `ALL_SMI_API_PROCESS_COMMAND` | How much of each command line to export: `full`, `argv0` (the text up to the first whitespace), or `omit` (an empty string). |
 | `interval_secs` | integer | `3` | `ALL_SMI_API_INTERVAL_SECS` | Collection interval in seconds. |
+
+An unknown `process_scope` or `process_command` value stops all-smi with an error, in the file and in the environment, instead of falling back to a default that may export more.
+
+<a id="process-export-compatibility"></a>**Compatibility note.** Releases up to v0.31.3 had no scope setting: with `processes` on, all-smi exported every process on the host on NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs. The default is now `gpu` on every platform. If a dashboard reads series of processes that do not use an accelerator, set `process_scope = "all"`. all-smi cannot attribute processes to Tenstorrent devices, so on a Tenstorrent host `gpu` exports no processes and `all` is needed to see any. The Users tab in remote view gains only counts from processes without an accelerator.
 
 **`[alerts]`** — threshold alerting
 
@@ -145,7 +151,11 @@ These variables have no config-file key; they also apply when all-smi is used as
 
 The platform cache directory is `$XDG_CACHE_HOME` (or `~/.cache`) on Linux, `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows. Record output, the energy WAL, and users-CSV exports use this location consistently when no explicit path is configured.
 
-If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it. Give each all-smi instance its own `wal_path`: two running instances sharing one is unsupported and can corrupt records on Unix. On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence.
+If the energy WAL cannot be opened, API mode keeps counting in memory, logs a warning, and tries again every minute and at shutdown. On Windows an open first waits up to a second for another process, such as a virus scanner, to release the file. If the WAL cannot be read at startup, the lifetime counters start from zero until the next restart; the recorded totals stay in the file, which is then not compacted. Compaction is also off for the rest of the process when the file changed while all-smi could not open it, and permanently when it has the totals of more than 10,000 devices. Give each all-smi instance its own `wal_path`. On Unix, API mode locks the WAL through a `<wal_path>.lock` file next to it. An instance that finds the lock taken waits up to 6 seconds for the other one to shut down. After that it logs a warning, starts from the recorded totals, and does not persist its own energy, even after the other instance exits. If the filesystem does not support locks, all-smi logs a warning and writes anyway, and two instances sharing one file can then corrupt records.
+
+Energy is tracked for up to 10,000 devices. When more appear, API mode logs a warning and the TUI shows one. From 5,000 devices on, those not seen for an hour are dropped to make room. API mode with a WAL keeps the totals of up to 10,000 dropped devices and continues from them if they return. It drops devices only while it can write the WAL, so set `wal_enabled = false` on a read-only system. Without a WAL, and in the TUI, the total of a dropped device is lost.
+
+On Windows, choose a `wal_path` that untrusted users cannot read, because any user who can open the file can keep it open and block persistence. The Windows service accepts a `wal_path` only in an existing directory that is owned by the system or Administrators and not writable by other accounts ([details](services.md#windows-service-control-manager)).
 
 ### SSH settings
 

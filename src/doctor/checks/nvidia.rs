@@ -17,9 +17,10 @@
 
 use std::time::Duration;
 
+use crate::device::common::tool_path::NVIDIA_SMI;
 use crate::device::platform_detection::has_nvidia;
 use crate::device::readers::nvml_handle::probe_shared_nvml;
-use crate::doctor::exec::{try_exec, which};
+use crate::doctor::exec::{ExecOutput, try_exec};
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[
@@ -128,13 +129,20 @@ fn check_nvml_loadable(_ctx: &CheckCtx) -> CheckResult {
     }
 }
 
+/// Run the `nvidia-smi` the readers use; `None` when there is none.
+fn run_nvidia_smi(args: &[&str]) -> Option<ExecOutput> {
+    try_exec(
+        &NVIDIA_SMI.resolve_str()?,
+        args,
+        Duration::from_millis(2_000),
+    )
+}
+
 fn check_smi(_ctx: &CheckCtx) -> CheckResult {
-    let path = match which("nvidia-smi") {
+    let path = match NVIDIA_SMI.resolve_str() {
         Some(p) => p,
         None => {
-            return CheckResult::Skip(
-                "nvidia-smi not found on PATH (may not be a GPU host)".to_string(),
-            );
+            return CheckResult::Skip("nvidia-smi not found (may not be a GPU host)".to_string());
         }
     };
 
@@ -150,7 +158,7 @@ fn check_smi(_ctx: &CheckCtx) -> CheckResult {
         ));
     }
 
-    match try_exec("nvidia-smi", &["--version"], Duration::from_millis(2_000)) {
+    match try_exec(&path, &["--version"], Duration::from_millis(2_000)) {
         Some(out) if out.success() => {
             let first = out
                 .stdout
@@ -193,14 +201,10 @@ fn check_driver_version(_ctx: &CheckCtx) -> CheckResult {
     }
 
     // Fallback: ask nvidia-smi.
-    match try_exec(
-        "nvidia-smi",
-        &[
-            "--query-gpu=driver_version",
-            "--format=csv,noheader,nounits",
-        ],
-        Duration::from_millis(2_000),
-    ) {
+    match run_nvidia_smi(&[
+        "--query-gpu=driver_version",
+        "--format=csv,noheader,nounits",
+    ]) {
         Some(out) if out.success() => {
             let v = out.stdout.lines().next().unwrap_or("").trim();
             if v.is_empty() {
@@ -247,11 +251,7 @@ fn check_visible_env(_ctx: &CheckCtx) -> CheckResult {
 
 fn check_mig(_ctx: &CheckCtx) -> CheckResult {
     // Ask nvidia-smi directly so we don't need NVML's MIG support paths.
-    match try_exec(
-        "nvidia-smi",
-        &["--query-gpu=mig.mode.current", "--format=csv,noheader"],
-        Duration::from_millis(2_000),
-    ) {
+    match run_nvidia_smi(&["--query-gpu=mig.mode.current", "--format=csv,noheader"]) {
         Some(out) if out.success() => {
             let modes: Vec<&str> = out.stdout.lines().map(|l| l.trim()).collect();
             if modes.is_empty() {

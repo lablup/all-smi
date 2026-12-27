@@ -16,7 +16,8 @@
 
 use std::time::Duration;
 
-use crate::doctor::exec::{try_exec, which};
+use crate::device::common::tool_path::RBLN_STAT;
+use crate::doctor::exec::try_exec;
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&RBLNSTAT, &DRIVER];
@@ -38,37 +39,22 @@ static DRIVER: Check = Check {
 };
 
 fn check_rblnstat(_ctx: &CheckCtx) -> CheckResult {
-    // Look for either `rbln-stat` or `rbln-smi` in canonical locations,
-    // then fall back to PATH. Windows/macOS fall through to Skip.
-    for p in &[
-        "/usr/local/bin/rbln-stat",
-        "/usr/bin/rbln-stat",
-        "/usr/local/bin/rbln-smi",
-        "/usr/bin/rbln-smi",
-    ] {
-        if std::path::Path::new(p).exists() {
-            return CheckResult::Pass(format!("present at {p}"));
-        }
-    }
-    for cmd in &["rbln-stat", "rbln-smi"] {
-        if let Some(path) = which(cmd) {
-            return CheckResult::Pass(format!("{cmd} at {path}"));
-        }
+    if let Some(path) = RBLN_STAT.resolve_str() {
+        return CheckResult::Pass(format!("present at {path}"));
     }
     CheckResult::Skip("neither rbln-stat nor rbln-smi found".to_string())
 }
 
 fn check_driver(_ctx: &CheckCtx) -> CheckResult {
-    // Probe `rbln-stat --json` — the same call the reader uses.
-    for cmd in &["rbln-stat", "rbln-smi"] {
-        if let Some(out) = try_exec(cmd, &["--json"], Duration::from_millis(2_000))
-            && out.success()
-        {
-            return match kmd_version(&out.stdout) {
-                Some(version) => CheckResult::Pass(format!("KMD {version}")),
-                None => CheckResult::Pass(format!("{cmd} --json succeeded (no KMD_version field)")),
-            };
-        }
+    // Probe `rbln-stat --json` with the binary the reader uses.
+    if let Some(path) = RBLN_STAT.resolve_str()
+        && let Some(out) = try_exec(&path, &["--json"], Duration::from_millis(2_000))
+        && out.success()
+    {
+        return match kmd_version(&out.stdout) {
+            Some(version) => CheckResult::Pass(format!("KMD {version}")),
+            None => CheckResult::Pass(format!("{path} --json succeeded (no KMD_version field)")),
+        };
     }
     CheckResult::Skip("rbln-stat not available".to_string())
 }

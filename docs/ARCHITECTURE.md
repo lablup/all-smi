@@ -127,7 +127,7 @@ DataCollector → Device Readers → API State → HTTP Handlers → Prometheus 
 
 One collection task (`src/api/collection_loop.rs`) is the only producer. Each tick runs the whole read phase (every device reader and the disk capacity refresh) in a single `spawn_blocking` task, so no reader runs on an async worker, and ticks come from `tokio::time::interval`, so their spacing does not include the collection time. The async half of the tick integrates energy, renders the Prometheus exposition once into `AppState::metrics_body`, and publishes the frame on the `FrameBus`. The HTTP handlers do no per-request work on that data: `/metrics` clones the stored body, and `/events` and `/snapshot` share one serialized JSON body per frame and `?include=` filter (`FrameBus::body_for`). The exposition is written through one `MetricBuilder` that groups samples by metric family, so each family has one `# HELP`, one `# TYPE`, and contiguous samples regardless of how many devices or exporters feed it.
 
-`/snapshot` serves the published frame. When that frame is missing or older than two intervals it waits up to one interval for the next publish, and only then collects for itself through a collector built once per process (`src/api/snapshot_fallback.rs`). That fallback and `all-smi record` both collect through `snapshot::collect_once_gated` with a long-lived `SectionGate`: a reader that hangs keeps one blocking thread, and later collections report the section as `busy` instead of starting another call into it.
+`/snapshot` serves the published frame. When that frame is missing or older than two intervals it waits up to one interval for the next publish, and only then collects for itself through a collector built once per process (`src/api/snapshot_fallback.rs`). The loop and the fallback hold the same `ProcessPolicy` (`src/device/process_list/policy.rs`: enabled, scope, command), so both return the same process rows, and none when `processes` is off. That fallback and `all-smi record` both collect through `snapshot::collect_once_gated` with a long-lived `SectionGate`: a reader that hangs keeps one blocking thread, and later collections report the section as `busy` instead of starting another call into it.
 
 ### Unix Domain Socket Support
 
@@ -741,6 +741,8 @@ See [Security Measures](#security-measures) and [Input Validation](#input-valida
 ### 2. Command Injection Prevention
 - **External command validation** (`src/device/common/validation.rs`):
   - Command names, arguments, and executable paths are checked before any CLI-backed reader spawns a process
+- **Tool resolution** (`src/device/common/tool_path.rs`):
+  - `nvidia-smi`, `hl-smi`, `furiosa-smi`, `rbln-stat`, `tt-smi`, and `tpu-info` are resolved to an absolute path, fixed install directories first (on Windows the system directory before them) and absolute `PATH` entries second. Readers, platform detection, and the matching `doctor` checks run that path. It is looked up again when the file is gone, and a lookup that found nothing is repeated after 60 seconds at the earliest. A path containing `..` or a character `validate_command` rejects is skipped
 
 ### 3. Memory Exhaustion Prevention
 - **HashMap Limits**: Maximum 256 devices per type
@@ -751,6 +753,7 @@ See [Security Measures](#security-measures) and [Input Validation](#input-valida
 - **Panic Hooks**: Cleanup subprocesses on panic
 - **Catch Unwind**: Reader threads wrapped for safety
 - **Process Group Management**: Ensures proper parent-child cleanup
+- **Bounded commands** (`src/utils/command_timeout.rs`): stdout and stderr are drained while the child runs, capped at 16 MiB each, so large output cannot stall it. A timeout kills the child's whole process group on Unix and the child alone on Windows, a killed child gets 250 ms to be reaped, and a process that keeps the output pipe open delays the caller by at most another 250 ms. Runs that have not ended by then are tracked: once 8 of one command are outstanding, it is not started again and callers get a timeout error until some of them end
 
 ## Performance Optimizations (PR #53)
 
@@ -889,6 +892,7 @@ See the [service guide](services.md) for installation and operating procedures. 
 - User-scope units omit account/group directives and namespace-dependent hardening that an unprivileged service manager cannot set up. `ProtectHome` is also omitted so a user's own config remains readable.
 - LaunchAgents omit `UserName`, `GroupName`, and `InitGroups`; those belong to system-scope jobs. A custom macOS service account uses its primary group rather than assuming an eponymous group exists.
 - The systemd unit provides `/run/all-smi` for a reachable Unix socket because `PrivateTmp` isolates `/tmp` in system scope.
+- The Windows service trusts only files and directories that are not reparse points, are owned by LocalSystem, Administrators, or TrustedInstaller, and that no other account can change (`src/service_cmd/win_acl.rs`). `service install` creates or repairs the data directory before it registers the service, and the service host applies the check to its config file, log directory, and `energy.wal_path`. The service's own account may additionally write to the logs and the WAL.
 
 ### TUI input and export safeguards
 

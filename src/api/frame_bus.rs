@@ -53,6 +53,7 @@ use tokio::sync::broadcast;
 
 use crate::api::handlers::snapshot::{SectionFilter, serialize_filtered};
 use crate::api::snapshot_fallback::SnapshotFallback;
+use crate::device::process_list::ProcessPolicy;
 use crate::snapshot::Snapshot;
 
 /// Number of `Arc<Snapshot>` frames buffered in the broadcast channel.
@@ -129,9 +130,14 @@ pub struct LatestFrame {
 impl FrameBus {
     /// Construct a new bus with the given `collection_interval`. Callers
     /// from the HTTP server pass `Duration::from_secs(interval)` where
-    /// `interval` is the merged CLI / config value.
-    pub fn new(collection_interval: Duration) -> Self {
-        Self::with_fallback(collection_interval, SnapshotFallback::default())
+    /// `interval` is the merged CLI / config value. `process_policy` must be
+    /// the one the collection loop runs with: the `/snapshot` fallback
+    /// collects under it when no fresh frame exists.
+    pub fn new(collection_interval: Duration, process_policy: ProcessPolicy) -> Self {
+        Self::with_fallback(
+            collection_interval,
+            SnapshotFallback::with_device_readers(process_policy),
+        )
     }
 
     /// A bus whose `/snapshot` fallback builds its collector with
@@ -140,8 +146,12 @@ impl FrameBus {
     pub(crate) fn with_collector_factory(
         collection_interval: Duration,
         factory: crate::api::snapshot_fallback::CollectorFactory,
+        process_policy: ProcessPolicy,
     ) -> Self {
-        Self::with_fallback(collection_interval, SnapshotFallback::new(factory))
+        Self::with_fallback(
+            collection_interval,
+            SnapshotFallback::new(factory, process_policy),
+        )
     }
 
     fn with_fallback(collection_interval: Duration, fallback: SnapshotFallback) -> Self {

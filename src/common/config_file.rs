@@ -48,6 +48,7 @@ use crate::common::config_apply;
 use crate::common::config_env;
 use crate::common::config_schema::{KNOWN_TOP_LEVEL, RawConfig};
 use crate::common::paths;
+use crate::device::process_list::{CommandPolicy, ProcessScope};
 
 /// Hard ceiling on the size of a config file we are willing to read.
 ///
@@ -98,6 +99,10 @@ pub enum ConfigError {
     /// A semantic validation failure (e.g. `theme = "rainbow"`).
     #[error("config file semantic error: {0}")]
     Semantic(String),
+    /// An environment variable whose invalid value must not be ignored. The
+    /// message starts with the variable's name.
+    #[error("environment variable {0}")]
+    Env(String),
     /// With `--strict`, any unknown key at the top-level or inside a
     /// known section is reported here. The key is pre-escaped via
     /// [`escape_printable`] so a quoted TOML key containing ANSI
@@ -197,6 +202,10 @@ pub struct ApiSettings {
     pub port: u16,
     pub socket: SocketSetting,
     pub processes: bool,
+    /// Which processes are exported when `processes` is on (issue #566).
+    pub process_scope: ProcessScope,
+    /// How much of each command line is exported (issue #566).
+    pub process_command: CommandPolicy,
     pub interval_secs: u64,
 }
 
@@ -248,6 +257,8 @@ impl Default for Settings {
                 port: 9090,
                 socket: SocketSetting::Unset,
                 processes: false,
+                process_scope: ProcessScope::default(),
+                process_command: CommandPolicy::default(),
                 interval_secs: 3,
             },
             alerts: AlertConfig::default(),
@@ -297,6 +308,34 @@ pub struct LoadOutcome {
 /// final [`Settings`] is returned. CLI-flag precedence is applied later
 /// in the caller (see `src/main.rs`).
 pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
+    load_with(explicit, &|_| Ok(()))
+}
+
+/// Start of the warning [`load_with`] records for a candidate its trust
+/// check rejected. A caller that ranks warnings can match on it.
+pub const IGNORED_CANDIDATE_PREFIX: &str = "config: ignoring ";
+/// Start of the warning for a discovered file that exists but could not be
+/// read.
+pub const UNREADABLE_PREFIX: &str = "config: could not read ";
+
+/// [`load`] with a say in which discovered files may be used.
+///
+/// `trust` is called for each existing candidate, in search order. A
+/// rejected one is skipped with a warning and the search goes on, so an
+/// untrusted file can neither configure the caller nor stop it. An
+/// `explicit` path is the operator's own choice and is never filtered.
+pub fn load_with(
+    explicit: Option<&Path>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<LoadOutcome, ConfigError> {
+    load_from(explicit, paths::candidate_config_paths(), trust)
+}
+
+fn load_from(
+    explicit: Option<&Path>,
+    candidates: Vec<PathBuf>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<LoadOutcome, ConfigError> {
     let mut warnings = Vec::new();
 
     let (raw, source_path, unknown_keys): (RawConfig, Option<PathBuf>, Vec<String>) =
@@ -308,7 +347,7 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
             let (raw, unknown) = parse_toml(&contents)?;
             check_schema_version(&raw)?;
             (raw, Some(path.to_path_buf()), unknown)
-        } else if let Some(path) = paths::discover_existing_config() {
+        } else if let Some(path) = first_trusted(candidates, trust, &mut warnings) {
             match read_config_capped(&path) {
                 Ok(contents) => {
                     let (raw, unknown) = parse_toml(&contents)?;
@@ -316,13 +355,19 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
                     (raw, Some(path), unknown)
                 }
                 Err(e) => {
-                    // The file existed when `discover_existing_config`
-                    // was called but disappeared under us (race); treat
-                    // as "no file" rather than a hard error.
-                    warnings.push(format!(
-                        "config: could not read {} ({e}); using defaults",
-                        path.display()
-                    ));
+                    warnings.push(if e.kind() == io::ErrorKind::NotFound {
+                        // The file existed when `first_trusted` looked but
+                        // disappeared under us (race); treat as "no file".
+                        format!(
+                            "config: {} disappeared before it was read; using defaults",
+                            path.display()
+                        )
+                    } else {
+                        format!(
+                            "{UNREADABLE_PREFIX}{} ({e}); using defaults",
+                            path.display()
+                        )
+                    });
                     (RawConfig::default(), None, Vec::new())
                 }
             }
@@ -337,9 +382,31 @@ pub fn load(explicit: Option<&Path>) -> Result<LoadOutcome, ConfigError> {
     };
 
     config_apply::apply_file(&raw, &mut settings)?;
-    config_env::apply_env(&mut settings, &mut warnings);
+    config_env::apply_env(&mut settings, &mut warnings)?;
 
     Ok(LoadOutcome { settings, warnings })
+}
+
+/// The first existing candidate that passes `trust`. Each rejected one adds
+/// a warning.
+fn first_trusted(
+    candidates: Vec<PathBuf>,
+    trust: &dyn Fn(&Path) -> Result<(), String>,
+    warnings: &mut Vec<String>,
+) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .filter(|path| path.exists())
+        .find(|path| match trust(path) {
+            Ok(()) => true,
+            Err(reason) => {
+                warnings.push(format!(
+                    "{IGNORED_CANDIDATE_PREFIX}{}: {reason}",
+                    path.display()
+                ));
+                false
+            }
+        })
 }
 
 /// Schema-version gate. Returning an error short-circuits `load`.
@@ -502,7 +569,14 @@ fn scan_unknown_subkeys(top: &toml::map::Map<String, TomlValue>, out: &mut BTree
     check("view", &["hostfile", "hosts", "interval_secs"], out, top);
     check(
         "api",
-        &["port", "socket", "processes", "interval_secs"],
+        &[
+            "port",
+            "socket",
+            "processes",
+            "process_scope",
+            "process_command",
+            "interval_secs",
+        ],
         out,
         top,
     );
