@@ -40,12 +40,12 @@ schema_version = 1
 # locale = "en"
 
 [local]
-# interval_secs = 2           # 0 = adaptive default
+# interval_secs = 2           # 1 to 3600; omit for the adaptive default
 
 [view]
 # hostfile = "~/.config/all-smi/hosts.csv"
 # hosts = []
-# interval_secs = 0           # 0 = adaptive based on host count
+# interval_secs = 3           # 1 to 3600; omit to adapt to the host count
 
 [api]
 # port = 9090
@@ -53,7 +53,7 @@ schema_version = 1
 # processes = false
 # process_scope = "gpu"       # "gpu" | "all" (every process on the host)
 # process_command = "full"    # "full" | "argv0" | "omit"
-# interval_secs = 3
+# interval_secs = 3           # 1 to 3600
 
 [alerts]
 # enabled = true

@@ -227,11 +227,15 @@ fn run_validate(explicit: Option<&Path>, args: &ConfigValidateArgs) -> i32 {
         return 2;
     }
 
-    match config_file::validate_file(&path, args.strict) {
-        Ok(settings) => {
-            if !settings.unknown_keys.is_empty() {
+    match config_file::validate_file_with_warnings(&path, args.strict) {
+        Ok(outcome) => {
+            for w in &outcome.warnings {
+                eprintln!("warning: {w}");
+            }
+            let unknown_keys = &outcome.settings.unknown_keys;
+            if !unknown_keys.is_empty() {
                 eprintln!("warnings:");
-                for k in &settings.unknown_keys {
+                for k in unknown_keys {
                     eprintln!("  - unknown key `{}`", escape_printable(k));
                 }
             }

@@ -44,6 +44,7 @@ use crate::metrics::energy::{EnergyScope, PowerIntegrator};
 pub struct EnergyMetricExporter<'a> {
     integrator: &'a PowerIntegrator,
     gpu_info: &'a [GpuInfo],
+    omitted: Vec<EnergyScope>,
 }
 
 impl<'a> EnergyMetricExporter<'a> {
@@ -51,7 +52,14 @@ impl<'a> EnergyMetricExporter<'a> {
         Self {
             integrator,
             gpu_info,
+            omitted: Vec::new(),
         }
+    }
+
+    /// Leave out the counters of `scopes`.
+    pub fn without_scopes(mut self, scopes: Vec<EnergyScope>) -> Self {
+        self.omitted = scopes;
+        self
     }
 }
 
@@ -60,7 +68,11 @@ impl<'a> MetricExporter for EnergyMetricExporter<'a> {
         // Collect stats eagerly so we can detect "nothing to emit" and
         // skip the HELP / TYPE header entirely. An empty metric family
         // pollutes the exposition without buying anything.
-        let stats: Vec<_> = self.integrator.iter_stats().collect();
+        let stats: Vec<_> = self
+            .integrator
+            .iter_stats()
+            .filter(|stat| !self.omitted.contains(&stat.key.scope))
+            .collect();
         if stats.is_empty() {
             return;
         }

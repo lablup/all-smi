@@ -1950,6 +1950,7 @@ all_smi_ane_utilization{gpu="NVIDIA H200 141GB HBM3", instance="node-0058", uuid
             mig_info: &[],
             energy_integrator: None,
             ready: true,
+            collection: None,
         });
         assert!(
             exposition.contains("all_smi_furiosa_pe_utilization_percent{"),

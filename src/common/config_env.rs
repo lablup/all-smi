@@ -37,6 +37,7 @@
 //! the load: ignoring a misspelled value there could export more than the
 //! operator asked for (issue #566).
 
+use crate::common::config::clamp_interval_secs;
 use crate::common::config_file::{ConfigError, Settings, SocketSetting};
 
 /// Environment variables behind the settings `all-smi config print` redacts.
@@ -52,9 +53,9 @@ pub(super) fn apply_env(
     warnings: &mut Vec<String>,
 ) -> Result<(), ConfigError> {
     apply_env_general(settings, warnings);
-    apply_env_local(settings);
-    apply_env_view(settings);
-    apply_env_api(settings)?;
+    apply_env_local(settings, warnings);
+    apply_env_view(settings, warnings);
+    apply_env_api(settings, warnings)?;
     apply_env_alerts(settings);
     apply_env_energy(settings);
     apply_env_display(settings);
@@ -86,16 +87,20 @@ fn apply_env_general(settings: &mut Settings, warnings: &mut Vec<String>) {
     }
 }
 
-fn apply_env_local(settings: &mut Settings) {
+fn apply_env_local(settings: &mut Settings, warnings: &mut Vec<String>) {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_LOCAL_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.local.interval_secs = Some(n);
+        settings.local.interval_secs = Some(clamp_interval_secs(
+            n,
+            "env ALL_SMI_LOCAL_INTERVAL_SECS",
+            warnings,
+        ));
     }
 }
 
-fn apply_env_view(settings: &mut Settings) {
+fn apply_env_view(settings: &mut Settings, warnings: &mut Vec<String>) {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_VIEW_HOSTFILE")
         && !v.trim().is_empty()
@@ -110,11 +115,15 @@ fn apply_env_view(settings: &mut Settings) {
     if let Ok(v) = env::var("ALL_SMI_VIEW_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.view.interval_secs = Some(n);
+        settings.view.interval_secs = Some(clamp_interval_secs(
+            n,
+            "env ALL_SMI_VIEW_INTERVAL_SECS",
+            warnings,
+        ));
     }
 }
 
-fn apply_env_api(settings: &mut Settings) -> Result<(), ConfigError> {
+fn apply_env_api(settings: &mut Settings, warnings: &mut Vec<String>) -> Result<(), ConfigError> {
     use std::env;
     if let Ok(v) = env::var("ALL_SMI_API_PORT")
         && let Ok(n) = v.parse::<u16>()
@@ -154,7 +163,8 @@ fn apply_env_api(settings: &mut Settings) -> Result<(), ConfigError> {
     if let Ok(v) = env::var("ALL_SMI_API_INTERVAL_SECS")
         && let Ok(n) = v.parse::<u64>()
     {
-        settings.api.interval_secs = n;
+        settings.api.interval_secs =
+            clamp_interval_secs(n, "env ALL_SMI_API_INTERVAL_SECS", warnings);
     }
     Ok(())
 }

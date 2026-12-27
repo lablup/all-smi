@@ -443,6 +443,7 @@ async fn prometheus_output_is_byte_identical_to_api_exporter_for_same_data() {
         // so this stays a parity assertion rather than accidentally
         // asserting the readiness flag has no effect on the output.
         ready: true,
+        collection: None,
     };
     let expected = render_prometheus_exposition(&inputs);
 
