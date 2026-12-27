@@ -74,6 +74,16 @@ impl BarSegment {
     }
 }
 
+/// The filled part of a bar, from 0 to 1. Without a maximum, or with a value
+/// that is not a number, nothing is known to be used and the bar is empty.
+fn bar_ratio(value: f64, max_value: f64) -> f64 {
+    if max_value > 0.0 && !value.is_nan() {
+        (value / max_value).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 pub fn draw_bar<W: Write>(
     stdout: &mut W,
     label: &str,
@@ -82,7 +92,7 @@ pub fn draw_bar<W: Write>(
     width: usize,
     show_text: Option<String>,
 ) {
-    let fill_ratio = (value / max_value).min(1.0);
+    let fill_ratio = bar_ratio(value, max_value);
 
     // The full gauge has 9 columns of chrome and an eight-column value field.
     // Callers that are squeezed below that minimum still need a strict width
@@ -186,7 +196,7 @@ pub fn draw_bar_multi<W: Write>(
 
     // Calculate total value
     let total_value: f64 = segments.iter().map(|s| s.value).sum();
-    let total_ratio = (total_value / max_value).min(1.0);
+    let total_ratio = bar_ratio(total_value, max_value);
 
     // Prepare text to display inside the bar
     let display_text = if let Some(text) = show_text {
@@ -209,10 +219,9 @@ pub fn draw_bar_multi<W: Write>(
     let mut current_pos: usize = 0;
 
     for segment in segments {
-        let segment_ratio = segment.value / max_value;
+        let segment_ratio = bar_ratio(segment.value, max_value);
         let segment_width = (available_bar_width as f64 * segment_ratio).round() as usize;
-        // Saturating: a maximum of zero gives an infinite ratio.
-        let segment_end = current_pos.saturating_add(segment_width);
+        let segment_end = current_pos + segment_width;
         segment_positions.push((current_pos, segment_end, segment.color));
         current_pos = segment_end;
     }

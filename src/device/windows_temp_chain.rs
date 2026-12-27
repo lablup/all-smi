@@ -23,12 +23,39 @@
 
 use std::time::{Duration, Instant};
 
+use crate::device::readers::nvml_pin::program_files_dir;
+
 /// Consecutive transient failures before a source is first backed off.
 pub const FAILURES_BEFORE_BACKOFF: u32 = 3;
 /// First backoff window.
 pub const INITIAL_BACKOFF: Duration = Duration::from_secs(30);
 /// Longest backoff window; each further failure doubles the window up to it.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(300);
+
+/// Where AMD installs the Ryzen Master Monitoring DLL, in the order tried,
+/// given the `ProgramFiles` and `ProgramFiles(x86)` environment values. One
+/// that is not an absolute path on a drive is ignored, so every result is an
+/// absolute path.
+pub(crate) fn ryzen_master_dll_paths(
+    program_files: Option<&str>,
+    program_files_x86: Option<&str>,
+) -> Vec<String> {
+    const DLL: &str = "AMDRyzenMasterMonitoringDLL.dll";
+    [
+        // Ryzen Master (64-bit)
+        (program_files, "RyzenMaster\\bin"),
+        // Ryzen Master, 32-bit installation on 64-bit Windows
+        (program_files_x86, "RyzenMaster\\bin"),
+        // AMD chipset driver
+        (program_files, "CNext\\CNext"),
+    ]
+    .into_iter()
+    .filter_map(|(root, dir)| {
+        let root = program_files_dir(root)?;
+        Some(format!("{root}\\AMD\\{dir}\\{DLL}"))
+    })
+    .collect()
+}
 
 /// Detected CPU vendor, which selects the vendor-specific sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +203,20 @@ mod tests {
     use super::*;
     use TempSource::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_ryzen_master_dll_is_looked_up_on_the_drive_of_program_files() {
+        assert_eq!(
+            ryzen_master_dll_paths(Some("D:\\Program Files\\"), Some("D:\\Program Files (x86)")),
+            [
+                "D:\\Program Files\\AMD\\RyzenMaster\\bin\\AMDRyzenMasterMonitoringDLL.dll",
+                "D:\\Program Files (x86)\\AMD\\RyzenMaster\\bin\\AMDRyzenMasterMonitoringDLL.dll",
+                "D:\\Program Files\\AMD\\CNext\\CNext\\AMDRyzenMasterMonitoringDLL.dll",
+            ]
+        );
+        assert!(ryzen_master_dll_paths(None, None).is_empty());
+        assert!(ryzen_master_dll_paths(Some("Program Files"), Some("\\\\server\\x")).is_empty());
+    }
 
     #[test]
     fn thermal_zone_info_is_tried_after_every_cpu_sensor() {

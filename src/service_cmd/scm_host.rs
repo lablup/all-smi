@@ -57,7 +57,7 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 
 use super::scm_backend::{describe, raw_code};
-use super::win_acl::{self, Policy, confine_wal_path, verify_trusted};
+use super::win_acl::{self, Policy, confine_wal_path};
 use super::{EXIT_ERROR, EXIT_OK, SERVICE_NAME, scm, scm_log};
 use crate::api::shutdown as api_shutdown;
 use crate::cli::ApiArgs;
@@ -255,8 +255,7 @@ fn report(
 /// be able to configure the service, nor to stop it.
 fn load_settings() -> Result<Settings, String> {
     let outcome = config_file::load_with(None, &|path| {
-        path.parent().map_or(Ok(()), verify_trusted)?;
-        win_acl::verify(path, &Policy::file(None)).map_err(|refusal| refusal.to_string())?;
+        win_acl::verify_config_file(path)?;
         // An editor or a scanner may hold the file for a moment. Whatever
         // is still wrong afterwards is reported by the load itself.
         let _ = retry_while_in_use(|| std::fs::File::open(path));

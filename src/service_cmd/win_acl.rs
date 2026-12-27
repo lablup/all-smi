@@ -50,7 +50,9 @@ pub use account::service_account_sid;
 #[cfg(windows)]
 pub use dirs::{ensure_secure_dir, prepare_dir_at_service_start, secure_log_files};
 #[cfg(windows)]
-pub use sys::{process_account_sid, verify, verify_trusted};
+pub use sys::{
+    process_account_sid, process_is_elevated, verify, verify_config_file, verify_trusted,
+};
 pub use verdict::Policy;
 
 /// LocalSystem.

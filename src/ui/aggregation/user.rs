@@ -29,6 +29,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::network::metrics_parser::ParsedProcessRow;
+use crate::utils::units::compare_readings;
 
 /// Username assigned to rows whose `user` label was empty on the wire.
 /// Rendered as-is (not translated) so operators can grep for it.
@@ -475,14 +476,10 @@ pub enum UserSortKey {
 /// Compare two users under `key`.  Ties are broken by `user`
 /// alphabetically so the order is stable across renders.
 pub fn compare_users(a: &UserAggregate, b: &UserAggregate, key: UserSortKey) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
     let primary = match key {
         UserSortKey::User => a.user.cmp(&b.user),
         UserSortKey::Memory => b.vram_bytes.cmp(&a.vram_bytes),
-        UserSortKey::Power => b
-            .power_watts
-            .partial_cmp(&a.power_watts)
-            .unwrap_or(Ordering::Equal),
+        UserSortKey::Power => compare_readings(b.power_watts, a.power_watts),
         UserSortKey::Nodes => b.node_count.cmp(&a.node_count),
         UserSortKey::Longest => b.longest_seconds.cmp(&a.longest_seconds),
     };

@@ -44,8 +44,11 @@ use crate::device::get_tenstorrent_status_message;
 use crate::device::get_tpu_status_message;
 #[cfg(target_os = "linux")]
 use crate::device::platform_detection::has_google_tpu;
+#[cfg(target_os = "linux")]
+use crate::device::readers::tpu_info_runner::is_failure as is_tpu_failure;
 use crate::storage::disk_cache::DiskCache;
 use crate::storage::info::StorageInfo;
+use crate::utils::units::compare_readings;
 use crate::utils::{get_hostname, with_global_system};
 
 use super::aggregator::DataAggregator;
@@ -281,6 +284,11 @@ async fn join_or_log_default<R: Default>(handle: JoinHandle<R>, group_name: &str
             R::default()
         }
     }
+}
+
+/// Busiest process first; one without a reading is last.
+fn sort_by_cpu_usage(processes: &mut [ProcessInfo]) {
+    processes.sort_by(|a, b| compare_readings(b.cpu_percent, a.cpu_percent));
 }
 
 pub struct LocalCollector {
@@ -590,11 +598,7 @@ impl LocalCollector {
         let mut all_processes_merged = merge_gpu_processes(all_processes, gpu_processes);
 
         // Sort by CPU usage descending and limit to top MAX_DISPLAY_PROCESSES
-        all_processes_merged.sort_by(|a, b| {
-            b.cpu_percent
-                .partial_cmp(&a.cpu_percent)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        sort_by_cpu_usage(&mut all_processes_merged);
         if all_processes_merged.len() > MAX_DISPLAY_PROCESSES {
             all_processes_merged.truncate(MAX_DISPLAY_PROCESSES);
         }
@@ -737,11 +741,7 @@ impl LocalCollector {
         let mut all_processes = merge_gpu_processes(all_processes, gpu_processes);
 
         // Sort by CPU usage descending and limit to top MAX_DISPLAY_PROCESSES
-        all_processes.sort_by(|a, b| {
-            b.cpu_percent
-                .partial_cmp(&a.cpu_percent)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        sort_by_cpu_usage(&mut all_processes);
         if all_processes.len() > MAX_DISPLAY_PROCESSES {
             all_processes.truncate(MAX_DISPLAY_PROCESSES);
         }
@@ -814,11 +814,9 @@ impl LocalCollector {
         {
             // If initializing, allow repeated updates (it will be "Initializing...")
             // If failed, show error once.
-            if msg.contains("Initializing") {
+            if msg.starts_with("Initializing") {
                 let _ = state.notifications.status(msg);
-            } else if (msg.contains("failed") || msg.contains("error"))
-                && !state.tpu_notification_shown
-            {
+            } else if is_tpu_failure(&msg) && !state.tpu_notification_shown {
                 let _ = state.notifications.error(msg);
                 state.tpu_notification_shown = true;
             }

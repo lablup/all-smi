@@ -20,8 +20,8 @@ use crossterm::{queue, style::Color, style::Print};
 
 use crate::device::ProcessInfo;
 use crate::ui::text::{
-    display_width, pad_to_width, print_colored_text, skip_display_columns, truncate_to_width,
-    visible_columns,
+    display_width, fit_to_width, pad_to_width, print_colored_text, skip_display_columns,
+    truncate_to_width, visible_columns,
 };
 use crate::ui::totals::saturating_sum;
 
@@ -90,6 +90,33 @@ fn write_priority(buf: &mut String, priority: i32) {
     } else {
         let _ = write!(buf, "{priority}");
     }
+}
+
+/// Write a process id into `buf`. Of one with more than the seven digits of
+/// the column, the last six are shown after an ellipsis.
+fn write_pid(buf: &mut String, pid: u32) {
+    let _ = if pid > 9_999_999 {
+        write!(buf, "\u{2026}{:06}", pid % 1_000_000)
+    } else {
+        write!(buf, "{pid}")
+    };
+}
+
+/// Write the GPU memory of a process into `buf`, in at most the seven cells of
+/// the VRAM column.
+fn write_gpu_memory(buf: &mut String, bytes: u64) {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    let gb = mb / 1024.0;
+    let tb = gb / 1024.0;
+    let _ = if mb < 1024.0 {
+        write!(buf, "{mb:.0}M")
+    } else if gb < 9999.95 {
+        write!(buf, "{gb:.1}G")
+    } else if tb < 9999.95 {
+        write!(buf, "{tb:.1}T")
+    } else {
+        write!(buf, "{:.0}P", tb / 1024.0)
+    };
 }
 
 /// Reusable formatting scratch buffer for the process renderer.
@@ -247,7 +274,7 @@ pub fn print_process_info<W: Write>(
             // For small fixed-width fields we use write! into row_buf
             // instead of allocating a new String per field.
             row_buf.clear();
-            let _ = write!(row_buf, "{}", process.pid);
+            write_pid(&mut row_buf, process.pid);
             let pid: &str = &row_buf;
 
             let user = truncate_to_width(&process.user, user_w);
@@ -287,13 +314,8 @@ pub fn print_process_info<W: Write>(
 
             // Format GPU memory usage
             let gpu_mem: Cow<'_, str> = if process.used_memory > 0 {
-                let gpu_mem_mb = process.used_memory as f64 / (1024.0 * 1024.0);
                 let mut buf = String::with_capacity(8);
-                if gpu_mem_mb >= 1024.0 {
-                    let _ = write!(buf, "{:.1}G", gpu_mem_mb / 1024.0);
-                } else {
-                    let _ = write!(buf, "{gpu_mem_mb:.0}M");
-                }
+                write_gpu_memory(&mut buf, process.used_memory);
                 Cow::Owned(buf)
             } else if process.uses_gpu {
                 Cow::Borrowed("-")
@@ -378,15 +400,16 @@ pub fn print_process_info<W: Write>(
             start_index + 1,
             processes.len()
         );
-        // Pad the line to full width to clear any previous content
-        let padded_nav_info = format!("{nav_info:<width$}");
+        // Pad or cut the line to the full width: padding clears any previous
+        // content, and a longer line has to stay within the terminal.
+        let padded_nav_info = fit_to_width(&nav_info, width);
         print_colored_text(stdout, &padded_nav_info, Color::DarkGrey, None, None);
         queue!(stdout, Print("\r\n")).unwrap();
         lines_used += 1;
     } else if !processes.is_empty() {
         // If all processes fit, still show a summary line
         let nav_info = format!("Showing all {} processes", processes.len());
-        let padded_nav_info = format!("{nav_info:<width$}");
+        let padded_nav_info = fit_to_width(&nav_info, width);
         print_colored_text(stdout, &padded_nav_info, Color::DarkGrey, None, None);
         queue!(stdout, Print("\r\n")).unwrap();
         lines_used += 1;
@@ -403,8 +426,9 @@ pub fn print_process_info<W: Write>(
         let stats = format!(
             "Active: {active_processes} | GPU: {gpu_processes} | Total GPU Memory: {gpu_mem_gb:.1}GB"
         );
-        // Pad the line to full width to clear any previous content
-        let padded_stats = format!("{stats:<width$}");
+        // Pad or cut the line to the full width: padding clears any previous
+        // content, and a longer line has to stay within the terminal.
+        let padded_stats = fit_to_width(&stats, width);
         print_colored_text(stdout, &padded_stats, Color::Cyan, None, None);
         queue!(stdout, Print("\r\n")).unwrap();
         lines_used += 1;
@@ -431,8 +455,12 @@ fn write_memory_size(buf: &mut String, bytes: u64) {
     let mb = bytes as f64 / (1024.0 * 1024.0);
     let kb = bytes as f64 / 1024.0;
 
-    if gb >= 1000.0 {
-        let tb = gb / 1024.0;
+    let tb = gb / 1024.0;
+
+    if tb >= 99_999.5 {
+        // Six digits and the unit do not fit the VIRT and RES columns.
+        let _ = write!(buf, "{:.0}P", tb / 1024.0);
+    } else if gb >= 1000.0 {
         let _ = write!(buf, "{tb:.0}T");
     } else if gb >= 1.0 {
         let _ = write!(buf, "{gb:.0}G");
@@ -1108,6 +1136,59 @@ mod tests {
         assert_eq!(priority(20), "20");
         assert_eq!(priority(-99), "-99");
         assert_eq!(priority(-100), "rt");
+
+        let pid = |value| {
+            let mut buf = String::new();
+            write_pid(&mut buf, value);
+            buf
+        };
+        assert_eq!(pid(9_999_999), "9999999");
+        assert_eq!(pid(10_000_042), "…000042");
+        assert_eq!(pid(u32::MAX), "…967295");
+
+        let vram = |bytes| {
+            let mut buf = String::new();
+            write_gpu_memory(&mut buf, bytes);
+            buf
+        };
+        assert_eq!(vram(512 << 20), "512M");
+        assert_eq!(vram(80 << 30), "80.0G");
+        assert_eq!(vram(10 << 40), "10.0T");
+        assert_eq!(vram(1 << 50), "1024.0T");
+        assert_eq!(vram(u64::MAX), "16384P");
+    }
+
+    #[test]
+    fn oversized_values_do_not_move_the_command_column() {
+        let mut huge = process("alice", "/opt/x");
+        huge.pid = u32::MAX;
+        huge.memory_vms = u64::MAX;
+        huge.memory_rss = 200 << 50;
+        huge.used_memory = u64::MAX;
+        // The first row is drawn selected and the second column by column.
+        let frame = render(&[huge.clone(), huge], 0, 120, 0, SortCriteria::Pid);
+        for row in frame.lines().skip(3).take(2) {
+            assert_eq!(column_of(&plain(row), "/opt"), 82, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn status_lines_are_cut_to_the_terminal() {
+        let few = vec![process("alice", "x")];
+        let many = vec![process("alice", "x"); 100];
+        for processes in [few, many] {
+            for cols in [10, 40, 80, 200] {
+                let frame = render(&processes, 0, cols, 0, SortCriteria::Pid);
+                for start in ["Showing", "Active"] {
+                    let line = frame
+                        .lines()
+                        .map(plain)
+                        .find(|line| line.starts_with(start))
+                        .unwrap();
+                    assert_eq!(display_width(&line), cols as usize, "{line:?}");
+                }
+            }
+        }
     }
 
     #[test]

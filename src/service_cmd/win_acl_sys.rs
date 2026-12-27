@@ -33,7 +33,7 @@ use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
     GetSecurityDescriptorControl, GetTokenInformation, INHERIT_ONLY_ACE,
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
-    SetKernelObjectSecurity, TOKEN_USER, TokenUser,
+    SetKernelObjectSecurity, TOKEN_ELEVATION, TOKEN_USER, TokenElevation, TokenUser,
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY,
@@ -288,6 +288,32 @@ pub fn verify(path: &Path, policy: &Policy) -> Result<(), Refusal> {
 /// ancestors, and a path that does not exist is an error.
 pub fn verify_trusted(path: &Path) -> Result<(), String> {
     verify(path, &Policy::strict(None)).map_err(|refusal| refusal.to_string())
+}
+
+/// [`verify_trusted`] for a config file and the directory it is in.
+pub fn verify_config_file(path: &Path) -> Result<(), String> {
+    path.parent().map_or(Ok(()), verify_trusted)?;
+    verify(path, &Policy::file(None)).map_err(|refusal| refusal.to_string())
+}
+
+/// Whether this process has administrator rights. Also `true` when that cannot
+/// be found out, because callers then check more.
+pub fn process_is_elevated() -> bool {
+    // The pseudo handle `GetCurrentProcessToken()` returns, as below.
+    let token = HANDLE(-4isize as *mut c_void);
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = 0u32;
+    // SAFETY: the buffer is a TOKEN_ELEVATION, passed with its true size.
+    let queried = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut length,
+        )
+    };
+    queried.is_err() || elevation.TokenIsElevated != 0
 }
 
 /// The string SID of the account this process runs as.

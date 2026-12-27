@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(not(windows))]
 use crate::utils::path_trust::{reject_untrusted_path, running_as_root};
 
 /// The final filename of the config file, identical across platforms.
@@ -287,22 +288,32 @@ pub fn candidate_config_paths() -> Vec<PathBuf> {
 /// not take one from a user. When `sudo` keeps the caller's `HOME`, the
 /// per-user candidate belongs to that user. On Unix, with an effective uid of
 /// 0, the file and every directory above it therefore have to pass
-/// [`reject_untrusted_path`]. Everyone else, and every process on other
-/// targets, may use any candidate.
+/// [`reject_untrusted_path`]. On Windows, an elevated process checks the
+/// owner and the permissions of the machine-wide file the way the service
+/// does, because every user may create files below `%PROGRAMDATA%`. Everyone
+/// else may use any candidate.
 ///
 /// `path` itself is checked, without resolving links, so it has to be the
 /// path that is opened afterwards. [`crate::common::config_file::load`]
 /// passes it that way. A path given with `--config` is never subject to this.
 pub fn default_config_trust(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use crate::service_cmd::win_acl;
+
+        let must_check = path == windows_system_config_path() && win_acl::process_is_elevated();
+        config_trust(must_check, path, &win_acl::verify_config_file)
+    }
+    #[cfg(not(windows))]
     config_trust(running_as_root(), path, &reject_untrusted_path)
 }
 
 fn config_trust(
-    is_root: bool,
+    must_check: bool,
     path: &Path,
     check: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    if is_root { check(path) } else { Ok(()) }
+    if must_check { check(path) } else { Ok(()) }
 }
 
 /// `path` with the links in its directory resolved, on Unix. The last
@@ -699,7 +710,7 @@ mod tests {
 
     #[test]
     fn default_config_trust_accepts_everything_unless_root() {
-        if running_as_root() {
+        if crate::utils::path_trust::running_as_root() {
             // `/tmp` is world-writable, so root must refuse what is below it.
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(CONFIG_FILE_NAME);

@@ -15,7 +15,7 @@
 //! `furiosa.*` checks — feature flag enabled, furiosa-smi binary.
 
 #[cfg(target_os = "linux")]
-use crate::doctor::exec::which;
+use crate::device::common::tool_path::FURIOSA_SMI;
 use crate::doctor::types::{Check, CheckCtx, CheckResult};
 
 static CHECKS: &[&Check] = &[&FEATURE, &SMI];
@@ -53,12 +53,7 @@ fn check_smi(_ctx: &CheckCtx) -> CheckResult {
     // furiosa-smi binary lookup. On non-Linux hosts it's a hard skip.
     #[cfg(target_os = "linux")]
     {
-        for p in &["/usr/bin/furiosa-smi", "/usr/local/bin/furiosa-smi"] {
-            if std::path::Path::new(p).exists() {
-                return CheckResult::Pass(format!("present at {p}"));
-            }
-        }
-        if let Some(path) = which("furiosa-smi") {
+        if let Some(path) = FURIOSA_SMI.resolve_str() {
             return CheckResult::Pass(format!("furiosa-smi at {path}"));
         }
         CheckResult::Skip("furiosa-smi not found".to_string())

@@ -23,7 +23,7 @@ use crate::device::readers::detail_keys;
 use crate::device::types::{NvLinkRemoteType, ThermalProximity, ThermalProximityConfig};
 use crate::ui::renderers::device_lookup::DeviceLookup;
 use crate::ui::renderers::utils::{DEVICE_NAME_WIDTH, HOSTNAME_WIDTH, SUB_ITEM_INDENT};
-use crate::ui::text::{marquee_window, print_colored_text};
+use crate::ui::text::{fit_size_unit, format_size_cell, marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
 
 #[path = "gpu_pe_row.rs"]
@@ -174,7 +174,16 @@ pub fn print_gpu_info<W: Write>(
         } else {
             format!("{total_memory_gb:.0}")
         };
-        format!("{:>11}", format!("{memory_gb:.1}/{total_fmt}GB"))
+        const VRAM_WIDTH: usize = 11;
+        let vram = fit_size_unit(VRAM_WIDTH, |gb_per_unit, unit| match unit {
+            "GB" => format!("{memory_gb:.1}/{total_fmt}GB"),
+            unit => format!(
+                "{:.1}/{:.1}{unit}",
+                memory_gb / gb_per_unit,
+                total_memory_gb / gb_per_unit
+            ),
+        });
+        format!("{vram:>VRAM_WIDTH$}")
     };
     print_colored_text(stdout, &vram_display, Color::White, None, None);
     print_colored_text(stdout, " Temp:", Color::Magenta, None, None);
@@ -375,7 +384,7 @@ pub fn print_gpu_info<W: Write>(
         memory_percent,
         100.0,
         gauge_width,
-        Some(format!("{memory_gb:.1}GB")),
+        Some(format_size_cell(memory_gb, 1)),
     );
 
     // ANE gauge only for Apple Silicon (in Watts)
