@@ -46,7 +46,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
@@ -137,10 +137,19 @@ struct FrameBodyCache {
     bodies: BodyCells,
 }
 
-type BodyCells = HashMap<(SectionFilter, bool), BodyCell>;
+type BodyCells = HashMap<(SectionFilter, bool), Arc<BodyCell>>;
 
-/// One cached body. The caller that locks the cell while it is empty fills it.
-type BodyCell = Arc<tokio::sync::Mutex<Option<Arc<str>>>>;
+/// One cached body. The caller that holds `filling` while `body` is empty
+/// fills it.
+///
+/// A finished body is read without `filling`. That lock is handed from one
+/// waiting task to the next, so taking it for every request would make
+/// concurrent requests for a finished body run one after the other.
+#[derive(Default)]
+struct BodyCell {
+    body: OnceLock<Arc<str>>,
+    filling: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl FrameBodyCache {
     /// Start over for frame `seq` unless the cache is at that one or a newer
@@ -311,12 +320,17 @@ impl FrameBus {
         let Some(cell) = self.body_cell(frame.seq, *filter, pretty) else {
             return self.serialize(snapshot, *filter, pretty).await;
         };
-        let mut cell = cell.lock_owned().await;
-        if let Some(body) = &*cell {
+        if let Some(body) = cell.body.get() {
+            return Ok(Arc::clone(body));
+        }
+        let filling = Arc::clone(&cell.filling).lock_owned().await;
+        if let Some(body) = cell.body.get() {
             return Ok(Arc::clone(body));
         }
         self.serialize_and(snapshot, *filter, pretty, move |body| {
-            *cell = Some(Arc::clone(body));
+            // Empty until now: only the holder of `filling` sets it.
+            let _ = cell.body.set(Arc::clone(body));
+            drop(filling);
         })
         .await
     }
@@ -362,7 +376,7 @@ impl FrameBus {
 
     /// The cache cell of one key, or `None` when frame `seq` is older than the
     /// cached one: it is not cached and never will be.
-    fn body_cell(&self, seq: u64, filter: SectionFilter, pretty: bool) -> Option<BodyCell> {
+    fn body_cell(&self, seq: u64, filter: SectionFilter, pretty: bool) -> Option<Arc<BodyCell>> {
         let mut cache = lock_ignoring_poison(&self.inner.bodies);
         if seq < cache.seq {
             return None;

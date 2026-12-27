@@ -276,6 +276,28 @@ async fn a_disconnecting_client_does_not_lose_the_body_others_wait_for() {
     assert_eq!(serializations(&bus), 1);
 }
 
+/// A finished body is handed out without the lock of the caller that fills it:
+/// queueing for that lock halved the throughput of concurrent requests.
+#[tokio::test(flavor = "current_thread")]
+async fn a_finished_body_is_read_without_the_fill_lock() {
+    let bus = FrameBus::new(Duration::from_secs(3), ProcessPolicy::default());
+    bus.publish(make_snapshot("finished")).await;
+    let frame = bus.latest().await.expect("frame");
+    let filter = default_filter();
+    let body = bus.body_for(&frame, &filter, false).await.expect("body");
+
+    let cell = bus.body_cell(frame.seq, filter, false).expect("cell");
+    let _filling = cell.filling.lock().await;
+    let again = tokio::time::timeout(
+        Duration::from_secs(10),
+        bus.body_for(&frame, &filter, false),
+    )
+    .await
+    .expect("a finished body must not wait for the lock")
+    .expect("body");
+    assert!(Arc::ptr_eq(&body, &again));
+}
+
 /// Requests for many different bodies occupy a few threads of the blocking
 /// pool, which the device readers use as well. A client that disconnects while
 /// its request waits leaves no work behind.
@@ -353,7 +375,7 @@ async fn different_keys_do_not_block_each_other() {
     let cell = bus
         .body_cell(frame.seq, default_filter(), false)
         .expect("cell");
-    let slow = cell.lock_owned().await;
+    let slow = cell.filling.lock().await;
 
     let limit = Duration::from_secs(10);
     tokio::time::timeout(limit, bus.body_for(&frame, &gpu_only, false))
