@@ -22,8 +22,10 @@ use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
+use tracing::subscriber::NoSubscriber;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+use crate::api::file_log;
 use crate::api::latch::Latch;
 use crate::api::shutdown::{mark_serving, serve_until, shutdown_signal};
 
@@ -103,26 +105,37 @@ fn set_socket_permissions(path: &std::path::Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, permissions)
 }
 
-/// Run the API server with TCP and optionally Unix Domain Socket listeners.
-pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
-    // `try_init` rather than `init`: a host may have installed a
-    // subscriber already, and `init` panics in that case. The Windows
-    // service host does exactly that, because stdout is void under the
-    // Service Control Manager and its logs have to reach a file under
-    // %PROGRAMDATA% instead (issue #311). On every other entry point
-    // nothing has registered a subscriber yet, so this still installs
-    // the stdout layer as before.
+/// Log to daily files in `ALL_SMI_LOG_DIR` when that is set and usable, and
+/// to standard output otherwise.
+fn init_logging() {
+    // A host may have installed a subscriber already. The Windows service
+    // host does, because stdout is void under the Service Control Manager
+    // and its logs have to reach a file under %PROGRAMDATA% instead (issue
+    // #311). Do not create a log file next to it that would stay empty.
+    let has_subscriber = tracing::dispatcher::get_default(|current| !current.is::<NoSubscriber>());
+    if !has_subscriber && let Some(dir) = file_log::dir_from_env() {
+        match file_log::init(&dir) {
+            Ok(_) => return,
+            Err(e) => eprintln!(
+                "warning: {e} (from {}); logging to standard output instead",
+                file_log::LOG_DIR_ENV
+            ),
+        }
+    }
+    // `try_init` rather than `init`, which panics when there already is one.
     if tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "all_smi=debug,tower_http=debug".into()),
-        )
+        .with(super::log_filter())
         .with(tracing_subscriber::fmt::layer())
         .try_init()
         .is_err()
     {
         tracing::debug!("a tracing subscriber is already installed; keeping the host's");
     }
+}
+
+/// Run the API server with TCP and optionally Unix Domain Socket listeners.
+pub async fn run_api_mode(args: &ApiArgs, settings: &Settings) {
+    init_logging();
 
     println!("Starting API mode...");
     // Build the state with the merged energy config so the integrator's

@@ -138,6 +138,18 @@ pub struct ServiceInstallArgs {
     /// overwritten.
     #[arg(long)]
     pub force: bool,
+
+    /// Register this executable for the system scope although an account
+    /// other than root (Administrators on Windows) can replace it.
+    ///
+    /// The service runs whatever is at that path at every start, by
+    /// default as root or LocalSystem, so without this flag `install`
+    /// refuses a file or directory that somebody else owns or can write
+    /// to. Prefer installing from a copy in a protected directory, such as
+    /// `/usr/local/bin` or `C:\Program Files\all-smi`. `--force` does not
+    /// imply it. Has no effect in `--user` scope.
+    #[arg(long)]
+    pub allow_untrusted_path: bool,
 }
 
 #[derive(Args, Clone, Debug)]

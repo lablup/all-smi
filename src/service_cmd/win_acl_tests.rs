@@ -231,6 +231,43 @@ fn trust_verdict_adopts_a_directory_that_still_has_the_inherited_permissions() {
     }
 }
 
+/// The permissions of `C:\`: every user may create directories in it.
+#[test]
+fn trust_verdict_lets_users_add_to_a_directory_further_up() {
+    const USERS: &str = "S-1-5-11";
+    const ADD_SUBDIRECTORY: u32 = 0x4;
+    const DELETE: u32 = 0x1_0000;
+    let drive = Path::new("/");
+    let folder = Path::new("/tools");
+
+    let root = secured(vec![allow(ADD_SUBDIRECTORY, USERS)]);
+    assert!(judge(&root, Policy::strict(None)).is_err());
+    assert_eq!(judge(&root, Policy::ancestor(drive)), Ok(()));
+    assert_eq!(judge(&root, Policy::ancestor(folder)), Ok(()));
+
+    // Delete child, change permissions, take ownership, full control.
+    for bit in [0x40, 0x4_0000, 0x8_0000, 0x1000_0000] {
+        let security = secured(vec![allow(bit, USERS)]);
+        for path in [drive, folder] {
+            assert!(
+                judge(&security, Policy::ancestor(path)).is_err(),
+                "{bit:#x}"
+            );
+        }
+    }
+
+    // A volume's root directory cannot be deleted.
+    let deletable = secured(vec![allow(DELETE, USERS)]);
+    assert!(judge(&deletable, Policy::ancestor(folder)).is_err());
+    assert_eq!(judge(&deletable, Policy::ancestor(drive)), Ok(()));
+
+    let foreign = Security {
+        owner: OwnerClass::from_sid(USERS),
+        ..secured(Vec::new())
+    };
+    assert!(judge(&foreign, Policy::ancestor(folder)).is_err());
+}
+
 #[test]
 fn trust_verdict_wants_a_regular_file_with_one_name() {
     let policy = Policy::file(Some(SID_LOCAL_SERVICE));

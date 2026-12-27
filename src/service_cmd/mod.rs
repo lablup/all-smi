@@ -59,11 +59,12 @@
     allow(dead_code)
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::cli::ServiceAction;
 
 pub mod detect;
+pub mod exe_trust;
 
 // Each backend compiles on its own platform, and under `cfg(test)`
 // everywhere else so its pure logic (definition rendering, supervisor
@@ -216,6 +217,8 @@ pub struct InstallSpec {
     pub start_now: bool,
     /// Overwrite a definition this tool did not write.
     pub force: bool,
+    /// Register an executable that [`exe_trust::check`] refuses.
+    pub allow_untrusted_path: bool,
 }
 
 /// Observed state of the service in one scope.
@@ -273,6 +276,13 @@ pub enum ServiceError {
 /// definition carrying the managed-by marker updates it in place, and
 /// `stop` on an already-stopped service succeeds.
 pub trait ServiceBackend {
+    /// Whether an install could go ahead at all: the platform has the
+    /// supervisor and the scope, and the caller has the rights. Asked
+    /// before anything about the request itself is judged, so that the
+    /// first refusal names the first thing to fix.
+    fn preflight(&self, _scope: Scope) -> Result<(), ServiceError> {
+        Ok(())
+    }
     /// Write the service definition and register it for boot.
     fn install(&self, spec: &InstallSpec) -> Result<(), ServiceError>;
     /// Stop, deregister, and remove the service definition. Refuses a
@@ -398,6 +408,77 @@ pub fn current_exe_canonical() -> Result<PathBuf, ServiceError> {
     Ok(exe.canonicalize().unwrap_or(exe))
 }
 
+/// Whether `name` can go into a service definition as an account name:
+/// only ASCII letters, digits, `_`, `-`, and `.`.
+///
+/// The systemd and launchd renderers write it unescaped. Not for Windows,
+/// where account names contain spaces and backslashes.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn validate_service_account(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Decide whether `exe` may be registered in `scope`.
+///
+/// A user service runs with the rights of the user who can replace the
+/// file, so only the system scope needs the check. `Ok(Some)` is a warning
+/// to print: the check failed and `allow_untrusted` overrides it.
+fn accept_executable(
+    scope: Scope,
+    allow_untrusted: bool,
+    exe: &Path,
+    check: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Option<String>, ServiceError> {
+    if scope == Scope::User {
+        return Ok(None);
+    }
+    let Err(reason) = check(exe) else {
+        return Ok(None);
+    };
+    if allow_untrusted {
+        return Ok(Some(format!(
+            "{reason}. Registering it anyway because of --allow-untrusted-path: whoever can \
+             replace the executable decides what the service runs."
+        )));
+    }
+    Err(ServiceError::Conflict(format!(
+        "refusing to install a system service that runs {}: {reason}. Whoever can replace the \
+         executable decides what the service runs. {} To accept the risk instead, pass \
+         --allow-untrusted-path.",
+        exe.display(),
+        exe_trust::advice(exe)
+    )))
+}
+
+/// The part of `install` after the package-manager refusal. `check` is
+/// [`exe_trust::check`], except in tests.
+fn install(
+    backend: &dyn ServiceBackend,
+    spec: &InstallSpec,
+    exe: &Path,
+    check: impl FnOnce(&Path) -> Result<(), String>,
+) -> i32 {
+    let result = backend
+        .preflight(spec.scope)
+        .and_then(|()| accept_executable(spec.scope, spec.allow_untrusted_path, exe, check))
+        .and_then(|warning| {
+            if let Some(warning) = warning {
+                eprintln!("warning: {warning}");
+            }
+            backend.install(spec)
+        });
+    match result {
+        Ok(()) => {
+            report_install_success(spec);
+            EXIT_OK
+        }
+        Err(e) => report(&e),
+    }
+}
+
 /// CLI entry point. Returns the process exit code; see the module-level
 /// "Exit codes" section.
 pub fn run(action: &ServiceAction) -> i32 {
@@ -431,12 +512,14 @@ pub fn run(action: &ServiceAction) -> i32 {
                 service_user: args.service_user.clone(),
                 start_now: args.now,
                 force: args.force,
+                allow_untrusted_path: args.allow_untrusted_path,
             };
-            match backend.install(&spec) {
-                Ok(()) => {
-                    report_install_success(&spec);
-                    EXIT_OK
-                }
+            #[cfg(windows)]
+            let exe = scm_backend::executable_to_register();
+            #[cfg(not(windows))]
+            let exe = current_exe_canonical();
+            match exe {
+                Ok(exe) => install(backend.as_ref(), &spec, &exe, exe_trust::check),
                 Err(e) => report(&e),
             }
         }

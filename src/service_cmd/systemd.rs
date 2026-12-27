@@ -298,11 +298,16 @@ pub fn parse_show_output(raw: &str) -> ServiceStatus {
 }
 
 impl ServiceBackend for SystemdBackend {
-    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
         require_systemd()?;
-        if spec.scope == Scope::System {
+        if scope == Scope::System {
             require_elevation("install")?;
         }
+        Ok(())
+    }
+
+    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
+        self.preflight(spec.scope)?;
 
         let path = unit_path(spec.scope)?;
         guard_managed(&path, spec.force, "overwrite")?;

@@ -327,6 +327,11 @@ boot.
 the binary, or when the existing service definition lacks the
 \fB# Managed by 'all\-smi service'\fR marker.
 .TP
+.B \-\-allow\-untrusted\-path
+(\fBinstall\fR only) Register a system service although an account other than
+root (Administrators on Windows) can replace the executable. Prints a warning.
+Not implied by \fB\-\-force\fR.
+.TP
 .B \-\-json
 (\fBstatus\fR only) Emit a machine\-readable object instead of the human summary.
 Schema: \fB{ "installed": bool, "enabled": bool|null, "running": bool, "pid":
@@ -353,6 +358,21 @@ for a
 query on a stopped or absent service, and
 .B 1
 for every failure.
+.PP
+A system service runs the registered executable at every start, by default as
+root or LocalSystem. A system\-wide \fBinstall\fR therefore refuses an
+executable that someone else can replace. On Linux and macOS the file and every
+directory above it must belong to root and must not be writable by others or by
+a group other than gid 0 (on macOS also \fIadmin\fR). On Windows, no account
+other than the system, Administrators, and TrustedInstaller may be able to change the file
+or its folder, or to replace a folder above. A binary in a home directory or a Homebrew
+prefix does not pass; install from a root\-owned copy:
+.RS
+.nf
+sudo install \-m 0755 "$(command \-v all\-smi)" /usr/local/bin/
+sudo /usr/local/bin/all\-smi service install \-\-now
+.fi
+.RE
 .\" Additional platform subsections (macOS launchd, Windows Service Control
 .\" Manager) are appended below the Linux subsection as they land.
 .SS Linux (systemd)
@@ -402,14 +422,24 @@ touch a unit file lacking the \fB# Managed by 'all\-smi service'\fR marker.
 .PP
 The unit enables \fBNoNewPrivileges\fR, \fBProtectSystem=strict\fR,
 \fBProtectHome\fR, \fBPrivateTmp\fR, \fBProtectKernelModules\fR,
-\fBProtectControlGroups\fR, and \fBRestrictSUIDSGID\fR. \fBPrivateDevices=\fR
+\fBProtectControlGroups\fR, \fBProtectKernelTunables\fR,
+\fBProtectKernelLogs\fR, \fBProtectHostname\fR, \fBLockPersonality\fR,
+\fBRestrictNamespaces\fR, \fBRestrictRealtime\fR, and
+\fBRestrictSUIDSGID\fR, allows IP, Unix, and netlink sockets and the
+\fB@system\-service\fR system calls only, and sets \fBLimitNOFILE=4096\fR,
+\fBTasksMax=1024\fR, and \fBMemoryMax=1G\fR. A unit with an account also has an
+empty \fBCapabilityBoundingSet=\fR; one that runs as root does not.
+\fBPrivateDevices=\fR
 and \fBProtectProc=\fR are deliberately absent: the former would hide
 \fI/dev/nvidia*\fR and \fI/dev/dri/*\fR from NVML and the AMD/Intel readers,
 the latter would hide the processes the process\-metrics reader enumerates.
 .PP
-A user\-scope unit keeps only the hardening that needs no privilege,
-\fBNoNewPrivileges=\fR and \fBRestrictSUIDSGID=\fR, and drops
-\fBSupplementaryGroups=\fR, \fBProtectKernelModules=\fR, \fBProtectSystem=\fR,
+A user\-scope unit keeps only what needs no privilege,
+\fBNoNewPrivileges=\fR, the system call and socket restrictions, and the
+resource limits, and drops
+\fBSupplementaryGroups=\fR, \fBCapabilityBoundingSet=\fR,
+\fBProtectKernelTunables=\fR, \fBProtectKernelLogs=\fR,
+\fBProtectHostname=\fR, \fBProtectKernelModules=\fR, \fBProtectSystem=\fR,
 \fBProtectHome=\fR, \fBPrivateTmp=\fR, and \fBProtectControlGroups=\fR. A
 per\-user manager runs unprivileged, and a directive whose setup it cannot
 perform makes the unit fail before \fBExecStart\fR, so the service never starts:
@@ -907,8 +937,10 @@ declaration has to stay on line 1, so unlike a systemd unit the marker cannot
 be the first line); the subcommand refuses to overwrite or remove a plist
 without it unless \fB--force\fR is passed. The canonical source is
 \fIpackaging/launchd/com.lablup.all-smi.plist\fR in the all-smi source tree.
-Logs go to \fI/var/log/all-smi/all-smi.log\fR and
-\fI~/Library/Logs/all-smi/all-smi.log\fR respectively;
+Logs go to \fIall-smi.<date>.log\fR in \fI/var/log/all-smi\fR and
+\fI~/Library/Logs/all-smi\fR respectively, with daily rotation and the last 14
+files retained. \fIall-smi.log\fR next to them has the startup messages and
+panics that launchd captures;
 .B uninstall
 leaves them in place.
 .TP
@@ -993,8 +1025,16 @@ integration. Default: 10.
 .B ALL_SMI_AMD_PLUGIN
 Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
 .TP
+.B ALL_SMI_LOG_DIR
+Directory in which \fBall\-smi api\fR writes daily log files
+(\fIall\-smi.<date>.log\fR, the last 14 are kept) instead of logging to
+standard output. If it cannot be used, all\-smi prints a warning and logs to
+standard output.
+.TP
 .B RUST_LOG
-Set logging level (e.g., debug, info, warn, error)
+Set logging level (e.g., debug, info, warn, error). The default is
+\fBall_smi=info,tower_http=warn\fR. Requests are logged with
+\fBtower_http=debug\fR.
 .SH NOTES
 .IP \(bu 3
 On macOS, no sudo permissions are required (uses native APIs: IOReport, SMC, NSProcessInfo)

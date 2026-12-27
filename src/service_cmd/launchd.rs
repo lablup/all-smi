@@ -172,10 +172,15 @@ fn write_plist(path: &Path, contents: &str) -> Result<(), ServiceError> {
 // ── backend ───────────────────────────────────────────────────────────
 
 impl ServiceBackend for LaunchdBackend {
-    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
-        if spec.scope == Scope::System {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
+        if scope == Scope::System {
             require_elevation("install")?;
         }
+        Ok(())
+    }
+
+    fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
+        self.preflight(spec.scope)?;
         let layout = layout(spec.scope)?;
         guard_managed(&layout.plist, spec.force, "overwrite")?;
 

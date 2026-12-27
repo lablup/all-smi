@@ -77,17 +77,7 @@ pub const STOP_TIMEOUT_SECS: u64 = 30;
 /// rotated log files.
 pub const LOG_DIR_NAME: &str = "logs";
 
-/// Log filename prefix. The rolling appender inserts the date between
-/// the prefix and the suffix, so files are named `all-smi.2026-08-05.log`.
-pub const LOG_FILE_PREFIX: &str = "all-smi";
-
-/// Log filename suffix.
-pub const LOG_FILE_SUFFIX: &str = "log";
-
-/// How many daily log files to retain. Two weeks is enough to
-/// investigate a weekend incident on Monday without letting an idle
-/// exporter fill a system volume.
-pub const LOG_RETENTION_FILES: usize = 14;
+pub use crate::api::file_log::{LOG_FILE_PREFIX, LOG_FILE_SUFFIX, LOG_RETENTION_FILES};
 
 // ---------------------------------------------------------------------
 // Raw Win32 values

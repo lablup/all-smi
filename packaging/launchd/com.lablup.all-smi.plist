@@ -24,6 +24,11 @@
 	<string>Background</string>
 	<key>WorkingDirectory</key>
 	<string>/</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>ALL_SMI_LOG_DIR</key>
+		<string>/var/log/all-smi</string>
+	</dict>
 	<key>UserName</key>
 	<string>root</string>
 	<key>GroupName</key>

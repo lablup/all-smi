@@ -85,6 +85,92 @@ fn system_scope_without_service_user_runs_as_root() {
     assert!(unit.contains("ProtectSystem=strict"));
 }
 
+/// What issue #578 added to the shipped unit, apart from the capability
+/// bounding set, which depends on the account.
+const EXTENDED_HARDENING: &[&str] = &[
+    "ProtectKernelTunables=true",
+    "ProtectKernelLogs=true",
+    "ProtectHostname=true",
+    "LockPersonality=true",
+    "RestrictNamespaces=true",
+    "RestrictRealtime=true",
+    "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK",
+    "SystemCallArchitectures=native",
+    "SystemCallFilter=@system-service",
+    "SystemCallErrorNumber=EPERM",
+    "UMask=0077",
+    "LimitNOFILE=4096",
+    "TasksMax=1024",
+    "MemoryMax=1G",
+];
+
+fn has_line(unit: &str, line: &str) -> bool {
+    unit.lines().any(|l| l == line)
+}
+
+#[test]
+fn system_render_carries_the_extended_hardening_set() {
+    let unit = system_unit(Some("all-smi"));
+    for directive in EXTENDED_HARDENING {
+        assert!(has_line(&unit, directive), "{directive} missing:\n{unit}");
+    }
+    assert!(has_line(&unit, "CapabilityBoundingSet="), "got:\n{unit}");
+}
+
+/// Whether every vendor reader works for root without capabilities needs
+/// hardware to find out (#354).
+#[test]
+fn root_system_render_drops_the_empty_capability_bounding_set() {
+    for account in [None, Some("root"), Some("0")] {
+        let unit = system_unit(account);
+        assert!(!unit.contains("CapabilityBoundingSet"), "got:\n{unit}");
+        for directive in EXTENDED_HARDENING {
+            assert!(has_line(&unit, directive), "{directive} missing:\n{unit}");
+        }
+    }
+}
+
+#[test]
+fn user_render_drops_the_namespace_and_capability_directives() {
+    let unit = user_unit();
+    const DROPPED: &[&str] = &[
+        "ProtectKernelTunables=true",
+        "ProtectKernelLogs=true",
+        "ProtectHostname=true",
+    ];
+    assert!(!unit.contains("CapabilityBoundingSet"), "got:\n{unit}");
+    for directive in EXTENDED_HARDENING {
+        assert_eq!(
+            has_line(&unit, directive),
+            !DROPPED.contains(directive),
+            "{directive}:\n{unit}"
+        );
+    }
+}
+
+#[test]
+fn an_account_that_could_change_the_unit_is_rejected() {
+    let render = |scope, account| {
+        render_unit(&RenderParams {
+            scope,
+            exec_path: Path::new("/usr/local/bin/all-smi"),
+            service_user: Some(account),
+        })
+    };
+    for name in ["", "a\nExecStartPre=/bin/true", "a b", "a=b", "%i"] {
+        let error = render(Scope::System, name).expect_err(name);
+        assert!(matches!(error, RenderError::UnsafeAccount(_)), "{name}");
+        assert!(!error.to_string().contains('\n'), "{error}");
+        // User scope ignores the account.
+        assert!(render(Scope::User, name).is_ok(), "{name}");
+    }
+    for name in ["all-smi", "svc_gpu.1"] {
+        let unit = render(Scope::System, name).expect(name);
+        assert!(has_line(&unit, &format!("User={name}")), "got:\n{unit}");
+        assert!(has_line(&unit, &format!("Group={name}")), "got:\n{unit}");
+    }
+}
+
 #[test]
 fn system_scope_injects_the_requested_account() {
     let unit = system_unit(Some("metrics"));
@@ -264,6 +350,20 @@ fn every_service_directive_in_the_user_render_is_classified() {
         "CacheDirectory=",
         "NoNewPrivileges=",
         "RestrictSUIDSGID=",
+        // Seccomp filters, which `NoNewPrivileges=true` makes available
+        // without a capability.
+        "LockPersonality=",
+        "RestrictNamespaces=",
+        "RestrictRealtime=",
+        "RestrictAddressFamilies=",
+        "SystemCallArchitectures=",
+        "SystemCallFilter=",
+        "SystemCallErrorNumber=",
+        // Process attributes and settings of the user's own cgroup.
+        "UMask=",
+        "LimitNOFILE=",
+        "TasksMax=",
+        "MemoryMax=",
     ];
 
     let unit = user_unit();

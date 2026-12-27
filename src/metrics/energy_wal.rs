@@ -735,7 +735,7 @@ pub fn spawn_wal_flush_task(
                 // cycle would delay the shutdown.
                 biased;
                 _ = &mut shutdown_rx => {
-                    tracing::debug!("energy WAL: shutdown requested; performing final flush");
+                    tracing::info!("energy WAL: shutdown requested; performing final flush");
                     flush_cycle(&mut session, &wal_path, &shared_state, Cycle::Final).await;
                     return;
                 }

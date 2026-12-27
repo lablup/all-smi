@@ -67,6 +67,12 @@
 - `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone. A host whose probes all time out is no longer shown as connected (#565).
 - The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
 - `--ssh-hostfile` is never read past its 10 MiB limit (#565).
+- **Breaking:** `sudo all-smi service install` now refuses an executable that an account other than root (Administrators on Windows) can replace, such as one in a home directory, a build tree, or a Homebrew prefix. Install from a root-owned copy, for example in `/usr/local/bin`, or pass the new `--allow-untrusted-path`. `--user` installs and services that are already installed are not affected (#578).
+- `all-smi api` no longer logs every request by default. The default filter is now `all_smi=info,tower_http=warn`; set `RUST_LOG=all_smi=debug,tower_http=debug` for the previous one (#578).
+- The macOS service now logs to `all-smi.<date>.log`, with daily rotation and 14 files kept, instead of an ever-growing `all-smi.log`, which keeps only startup messages and panics. Run `service install --now` again to switch an existing service. The new variable `ALL_SMI_LOG_DIR` does the same for any `all-smi api` (#578).
+- The systemd unit now also restricts system calls, socket types, namespaces, and access to kernel settings, and limits the service to 1 GiB of memory, 1024 tasks, and 4096 open files. The packaged unit runs without capabilities. See [Sandbox and limits](docs/services.md#linux-systemd) if a vendor tool stops working (#578).
+- `service install --service-user` on Linux now refuses account names with characters other than ASCII letters, digits, `_`, `-`, and `.` (#578).
+- `all-smi api` without a terminal no longer runs `sudo -n -v` at startup, and rejected `/events` subscriptions are logged at most once a minute (#578).
 
 ## v0.31.3 (2026/12/27)
 

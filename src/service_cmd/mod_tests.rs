@@ -68,9 +68,127 @@ fn install_spec_is_comparable() {
         service_user: Some("all-smi".to_string()),
         start_now: true,
         force: false,
+        allow_untrusted_path: false,
     };
     let b = a.clone();
     assert_eq!(a, b);
+}
+
+/// Records whether an install got through to it.
+#[derive(Default)]
+struct FakeBackend {
+    installed: std::cell::Cell<bool>,
+    unelevated: bool,
+}
+
+impl ServiceBackend for FakeBackend {
+    fn preflight(&self, _scope: Scope) -> Result<(), ServiceError> {
+        if self.unelevated {
+            return Err(ServiceError::NeedsElevation("requires root".to_string()));
+        }
+        Ok(())
+    }
+    fn install(&self, _spec: &InstallSpec) -> Result<(), ServiceError> {
+        self.installed.set(true);
+        Ok(())
+    }
+    fn uninstall(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn start(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn stop(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn restart(&self, _scope: Scope) -> Result<(), ServiceError> {
+        unreachable!()
+    }
+    fn status(&self, _scope: Scope) -> Result<ServiceStatus, ServiceError> {
+        unreachable!()
+    }
+}
+
+fn spec(scope: Scope, allow_untrusted_path: bool) -> InstallSpec {
+    InstallSpec {
+        scope,
+        service_user: None,
+        start_now: false,
+        // Must not waive the check.
+        force: true,
+        allow_untrusted_path,
+    }
+}
+
+#[test]
+fn a_system_install_from_an_untrusted_path_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().canonicalize().unwrap().join("all-smi");
+    std::fs::write(&exe, b"").unwrap();
+
+    // The real check, which refuses everything below a temporary directory
+    // on Unix and, on Windows, below a user's profile.
+    let backend = FakeBackend::default();
+    let code = install(&backend, &spec(Scope::System, false), &exe, |exe| {
+        if cfg!(windows) {
+            // An elevated test run owns its files as Administrators.
+            return Err("untrusted".to_string());
+        }
+        exe_trust::check(exe)
+    });
+    assert_eq!(code, EXIT_ERROR);
+    assert!(!backend.installed.get());
+
+    let backend = FakeBackend::default();
+    let code = install(&backend, &spec(Scope::System, true), &exe, exe_trust::check);
+    assert_eq!(code, EXIT_OK);
+    assert!(backend.installed.get());
+}
+
+#[test]
+fn a_user_install_does_not_run_the_check() {
+    let backend = FakeBackend::default();
+    let exe = Path::new("/home/dev/.cargo/bin/all-smi");
+    let code = install(&backend, &spec(Scope::User, false), exe, |_| {
+        panic!("the check must not run")
+    });
+    assert_eq!(code, EXIT_OK);
+    assert!(backend.installed.get());
+}
+
+#[test]
+fn a_missing_elevation_is_reported_before_the_path_is_judged() {
+    let backend = FakeBackend {
+        unelevated: true,
+        ..FakeBackend::default()
+    };
+    let exe = Path::new("/home/dev/.cargo/bin/all-smi");
+    let code = install(&backend, &spec(Scope::System, false), exe, |_| {
+        panic!("the check must not run")
+    });
+    assert_eq!(code, EXIT_ERROR);
+    assert!(!backend.installed.get());
+}
+
+#[test]
+fn the_refusal_names_the_component_and_both_ways_out() {
+    let exe = Path::new("/home/dev/all-smi");
+    let refuse = |_: &Path| Err("/home/dev is not owned by root".to_string());
+    let error = accept_executable(Scope::System, false, exe, refuse).unwrap_err();
+    assert!(matches!(error, ServiceError::Conflict(_)));
+    let message = error.to_string();
+    for part in [
+        "/home/dev is not owned by root",
+        "--allow-untrusted-path",
+        "service install",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+
+    let warning = accept_executable(Scope::System, true, exe, refuse).unwrap();
+    assert!(warning.unwrap().contains("/home/dev is not owned by root"));
+    let accepted = accept_executable(Scope::System, false, exe, |_| Ok(())).unwrap();
+    assert_eq!(accepted, None);
 }
 
 #[test]

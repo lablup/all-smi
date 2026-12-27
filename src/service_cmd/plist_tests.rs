@@ -37,6 +37,7 @@ const USER_SCOPE_KEPT_KEYS: &[&str] = &[
     "ExitTimeOut",
     "ProcessType",
     "WorkingDirectory",
+    "EnvironmentVariables",
     "SoftResourceLimits",
     "StandardOutPath",
     "StandardErrorPath",
@@ -165,6 +166,33 @@ fn log_paths_follow_the_scope() {
     let user = render(Scope::User, None);
     assert_eq!(user.matches(USER_LOG).count(), 2);
     assert!(!user.contains(SYSTEM_LOG));
+}
+
+/// launchd never rotates the files it opens itself, so the daemon has to be
+/// told where to keep its own (issue #578).
+#[test]
+fn the_rotating_log_goes_next_to_the_launchd_log() {
+    let value = |rendered: &str| -> Option<String> {
+        let mut lines = rendered.lines().map(str::trim);
+        lines.find(|l| *l == "<key>EnvironmentVariables</key>")?;
+        lines.find(|l| *l == "<key>ALL_SMI_LOG_DIR</key>")?;
+        lines.next().map(str::to_string)
+    };
+    let system = "<string>/var/log/all-smi</string>";
+    let user = "<string>/Users/dev/Library/Logs/all-smi</string>";
+    assert_eq!(value(PLIST_TEMPLATE).as_deref(), Some(system));
+    assert_eq!(value(&render(Scope::System, None)).as_deref(), Some(system));
+    assert_eq!(value(&render(Scope::User, None)).as_deref(), Some(user));
+
+    let odd = render_plist(&RenderParams {
+        scope: Scope::User,
+        exec_path: Path::new(EXEC),
+        log_path: Path::new("/Users/a&b/all-smi.log"),
+        service_user: None,
+    })
+    .unwrap();
+    let escaped = "<string>/Users/a&amp;b</string>";
+    assert_eq!(value(&odd).as_deref(), Some(escaped));
 }
 
 #[test]

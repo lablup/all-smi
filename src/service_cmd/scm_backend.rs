@@ -124,6 +124,14 @@ fn open_manager(access: ServiceManagerAccess, verb: &str) -> Result<ServiceManag
     ServiceManager::local_computer(None::<&OsStr>, access).map_err(|e| map_err(verb, &e))
 }
 
+/// Fails with the elevation refusal for a caller who may not install.
+fn open_manager_for_install() -> Result<ServiceManager, ServiceError> {
+    open_manager(
+        ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+        "install",
+    )
+}
+
 /// Open the `all-smi` service, distinguishing "not registered" from
 /// every other failure.
 fn open_service(
@@ -178,7 +186,7 @@ fn read_status(service: &Service, verb: &str) -> Result<ServiceStatus, ServiceEr
 /// Resolve the path to register, with the `\\?\` prefix
 /// `canonicalize` adds unwrapped so `services.msc` shows something an
 /// operator recognises.
-fn executable_to_register() -> Result<PathBuf, ServiceError> {
+pub(super) fn executable_to_register() -> Result<PathBuf, ServiceError> {
     let exe = current_exe_canonical()?;
     match exe.to_str() {
         Some(s) => Ok(PathBuf::from(scm::strip_verbatim_prefix(s))),
@@ -261,6 +269,13 @@ fn apply_extended_config(service: &Service, verb: &str) -> Result<(), ServiceErr
 // ---------------------------------------------------------------------
 
 impl ServiceBackend for ScmBackend {
+    fn preflight(&self, scope: Scope) -> Result<(), ServiceError> {
+        if scope == Scope::User {
+            return Err(scm::user_scope_unsupported());
+        }
+        open_manager_for_install().map(drop)
+    }
+
     fn install(&self, spec: &InstallSpec) -> Result<(), ServiceError> {
         if spec.scope == Scope::User {
             return Err(scm::user_scope_unsupported());
@@ -276,10 +291,7 @@ impl ServiceBackend for ScmBackend {
 
         let exe = executable_to_register()?;
         let info = build_service_info(&exe, spec);
-        let manager = open_manager(
-            ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
-            "install",
-        )?;
+        let manager = open_manager_for_install()?;
 
         let access = ServiceAccess::QUERY_CONFIG
             | ServiceAccess::CHANGE_CONFIG

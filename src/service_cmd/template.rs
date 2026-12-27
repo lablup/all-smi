@@ -27,6 +27,7 @@
 //! |---|---|---|
 //! | `ExecStart=` | canonicalized `current_exe()` | same |
 //! | `User=` / `Group=` | `--service-user` value, or dropped so the service runs as root | dropped |
+//! | `CapabilityBoundingSet=` | dropped when the service runs as root | dropped |
 //! | `WantedBy=` | `multi-user.target` | `default.target` |
 //! | everything in [`USER_SCOPE_DROPPED_PREFIXES`] | kept | dropped |
 //!
@@ -44,7 +45,7 @@
 
 use std::path::Path;
 
-use super::Scope;
+use super::{Scope, validate_service_account};
 
 /// Marker comment stamped as the first line of every unit this tool
 /// writes. `install` and `uninstall` both refuse to touch a unit file
@@ -68,7 +69,9 @@ pub const UNIT_TEMPLATE: &str = include_str!("../../packaging/systemd/all-smi.se
 ///
 /// Directives that are implemented purely with `prctl` or a seccomp
 /// filter need no privilege and are kept in both scopes:
-/// `NoNewPrivileges=` and `RestrictSUIDSGID=`.
+/// `NoNewPrivileges=`, `RestrictSUIDSGID=`, `SystemCallFilter=`, and the
+/// other `Restrict*=` and `Lock*=` directives. So are the resource limits,
+/// which apply to the manager's own processes and cgroup subtree.
 ///
 /// # Verified failure modes
 ///
@@ -94,6 +97,14 @@ pub const USER_SCOPE_DROPPED_PREFIXES: &[&str] = &[
     // 218/CAPABILITIES where unprivileged user namespaces are denied:
     // altering the capability bounding set requires one.
     "ProtectKernelModules=",
+    // Alters the bounding set directly.
+    "CapabilityBoundingSet=",
+    // Both also strip a capability from the bounding set, and need a mount
+    // namespace on top.
+    "ProtectKernelTunables=",
+    "ProtectKernelLogs=",
+    // Needs a UTS namespace.
+    "ProtectHostname=",
     // The following need a private mount namespace, which an
     // unprivileged manager can only obtain through a user namespace.
     // Ubuntu 24.04 and later restrict those through AppArmor, and a unit
@@ -134,8 +145,7 @@ pub struct RenderParams<'a> {
     pub service_user: Option<&'a str>,
 }
 
-/// Reasons an executable path cannot be expressed in a systemd
-/// `ExecStart=` line.
+/// Reasons an install cannot be expressed as a systemd unit.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
     #[error(
@@ -148,12 +158,25 @@ pub enum RenderError {
          double quote, a backslash, or a newline); move the binary to a plainer path"
     )]
     UnsafePath(String),
+    #[error(
+        "account name `{0}` contains a character that is not allowed in a systemd User= (only \
+         letters, digits, `_`, `-`, and `.`)"
+    )]
+    UnsafeAccount(String),
 }
 
 /// Render the unit for one install.
 pub fn render_unit(params: &RenderParams<'_>) -> Result<String, RenderError> {
     let exec = exec_start_token(params.exec_path)?;
     let user_scope = params.scope == Scope::User;
+    let account = params.service_user.filter(|_| !user_scope);
+    if let Some(name) = account
+        && !validate_service_account(name)
+    {
+        return Err(RenderError::UnsafeAccount(name.escape_debug().to_string()));
+    }
+
+    let runs_as_root = account.is_none_or(|name| name == "root" || name == "0");
 
     let mut out = String::with_capacity(UNIT_TEMPLATE.len() + 512);
     out.push_str(MANAGED_MARKER);
@@ -171,13 +194,11 @@ pub fn render_unit(params: &RenderParams<'_>) -> Result<String, RenderError> {
         }
 
         if key.starts_with("User=") || key.starts_with("Group=") {
-            if user_scope {
-                continue;
-            }
             // Without an explicit account the unit runs as root, which
             // is the documented default for subcommand installs: vendor
-            // CLIs differ too much for a safe guess.
-            if let Some(account) = params.service_user {
+            // CLIs differ too much for a safe guess. A user manager cannot
+            // change the account at all.
+            if let Some(account) = account {
                 let directive = if key.starts_with("User=") {
                     "User"
                 } else {
@@ -185,6 +206,12 @@ pub fn render_unit(params: &RenderParams<'_>) -> Result<String, RenderError> {
                 };
                 out.push_str(&format!("{directive}={account}\n"));
             }
+            continue;
+        }
+
+        // Whether every vendor reader works for root without capabilities
+        // is not known yet (#354).
+        if runs_as_root && key.starts_with("CapabilityBoundingSet=") {
             continue;
         }
 
