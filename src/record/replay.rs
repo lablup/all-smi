@@ -54,7 +54,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use zstd::stream::read::Decoder as ZstdDecoder;
 
-use crate::snapshot::Snapshot;
+use crate::parsing::sanitize::{MAX_TEXT_BYTES, sanitize_text_in_place};
+use crate::snapshot::{IngestLimits, Snapshot};
 
 /// Max number of data frames retained in the back-scroll cache. Bounds the
 /// memory footprint of replay for files of any size. The forward
@@ -93,7 +94,7 @@ pub const SCAN_BUDGET_PER_TICK: usize = 1024;
 /// Errors surfaced by the replay pipeline.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayError {
-    #[error("replay: cannot open `{path}`: {source}")]
+    #[error("replay: cannot open {path:?}: {source}")]
     Open {
         path: PathBuf,
         #[source]
@@ -103,9 +104,9 @@ pub enum ReplayError {
     Io(#[from] io::Error),
     #[error("replay: unsupported schema version {found}, this all-smi supports schema 1")]
     UnsupportedSchema { found: u32 },
-    #[error("replay: no usable frames in `{0}`")]
+    #[error("replay: no usable frames in {0:?}")]
     Empty(PathBuf),
-    #[error("replay: invalid timecode `{0}` — use HH:MM:SS, MM:SS, or seconds")]
+    #[error("replay: invalid timecode {0:?} — use HH:MM:SS, MM:SS, or seconds")]
     InvalidTimecode(String),
     #[error("replay: frame sequence overflow at line {line}")]
     SeqOverflow { line: u64 },
@@ -437,6 +438,10 @@ impl Replayer {
                 );
                 hosts.truncate(MAX_HEADER_HOSTS);
             }
+            // The hosts become tab labels.
+            for host in &mut hosts {
+                sanitize_text_in_place(host, MAX_TEXT_BYTES);
+            }
             return Ok(ClassifiedLine::Header(ReplayHeader {
                 interval_ms: raw.interval_ms,
                 hosts,
@@ -482,7 +487,7 @@ impl Replayer {
         // Data frame: full `Snapshot` parse.
         #[cfg(test)]
         DECODED_FRAMES.with(|count| count.set(count.get() + 1));
-        let snap: Snapshot = match serde_json::from_str(trimmed) {
+        let mut snap: Snapshot = match serde_json::from_str(trimmed) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(
@@ -494,6 +499,20 @@ impl Replayer {
                 return Ok(ClassifiedLine::Ignore);
             }
         };
+        // Clean the frame before it is cached, so the cost is paid once per
+        // decode and every consumer of the cache gets safe strings.
+        let recorded_rows = snap.device_count();
+        snap.sanitize_untrusted(&IngestLimits::RECORDING);
+        let kept_rows = snap.device_count();
+        if kept_rows < recorded_rows {
+            tracing::warn!(
+                path = %self.path.display(),
+                line = self.line_number,
+                recorded_rows,
+                kept_rows,
+                "replay: data frame exceeds the row caps, truncating"
+            );
+        }
         Ok(ClassifiedLine::Data(snap))
     }
 
@@ -1684,6 +1703,46 @@ mod tests {
             header.hosts.len()
         );
         assert_eq!(header.hosts.len(), MAX_HEADER_HOSTS);
+    }
+
+    /// Header hosts become tab labels, so they are cleaned like frame strings.
+    #[test]
+    fn replayer_sanitizes_header_hosts_and_frames() {
+        use crate::parsing::sanitize::is_terminal_unsafe;
+        use crate::snapshot::options::sanitize_tests::{TAINT, tainted_snapshot_json};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tainted.ndjson");
+        let header =
+            serde_json::json!({"schema": 1, "header": true, "hosts": [format!("node{TAINT}")]});
+        std::fs::write(&path, format!("{header}\n{}\n", tainted_snapshot_json())).unwrap();
+
+        let r = Replayer::open(&path).unwrap();
+        assert_eq!(r.header().unwrap().hosts, ["node "]);
+        let snap = &r.current().unwrap().snapshot;
+        let gpu = &snap.gpus.as_ref().unwrap()[0];
+        let process = &snap.processes.as_ref().unwrap()[0];
+        for s in [&snap.hostname, &gpu.host_id, &gpu.name, &process.command] {
+            assert!(!s.chars().any(is_terminal_unsafe), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn replayer_truncates_oversized_process_section() {
+        const ROW: &str = r#"{"device_id":0,"device_uuid":"","pid":1,"process_name":"","used_memory":0,"cpu_percent":0,"memory_percent":0,"memory_rss":0,"memory_vms":0,"user":"","state":"","start_time":"","cpu_time":0,"command":"","ppid":0,"threads":0,"uses_gpu":false,"priority":0,"nice_value":0,"gpu_utilization":0}"#;
+        let max = crate::snapshot::IngestLimits::RECORDING.process_rows;
+        let rows = vec![ROW; max + 1].join(",");
+        let line = format!(
+            r#"{{"schema":1,"timestamp":"2026-04-20T00:00:00Z","hostname":"a","processes":[{rows}]}}"#
+        );
+        assert!(line.len() < MAX_LINE_BYTES, "the line cap must not apply");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many-processes.ndjson");
+        std::fs::write(&path, line).unwrap();
+
+        let r = Replayer::open(&path).unwrap();
+        let kept = r.current().unwrap().snapshot.processes.as_ref().unwrap();
+        assert_eq!(kept.len(), max);
     }
 
     /// F4 cont'd: a data-frame count approaching `u64::MAX` must fail

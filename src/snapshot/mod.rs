@@ -50,7 +50,8 @@ pub use collector::{
 };
 // Re-exports that form the public library surface (src/lib.rs re-exports them).
 pub use options::{
-    SNAPSHOT_SCHEMA_VERSION, Snapshot, SnapshotError, SnapshotHardFailure, SnapshotOptions,
+    IngestLimits, SNAPSHOT_SCHEMA_VERSION, Snapshot, SnapshotError, SnapshotHardFailure,
+    SnapshotOptions,
 };
 
 /// Run the snapshot subcommand end-to-end: collect N samples, serialize
