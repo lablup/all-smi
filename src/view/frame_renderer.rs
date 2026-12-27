@@ -27,8 +27,10 @@ use crossterm::{
     style::{Color, Print},
 };
 
+use crate::app_state::ConnectionStatus;
 use crate::cli::ViewArgs;
 use crate::device::ProcessInfo;
+use crate::parsing::common::strip_control_chars;
 use crate::ui::activity_panel;
 use crate::ui::buffer::BufferWriter;
 use crate::ui::dashboard::{draw_dashboard_items, draw_system_view};
@@ -50,6 +52,9 @@ use crate::ui::tabs::is_users_tab_active;
 use crate::ui::text::{marquee_offset, print_colored_text};
 use crate::view::render_snapshot::RenderSnapshot;
 use crate::view::view_cache::ViewCache;
+
+/// Rows of the disconnection notice that may hold the cause.
+const MAX_CAUSE_ROWS: usize = 4;
 
 /// Stateless frame renderer that operates on a `RenderSnapshot`.
 ///
@@ -581,7 +586,13 @@ impl FrameRenderer {
             };
 
         if !is_connected {
-            Self::render_disconnection_notification(buffer, current_hostname, width);
+            let status = snapshot.heavy.connection_status.get(current_hostname);
+            Self::render_disconnection_notification(
+                buffer,
+                current_hostname,
+                width,
+                status.filter(|s| s.url.starts_with("ssh://")),
+            );
             return;
         }
 
@@ -667,7 +678,15 @@ impl FrameRenderer {
             .collect()
     }
 
-    fn render_disconnection_notification(buffer: &mut BufferWriter, hostname: &str, width: usize) {
+    /// `ssh_status` is the status of an SSH host. Its error names what the
+    /// operator has to fix (a rejected key, an unknown host key), and the TUI
+    /// has no log that would show it.
+    fn render_disconnection_notification(
+        buffer: &mut BufferWriter,
+        hostname: &str,
+        width: usize,
+        ssh_status: Option<&ConnectionStatus>,
+    ) {
         writeln!(buffer).unwrap();
         writeln!(buffer).unwrap();
 
@@ -692,17 +711,39 @@ impl FrameRenderer {
         print_colored_text(buffer, "\u{2510}", Color::Red, None, None);
         writeln!(buffer).unwrap();
 
-        // Content rows: title, blank, hostname, status, blank
-        let rows: &[(&str, Color)] = &[
-            ("CONNECTION LOST", Color::Red),
-            ("", Color::White),
-            (&format!("Node: {hostname}"), Color::Yellow),
-            ("Unable to retrieve node information", Color::DarkGrey),
-            ("", Color::White),
-        ];
         // Inner width available for text content (between "| " and " |")
         let inner_width = box_width.saturating_sub(4);
-        for (text, color) in rows {
+
+        // Content rows: title, blank, hostname, status or cause, blank
+        let connecting =
+            ssh_status.is_some_and(|s| s.connection_state.as_deref() == Some("connecting"));
+        let title = if connecting {
+            "CONNECTING"
+        } else {
+            "CONNECTION LOST"
+        };
+        let node = format!("Node: {hostname}");
+        // An error can quote the remote command's stderr.
+        let cause: Vec<char> = ssh_status
+            .and_then(|s| s.last_error.as_deref())
+            .map(|e| strip_control_chars(e).chars().collect())
+            .unwrap_or_default();
+        let cause: Vec<String> = cause
+            .chunks(inner_width.max(1))
+            .take(MAX_CAUSE_ROWS)
+            .map(|row| row.iter().collect::<String>().trim().to_string())
+            .collect();
+        let mut rows: Vec<(&str, Color)> = vec![
+            (title, Color::Red),
+            ("", Color::White),
+            (&node, Color::Yellow),
+        ];
+        if cause.is_empty() {
+            rows.push(("Unable to retrieve node information", Color::DarkGrey));
+        }
+        rows.extend(cause.iter().map(|row| (row.as_str(), Color::White)));
+        rows.push(("", Color::White));
+        for &(text, color) in &rows {
             write!(buffer, "{margin_str}").unwrap();
             if text.is_empty() {
                 // Empty row
@@ -717,16 +758,17 @@ impl FrameRenderer {
                 print_colored_text(buffer, "\u{2502}", Color::Red, None, None);
             } else {
                 // Truncate text if it exceeds available inner width
-                let display_text: Cow<'_, str> = if text.len() > inner_width {
+                let display_text: Cow<'_, str> = if text.chars().count() > inner_width {
                     Cow::Owned(text.chars().take(inner_width).collect())
                 } else {
                     Cow::Borrowed(text)
                 };
-                let pad_left = inner_width.saturating_sub(display_text.len()) / 2;
-                let pad_right = inner_width.saturating_sub(pad_left + display_text.len());
+                let text_width = display_text.chars().count();
+                let pad_left = inner_width.saturating_sub(text_width) / 2;
+                let pad_right = inner_width.saturating_sub(pad_left + text_width);
                 print_colored_text(buffer, "\u{2502} ", Color::Red, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_left), Color::White, None, None);
-                print_colored_text(buffer, &display_text, *color, None, None);
+                print_colored_text(buffer, &display_text, color, None, None);
                 print_colored_text(buffer, &" ".repeat(pad_right), Color::White, None, None);
                 print_colored_text(buffer, " \u{2502}", Color::Red, None, None);
             }
@@ -1370,7 +1412,7 @@ mod tests {
         // width=9 → box_width = min(9-4, 60) = 5 which is < 6, so nothing is rendered
         // (only the two leading blank lines appear).
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 9);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 9, None);
         let output = buffer.get_buffer().to_string();
         // The box should NOT be rendered; the output must not contain the box corner.
         assert!(!output.contains('\u{250c}'));
@@ -1379,7 +1421,7 @@ mod tests {
     #[test]
     fn test_disconnection_notification_normal_width_contains_hostname() {
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "my-node", 80);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "my-node", 80, None);
         let output = buffer.get_buffer().to_string();
         assert!(output.contains("my-node"));
         assert!(output.contains("CONNECTION LOST"));
@@ -1389,7 +1431,7 @@ mod tests {
     fn test_disconnection_notification_box_max_width_capped_at_60() {
         // With a very wide terminal (200 cols) the box should be capped at 60 chars.
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 200);
+        FrameRenderer::render_disconnection_notification(&mut buffer, "node1", 200, None);
         let output = buffer.get_buffer().to_string();
         // The box top border is: "─" repeated (box_width-2) times, capped at 58 for width=200.
         // Count the number of consecutive box-drawing horizontal lines.
@@ -1402,11 +1444,36 @@ mod tests {
     }
 
     #[test]
+    fn disconnection_notification_shows_the_cause_for_an_ssh_host() {
+        let mut status = ConnectionStatus::new("a@b:22".into(), "ssh://a@b".into());
+        status.mark_failure("host-key-rejected: key has\x1b[2J changed".into());
+        let render = |status: &ConnectionStatus| {
+            let mut buffer = BufferWriter::new();
+            FrameRenderer::render_disconnection_notification(
+                &mut buffer,
+                "a@b:22",
+                80,
+                Some(status),
+            );
+            buffer.get_buffer().to_string()
+        };
+        let output = render(&status);
+        assert!(output.contains("host-key-rejected: key has[2J changed"));
+        assert!(output.contains("CONNECTION LOST"));
+
+        status.last_error = None;
+        status.connection_state = Some("connecting".into());
+        let output = render(&status);
+        assert!(output.contains("CONNECTING"));
+        assert!(!output.contains("CONNECTION LOST"));
+    }
+
+    #[test]
     fn test_disconnection_notification_long_hostname_is_truncated() {
         // A hostname that exceeds inner_width (box_width - 4) should be truncated.
         let long_hostname = "a".repeat(200);
         let mut buffer = BufferWriter::new();
-        FrameRenderer::render_disconnection_notification(&mut buffer, &long_hostname, 80);
+        FrameRenderer::render_disconnection_notification(&mut buffer, &long_hostname, 80, None);
         let output = buffer.get_buffer().to_string();
         // "Node: " prefix plus some of the hostname must appear, but not all 200 'a's.
         assert!(output.contains("Node: "));

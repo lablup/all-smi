@@ -9,6 +9,12 @@
 - `accept-new` no longer adds a host while `known_hosts` has entries that might cover it but cannot be evaluated (#561).
 - Fixed `known_hosts` entries that carry a key comment never matching the key a server presents, and new entries being appended to the last line of a file without a final line break (#561).
 - `known_hosts` host names now match without regard to case, `--ssh-known-hosts` expands a leading `~`, and a dangling symlink at that path is refused on every platform (#561).
+- `view --ssh` no longer waits for the slowest host before it updates. Each update takes at most 4 seconds and shows the latest result of every host, and a slow host keeps connecting in the background (#565).
+- `--ssh-timeout-secs` now also covers SSH authentication. A server that stalled there held the attempt for 60 seconds or longer (#565).
+- `view --ssh` now backs off from failing hosts, from 2 seconds up to 60 seconds. After a rejected login, a rejected host key, or a missing private key it waits at least 5 minutes, instead of sending a login attempt on every update (#565).
+- `view --ssh` probes hosts without a usable tool, or whose probe timed out, again every 60 seconds, and notices when their connection is gone (#565).
+- The tab of an SSH host that is not connected now shows its state, such as `auth-failed` or `backing-off`, and the error, including why a host key was rejected (#565).
+- `view --ssh` keeps at most 256 devices per host, as the HTTP view does, and `--ssh-hostfile` is never read past its 10 MiB limit (#565).
 
 ## v0.31.3 (2026/12/27)
 

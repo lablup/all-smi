@@ -244,12 +244,13 @@ pub struct ViewArgs {
     pub ssh_config: Option<PathBuf>,
 
     /// Host-key policy: `yes` (default, refuse unknown), `accept-new`
-    /// (TOFU), `no` (accept any — TUI warning shown).
+    /// (TOFU), `no` (accept any key without verification).
     #[arg(long = "ssh-strict-host-key", default_value = "yes")]
     pub ssh_strict_host_key: String,
 
-    /// Per-target SSH connect timeout in seconds. Remote commands have a
-    /// separate fixed 15-second execution timeout.
+    /// Per-target limit in seconds for the TCP connect, SSH handshake, and
+    /// authentication together. Remote commands have a separate fixed
+    /// 15-second execution timeout.
     #[arg(long = "ssh-timeout-secs", default_value_t = 10)]
     pub ssh_timeout_secs: u64,
 

@@ -39,7 +39,7 @@ use async_trait::async_trait;
 use russh::keys::ssh_key;
 
 use crate::network::known_hosts::{KnownHostsMatch, known_hosts_append, known_hosts_lookup};
-use crate::network::ssh_client::{HostKeyVerifier, SshClientError};
+use crate::network::ssh_client::{HostKeyRejection, HostKeyVerifier, SshClientError};
 use crate::network::ssh_transport::StrictHostKey;
 
 /// What the `known_hosts` file decides about a presented key.
@@ -47,7 +47,7 @@ use crate::network::ssh_transport::StrictHostKey;
 enum Judgement {
     Trusted,
     /// Rejected under every policy that reads the file, with the reason.
-    Rejected(&'static str),
+    Rejected(HostKeyRejection),
     /// The file says nothing about this host.
     UnknownHost,
 }
@@ -60,27 +60,27 @@ fn judge(known: &KnownHostsMatch, key: &ssh_key::PublicKey) -> Judgement {
     let contains =
         |keys: &[ssh_key::PublicKey]| keys.iter().any(|k| k.key_data() == key.key_data());
     if contains(&known.revoked) {
-        Judgement::Rejected("revoked")
+        Judgement::Rejected(HostKeyRejection::Revoked)
     } else if contains(&known.trusted) {
         Judgement::Trusted
     } else if !known.trusted.is_empty() {
-        Judgement::Rejected("changed")
+        Judgement::Rejected(HostKeyRejection::Changed)
     } else if known.unevaluated > 0 {
-        Judgement::Rejected("unevaluated-entries")
+        Judgement::Rejected(HostKeyRejection::UnevaluatedEntries)
     } else {
         Judgement::UnknownHost
     }
 }
 
 /// Log a rejection and return the verifier's answer for it.
-fn reject(host: &str, port: u16, reason: &'static str) -> Result<bool, SshClientError> {
+fn reject(host: &str, port: u16, reason: HostKeyRejection) -> Option<HostKeyRejection> {
     tracing::warn!(
         host = host,
         port = port,
-        reason = reason,
+        reason = reason.as_str(),
         "SSH host key rejected"
     );
-    Ok(false)
+    Some(reason)
 }
 
 /// `--ssh-strict-host-key=no`: accept any key. Logs a warning so the
@@ -119,6 +119,15 @@ impl HostKeyVerifier for StrictVerifier {
         port: u16,
         key: &ssh_key::PublicKey,
     ) -> Result<bool, SshClientError> {
+        Ok(self.rejection(host, port, key).await?.is_none())
+    }
+
+    async fn rejection(
+        &self,
+        host: &str,
+        port: u16,
+        key: &ssh_key::PublicKey,
+    ) -> Result<Option<HostKeyRejection>, SshClientError> {
         let known = match known_hosts_lookup(&self.known_hosts_path, host, port) {
             Ok(k) => k,
             Err(e) => {
@@ -128,14 +137,14 @@ impl HostKeyVerifier for StrictVerifier {
                     error = %e,
                     "strict host-key verifier could not read known_hosts"
                 );
-                return Ok(false);
+                return Ok(Some(HostKeyRejection::Unreadable));
             }
         };
-        match judge(&known, key) {
-            Judgement::Trusted => Ok(true),
+        Ok(match judge(&known, key) {
+            Judgement::Trusted => None,
             Judgement::Rejected(reason) => reject(host, port, reason),
-            Judgement::UnknownHost => reject(host, port, "unknown"),
-        }
+            Judgement::UnknownHost => reject(host, port, HostKeyRejection::Unknown),
+        })
     }
 }
 
@@ -170,14 +179,8 @@ impl AcceptNewVerifier {
         }
     }
 
-    /// The file's verdict on `key`, or `None` when it says nothing about
-    /// the host. An unreadable file rejects.
-    fn decide_from_file(
-        &self,
-        host: &str,
-        port: u16,
-        key: &ssh_key::PublicKey,
-    ) -> Result<Option<bool>, SshClientError> {
+    /// What the file decides about `key`. An unreadable file rejects.
+    fn judge_from_file(&self, host: &str, port: u16, key: &ssh_key::PublicKey) -> Judgement {
         let known = match known_hosts_lookup(&self.known_hosts_path, host, port) {
             Ok(k) => k,
             Err(e) => {
@@ -187,14 +190,10 @@ impl AcceptNewVerifier {
                     error = %e,
                     "accept-new: could not read known_hosts, refusing"
                 );
-                return Ok(Some(false));
+                return Judgement::Rejected(HostKeyRejection::Unreadable);
             }
         };
-        match judge(&known, key) {
-            Judgement::Trusted => Ok(Some(true)),
-            Judgement::Rejected(reason) => reject(host, port, reason).map(Some),
-            Judgement::UnknownHost => Ok(None),
-        }
+        judge(&known, key)
     }
 
     fn memory_cache_key(host: &str, port: u16, key: &ssh_key::PublicKey) -> MemoryCacheKey {
@@ -246,8 +245,19 @@ impl HostKeyVerifier for AcceptNewVerifier {
         port: u16,
         key: &ssh_key::PublicKey,
     ) -> Result<bool, SshClientError> {
-        if let Some(accepted) = self.decide_from_file(host, port, key)? {
-            return Ok(accepted);
+        Ok(self.rejection(host, port, key).await?.is_none())
+    }
+
+    async fn rejection(
+        &self,
+        host: &str,
+        port: u16,
+        key: &ssh_key::PublicKey,
+    ) -> Result<Option<HostKeyRejection>, SshClientError> {
+        match self.judge_from_file(host, port, key) {
+            Judgement::Trusted => return Ok(None),
+            Judgement::Rejected(reason) => return Ok(reject(host, port, reason)),
+            Judgement::UnknownHost => {}
         }
         // The file does not know the host. Another connect to it may be at
         // this point too, so read the file again under the lock.
@@ -255,16 +265,18 @@ impl HostKeyVerifier for AcceptNewVerifier {
             .first_sighting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(accepted) = self.decide_from_file(host, port, key)? {
-            return Ok(accepted);
+        match self.judge_from_file(host, port, key) {
+            Judgement::Trusted => return Ok(None),
+            Judgement::Rejected(reason) => return Ok(reject(host, port, reason)),
+            Judgement::UnknownHost => {}
         }
         // A previous connect in this process may have accepted a key it
         // could not persist: only that key is accepted then.
         if self.memory_cache_any_for(host, port) {
             if self.memory_cache_contains(host, port, key) {
-                return Ok(true);
+                return Ok(None);
             }
-            return reject(host, port, "changed");
+            return Ok(reject(host, port, HostKeyRejection::Changed));
         }
         // Genuinely first sighting anywhere. Persist; fall back to the
         // in-memory cache if persistence fails so a subsequent connection
@@ -279,7 +291,7 @@ impl HostKeyVerifier for AcceptNewVerifier {
             );
             self.memory_cache_insert(host, port, key);
         }
-        Ok(true)
+        Ok(None)
     }
 }
 

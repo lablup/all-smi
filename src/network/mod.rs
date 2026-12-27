@@ -25,6 +25,8 @@ pub mod ssh_client;
 pub mod ssh_decision;
 pub mod ssh_host_key;
 pub mod ssh_target;
+#[cfg(test)]
+pub(crate) mod ssh_test_server;
 pub mod ssh_transport;
 pub mod webhook;
 

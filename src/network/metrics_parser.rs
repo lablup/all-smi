@@ -29,6 +29,7 @@ use crate::parsing::prometheus::split_prometheus_line;
 
 #[path = "metrics_parse_accumulator.rs"]
 mod accumulator;
+pub(crate) use accumulator::MAX_DEVICES_PER_TYPE;
 use accumulator::{MAX_LABEL_STRING_BYTES, MAX_METRIC_NAME_BYTES, OverlongLines, ParseAccumulator};
 
 /// Maximum number of response-body bytes accepted from a remote metrics endpoint.

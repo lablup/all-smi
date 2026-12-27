@@ -32,7 +32,7 @@ use super::{
 };
 
 /// Limit the maximum size of HashMaps to prevent memory exhaustion
-const MAX_DEVICES_PER_TYPE: usize = 256;
+pub(crate) const MAX_DEVICES_PER_TYPE: usize = 256;
 
 /// Cap process rows to keep a pathological scrape from turning into an OOM:
 /// 50 k rows is two orders of magnitude beyond any realistic node (the

@@ -127,11 +127,17 @@ pub fn draw_tabs<W: Write>(stdout: &mut W, state: &dyn ViewState, cols: u16) {
             // operator immediately sees the transport. Issue #194.
             if tab.contains('@') && !tab.starts_with("http") {
                 // SSH host_id: user@host:port. Strip the default port
-                // to keep the label compact. When we have a live
-                // transport chip, append it so the operator can see
-                // which command is feeding each tab at a glance.
+                // to keep the label compact. Append the transport chip of
+                // a connected host, so the operator can see which command
+                // is feeding each tab at a glance, or else the state
+                // (`connecting`, `auth-failed`, `backing-off`, ...).
                 let base = format_ssh_tab_label(tab);
-                match status.transport_chip.as_deref() {
+                let chip = if status.is_connected {
+                    &status.transport_chip
+                } else {
+                    &status.connection_state
+                };
+                match chip.as_deref() {
                     Some(chip) if !chip.is_empty() => format!("{base}·{chip}"),
                     _ => base,
                 }
@@ -227,6 +233,26 @@ mod tests {
             format_ssh_tab_label("admin@dgx-01:2222"),
             "ssh://admin@dgx-01:2222"
         );
+    }
+
+    #[test]
+    fn ssh_tab_shows_the_transport_or_the_failure_state() {
+        let host = "admin@dgx-01:22".to_string();
+        let mut status = crate::app_state::ConnectionStatus::new(host.clone(), String::new());
+        status.transport_chip = Some("native".to_string());
+        status.mark_success();
+        let mut state = crate::app_state::AppState::new();
+        state.is_local_mode = false;
+        state.tabs = vec!["All".to_string(), host.clone()];
+        let mut render = |status: &crate::app_state::ConnectionStatus| {
+            state.connection_status.insert(host.clone(), status.clone());
+            let mut out = Vec::new();
+            draw_tabs(&mut out, &state, 200);
+            String::from_utf8(out).unwrap()
+        };
+        assert!(render(&status).contains("ssh://admin@dgx-01·native"));
+        status.mark_failure("auth-failed: no".to_string());
+        assert!(render(&status).contains("ssh://admin@dgx-01·auth-failed"));
     }
 
     #[test]
