@@ -12,6 +12,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/// Accepted collection intervals of `api`, `local` and `view`, in seconds.
+///
+/// Zero would collect back to back. Far above an hour a monitor shows nothing
+/// current, and a value near `u64::MAX` collects once and never again.
+pub const INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
+
+/// Bring an interval from the config file or the environment into
+/// [`INTERVAL_SECS_RANGE`]. A value outside it adds a warning that names
+/// `source`.
+pub fn clamp_interval_secs(value: u64, source: &str, warnings: &mut Vec<String>) -> u64 {
+    let (min, max) = (*INTERVAL_SECS_RANGE.start(), *INTERVAL_SECS_RANGE.end());
+    let clamped = value.clamp(min, max);
+    if clamped != value {
+        warnings.push(format!(
+            "{source}: {value} is outside {min} to {max} seconds, using {clamped}"
+        ));
+    }
+    clamped
+}
+
 /// Application configuration constants
 pub struct AppConfig;
 
@@ -383,6 +403,32 @@ impl ThemeConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intervals_outside_the_range_are_clamped_with_one_warning() {
+        for (value, expected) in [(0, 1), (3601, 3600), (999_999, 3600), (u64::MAX, 3600)] {
+            let mut warnings = Vec::new();
+            assert_eq!(
+                clamp_interval_secs(value, "api.interval_secs", &mut warnings),
+                expected
+            );
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(
+                warnings[0].starts_with("api.interval_secs: "),
+                "{warnings:?}"
+            );
+            assert!(warnings[0].contains(&value.to_string()), "{warnings:?}");
+            assert!(
+                warnings[0].ends_with(&format!("using {expected}")),
+                "{warnings:?}"
+            );
+        }
+        let mut warnings = Vec::new();
+        for value in [1, 3, 3600] {
+            assert_eq!(clamp_interval_secs(value, "x", &mut warnings), value);
+        }
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
 
     #[test]
     fn test_adaptive_interval() {

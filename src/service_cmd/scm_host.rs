@@ -174,8 +174,9 @@ fn run_service(log_dir: &Result<std::path::PathBuf, String>) -> Result<(), Strin
     runtime.spawn(async move {
         api_shutdown::wait_until_serving().await;
         // A Stop that arrived during startup already moved us to
-        // STOP_PENDING; going back to RUNNING would be a lie.
-        if !api_shutdown::shutdown_requested() {
+        // STOP_PENDING, and a server that already failed is about to stop;
+        // going back to RUNNING would be a lie.
+        if !api_shutdown::shutdown_requested() && !api_shutdown::fatal_shutdown_requested() {
             report(
                 ServiceState::Running,
                 accepted,

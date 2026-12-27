@@ -81,7 +81,7 @@ pub fn add_status_metrics(template: &mut String, instance: &str, target: BuildTa
     push_family(
         template,
         "all_smi_up",
-        "1 once the exporter has completed a collection cycle, 0 before that",
+        "1 while the most recent collection cycle is newer than the staleness threshold, 0 before the first cycle and when collection has stalled",
         "gauge",
     );
     template.push_str(&format!("all_smi_up{{{host}}} 1\n"));

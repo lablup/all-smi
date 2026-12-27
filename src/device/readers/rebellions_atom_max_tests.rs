@@ -387,6 +387,7 @@ fn render(rows: &[GpuInfo]) -> String {
         mig_info: &[],
         energy_integrator: None,
         ready: true,
+        collection: None,
     })
 }
 

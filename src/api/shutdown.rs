@@ -54,11 +54,18 @@ pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(3);
 /// Process-global latch raised by [`request_shutdown`] (issue #311).
 static SHUTDOWN: OnceLock<Latch> = OnceLock::new();
 
+/// Process-global latch raised by [`request_fatal_shutdown`] (issue #572).
+static FATAL_SHUTDOWN: OnceLock<Latch> = OnceLock::new();
+
 /// Process-global latch raised once a listener is bound (issue #311).
 static SERVING: OnceLock<Latch> = OnceLock::new();
 
 fn shutdown_latch() -> &'static Latch {
     SHUTDOWN.get_or_init(Latch::new)
+}
+
+fn fatal_shutdown_latch() -> &'static Latch {
+    FATAL_SHUTDOWN.get_or_init(Latch::new)
 }
 
 fn serving_latch() -> &'static Latch {
@@ -93,6 +100,23 @@ pub fn request_shutdown() {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn shutdown_requested() -> bool {
     shutdown_latch().is_triggered()
+}
+
+/// Shut down because the server cannot do its job any more (issue #572).
+///
+/// The listeners drain and the energy WAL is flushed as after
+/// [`request_shutdown`], but the process has to exit with a failure status so
+/// that the service manager starts it again. This is a latch of its own
+/// because the Windows service host reads [`shutdown_requested`] as a clean
+/// stop.
+pub(crate) fn request_fatal_shutdown() {
+    fatal_shutdown_latch().trigger();
+}
+
+/// Whether the server shut down because of a failure. `main` then exits with
+/// status 1.
+pub fn fatal_shutdown_requested() -> bool {
+    fatal_shutdown_latch().is_triggered()
 }
 
 /// Resolve once the API server has bound at least one listener and is
@@ -196,18 +220,19 @@ pub(crate) async fn serve_until<F: Future<Output = ()>>(
 }
 
 /// Complete when the process receives Ctrl+C on any platform, a
-/// `SIGTERM` on Unix, or an in-process [`request_shutdown`]. Callers pass
+/// `SIGTERM` on Unix, or an in-process [`request_shutdown`] or
+/// [`request_fatal_shutdown`]. Callers pass
 /// this to [`serve_until`], which makes `axum::serve` return so the parent
 /// function can run post-shutdown cleanup (energy WAL flush, socket cleanup,
 /// etc.).
 pub(crate) async fn shutdown_signal() {
-    shutdown_signal_with(shutdown_latch()).await
+    shutdown_signal_with(shutdown_latch(), fatal_shutdown_latch()).await
 }
 
-/// The body of [`shutdown_signal`], parameterised over the external
-/// trigger so the added source is testable without touching process
+/// The body of [`shutdown_signal`], parameterised over the in-process
+/// triggers so the added sources are testable without touching process
 /// state or delivering a real signal.
-async fn shutdown_signal_with(external: &Latch) {
+async fn shutdown_signal_with(external: &Latch, fatal: &Latch) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -239,6 +264,9 @@ async fn shutdown_signal_with(external: &Latch) {
         _ = terminate => {}
         _ = external => {
             tracing::info!("graceful shutdown requested by the host process");
+        }
+        _ = fatal.wait() => {
+            tracing::error!("shutting down after a fatal error");
         }
     }
 }
