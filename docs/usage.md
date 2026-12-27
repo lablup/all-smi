@@ -47,6 +47,18 @@ http://gpu-node2:9090
 http://gpu-node3:9090
 ```
 
+`--hosts` accepts at most 1000 endpoints, and a longer list is an error. A hostfile, and `--hosts` and a hostfile together, are cut at 1000 with a warning. Redirects are not followed: a host that answers with one is shown as disconnected with `HTTP 302: redirects are not followed; configure the final URL`, so list the `https://` URL of a proxy that redirects from `http://`. The tab of a host that is not connected shows the reason.
+
+If the limit of open files is too low for the number of hosts, all-smi raises it as far as the hard limit allows. When that is not enough, it says so before the TUI starts, closes each connection after use, and contacts fewer hosts at once.
+
+### Bearer token
+
+Set `ALL_SMI_AUTH_TOKEN` when the endpoints are behind a reverse proxy that checks a bearer token. `view` and `record --source remote` send the same token to every host.
+
+The token is sent only to `https://` hosts and to loopback (`localhost`, `127.0.0.0/8`, `::1`). Any other `http://` or bare `host:port` entry is not contacted, because anyone on the network path could read the token, and its tab shows `insecure-auth`. `record` stops with an error when no host is left to contact. Use `https://`, or set `ALL_SMI_ALLOW_INSECURE_AUTH=1` to send the token over cleartext HTTP on a network you trust.
+
+Requests go through the proxy in `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` (on macOS and Windows also the system proxy), including requests to loopback addresses. The proxy can read the token in requests to `http://` hosts. List hosts that must be reached directly in `NO_PROXY`, for example `NO_PROXY=localhost,127.0.0.1`.
+
 ## Cluster Management
 
 > Note: The Cluster Overview Dashboard, Live Statistics History, and Tabbed Interface appear in remote views (HTTP/SSH) and replay. Local mode replaces these with a compact two-line host summary bar showing hostname, CPU model, architecture, uptime, and live sparkline metrics (CPU%, GPU%, RAM, power, temperature).

@@ -25,9 +25,60 @@ use crate::ui::notification::NotificationType;
 
 // Re-export for backward compatibility
 use super::data_collection::hostfile::{HostfileWatcher, merge_hosts};
+use super::data_collection::remote_collector::RemoteCollector;
 pub use super::data_collection::{
     CollectionConfig, DataCollectionStrategy, LocalCollector, RemoteCollectorBuilder, SshStrategy,
 };
+
+/// What [`DataCollector::run_remote_mode`] works with. It is built before the
+/// TUI owns the terminal, so that errors and warnings can still be read.
+pub struct RemoteSession {
+    /// `--hosts`, without duplicates.
+    cli_hosts: Vec<String>,
+    watcher: Option<HostfileWatcher>,
+    collector: RemoteCollector,
+    warnings: Vec<String>,
+}
+
+impl RemoteSession {
+    /// Load the hostfile and build the scrape client. `descriptor_limit` is
+    /// the number of open files this process may have.
+    ///
+    /// A hostfile that cannot be read is an error here. Later ticks go
+    /// through the watcher, which re-reads the file only when its
+    /// modification time or length changed (issue #500).
+    pub fn prepare(
+        hosts: &[String],
+        hostfile: Option<&str>,
+        descriptor_limit: Option<u64>,
+    ) -> std::io::Result<Self> {
+        let (watcher, mut warnings) = match hostfile {
+            Some(path) => {
+                let (watcher, warnings) = HostfileWatcher::open(path)?;
+                (Some(watcher), warnings)
+            }
+            None => (None, Vec::new()),
+        };
+        let initial = merge_hosts(hosts, watcher.as_ref().map_or(&[], |w| w.hosts()));
+        warnings.extend(initial.warnings);
+        let collector = RemoteCollectorBuilder::new()
+            .with_hosts(initial.hosts)
+            .with_descriptor_limit(descriptor_limit)
+            .build();
+        warnings.extend_from_slice(collector.startup_warnings());
+        Ok(Self {
+            cli_hosts: merge_hosts(hosts, &[]).hosts,
+            watcher,
+            collector,
+            warnings,
+        })
+    }
+
+    /// Messages for the operator, to print before the TUI starts.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
 
 pub struct DataCollector {
     app_state: Arc<Mutex<AppState>>,
@@ -213,42 +264,20 @@ impl DataCollector {
         }
     }
 
-    pub async fn run_remote_mode(
-        &self,
-        args: ViewArgs,
-        hosts: Vec<String>,
-        hostfile: Option<String>,
-    ) {
-        // Load the hostfile once up front; a bad path is fatal, as before.
-        // Later ticks go through the watcher, which re-reads the file only
-        // when its modification time or length changed (issue #500).
-        let mut watcher = match hostfile.as_deref() {
-            Some(file_path) => match HostfileWatcher::open(file_path) {
-                Ok((watcher, warnings)) => {
-                    for warning in warnings {
-                        tracing::warn!(hostfile = file_path, "{warning}");
-                    }
-                    Some(watcher)
-                }
-                Err(e) => {
-                    eprintln!("Error loading hosts from file {file_path:?}: {e}");
-                    return;
-                }
-            },
-            None => None,
-        };
-
-        let initial_hosts = merge_hosts(&hosts, watcher.as_ref().map_or(&[], |w| w.hosts()));
-        let collector = RemoteCollectorBuilder::new()
-            .with_hosts(initial_hosts)
-            .build();
+    pub async fn run_remote_mode(&self, args: ViewArgs, session: RemoteSession) {
+        let RemoteSession {
+            cli_hosts,
+            mut watcher,
+            collector,
+            ..
+        } = session;
 
         loop {
             // `--hosts` first, then hostfile hosts, de-duplicated by
             // endpoint identity so a host listed in both is scraped once.
             let hosts_list = match watcher.as_mut() {
-                Some(watcher) => merge_hosts(&hosts, watcher.refresh().await),
-                None => hosts.clone(),
+                Some(watcher) => merge_hosts(&cli_hosts, watcher.refresh().await).hosts,
+                None => cli_hosts.clone(),
             };
 
             let config = CollectionConfig {

@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Scrape-tick latency bounds and per-host backoff (issue #500).
+//! Scrape-tick latency bounds and per-host backoff (issue #500), and the
+//! limits on what a monitored host is trusted with (issue #576).
 //!
 //! Every server here is a local listener; the time margins are several
 //! times the configured timeouts so the assertions do not depend on
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant};
 use axum::{Router, routing::get};
 use tokio::sync::Semaphore;
 
-use super::NetworkClient;
+use super::{ClientOptions, NetworkClient};
 use crate::app_state::ConnectionStatus;
 use crate::common::http_hosts::http_host_identifier;
 use crate::network::host_backoff::ScrapeTimeouts;
@@ -234,4 +235,203 @@ async fn host_pending_at_the_deadline_reports_timeout() {
             .is_some_and(|e| e.contains("within 300 ms")),
         "{status:?}"
     );
+}
+
+/// Time bounds that never decide a test's outcome, even on a loaded machine.
+fn long_timeouts() -> ScrapeTimeouts {
+    ScrapeTimeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_secs(15),
+        budget: Duration::from_secs(20),
+    }
+}
+
+/// Issue #576: a monitored host must not send the viewer to another address.
+#[tokio::test]
+async fn redirect_is_not_followed() {
+    let (target, accepts) = spawn_hung_server().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let location = format!("http://{target}/metrics");
+    let router = Router::new().route(
+        "/metrics",
+        get(move || async move {
+            (
+                axum::http::StatusCode::FOUND,
+                [(axum::http::header::LOCATION, location)],
+            )
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let host = format!("http://{addr}");
+    let client = NetworkClient::with_timeouts(ScrapeTimeouts {
+        request: Duration::from_secs(5),
+        ..long_timeouts()
+    });
+    let data = client
+        .fetch_remote_metrics(std::slice::from_ref(&host), &Arc::new(Semaphore::new(8)))
+        .await;
+
+    assert_eq!(
+        accepts.load(Ordering::SeqCst),
+        0,
+        "the target was contacted"
+    );
+    let status = status_for(&data.connection_statuses, &host);
+    let error = status.last_error.as_deref().unwrap_or_default();
+    assert!(error.starts_with("HTTP 302"), "{status:?}");
+    assert!(error.contains("redirects are not followed"), "{status:?}");
+}
+
+/// Issue #576: a host that never got a connection slot has not failed.
+#[tokio::test]
+async fn queued_host_is_not_backed_off() {
+    let (hung_addr, _) = spawn_hung_server().await;
+    let hung = format!("http://{hung_addr}");
+    let healthy = format!("http://{}", spawn_healthy_server().await);
+    let client = NetworkClient::with_timeouts(ScrapeTimeouts {
+        budget: Duration::from_secs(1),
+        ..long_timeouts()
+    });
+    // The first host starts at once and holds the only permit to the end.
+    let data = client
+        .fetch_remote_metrics(
+            &[hung.clone(), healthy.clone()],
+            &Arc::new(Semaphore::new(1)),
+        )
+        .await;
+
+    let status = status_for(&data.connection_statuses, &healthy);
+    assert_eq!(status.connection_state.as_deref(), Some("timeout"));
+    assert!(
+        status
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("queued")),
+        "{status:?}"
+    );
+    let healthy_id = http_host_identifier(&healthy);
+    assert!(client.backoff_entry(&healthy_id).is_none());
+    let entry = client.backoff_entry(&http_host_identifier(&hung));
+    assert_eq!(entry.map(|e| e.consecutive_failures), Some(1));
+}
+
+fn client_with_token(allow_insecure_auth: bool, timeouts: ScrapeTimeouts) -> NetworkClient {
+    NetworkClient::with_options(ClientOptions {
+        auth_token: Some("test-token".to_string()),
+        allow_insecure_auth,
+        timeouts,
+        ..ClientOptions::default()
+    })
+}
+
+/// A documentation-only address that is never routed.
+const CLEARTEXT_HOST: &str = "192.0.2.1:9090";
+
+#[tokio::test]
+async fn cleartext_host_with_token_is_refused_without_a_request() {
+    let hosts = [CLEARTEXT_HOST.to_string()];
+    let client = client_with_token(false, long_timeouts());
+    let semaphore = Arc::new(Semaphore::new(8));
+
+    let started = Instant::now();
+    // More ticks than it takes to back off from a failing host.
+    for _ in 0..3 {
+        let data = client.fetch_remote_metrics(&hosts, &semaphore).await;
+        let status = status_for(&data.connection_statuses, CLEARTEXT_HOST);
+        assert!(!status.is_connected);
+        assert_eq!(status.connection_state.as_deref(), Some("insecure-auth"));
+        let error = status.last_error.as_deref().unwrap_or_default();
+        assert!(error.starts_with("insecure-auth"), "{status:?}");
+        assert!(error.contains("ALL_SMI_ALLOW_INSECURE_AUTH"), "{status:?}");
+    }
+    assert!(started.elapsed() < long_timeouts().connect / 2);
+    assert!(client.backoff_entry(CLEARTEXT_HOST).is_none());
+
+    assert_eq!(client.refused_hosts(&hosts), 1);
+    let notice = client.token_notice(&hosts).unwrap();
+    assert!(notice.contains("1 of 1 hosts will not be"), "{notice}");
+    assert!(!notice.contains("test-token"), "{notice}");
+}
+
+#[tokio::test]
+async fn cleartext_host_is_attempted_with_the_opt_out() {
+    let hosts = [CLEARTEXT_HOST.to_string(), "https://192.0.2.1".to_string()];
+    let client = client_with_token(true, short_timeouts());
+    let data = client
+        .fetch_remote_metrics(&hosts[..1], &Arc::new(Semaphore::new(8)))
+        .await;
+
+    let status = status_for(&data.connection_statuses, CLEARTEXT_HOST);
+    assert_ne!(status.connection_state.as_deref(), Some("insecure-auth"));
+    assert!(client.backoff_entry(CLEARTEXT_HOST).is_some());
+
+    assert_eq!(client.refused_hosts(&hosts), 0);
+    let notice = client.token_notice(&hosts).unwrap();
+    assert!(
+        notice.contains("cleartext HTTP to 1 of 2 hosts"),
+        "{notice}"
+    );
+}
+
+#[tokio::test]
+async fn loopback_host_still_receives_the_token() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let recorded = seen.clone();
+    let router = Router::new().route(
+        "/metrics",
+        get(move |headers: axum::http::HeaderMap| async move {
+            let value = headers.get(axum::http::header::AUTHORIZATION).cloned();
+            recorded.lock().unwrap().push(value);
+            METRICS
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let client = client_with_token(false, long_timeouts());
+    let hosts = std::slice::from_ref(&host);
+    let data = client
+        .fetch_remote_metrics(hosts, &Arc::new(Semaphore::new(8)))
+        .await;
+
+    assert!(status_for(&data.connection_statuses, &host).is_connected);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].as_ref().unwrap(), "Bearer test-token");
+    assert_eq!(client.token_notice(hosts), None);
+}
+
+/// The TUI has no log, so a host that is backing off keeps showing why.
+#[tokio::test]
+async fn backing_off_status_names_the_last_error() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let router = Router::new().route(
+        "/metrics",
+        get(|| async { axum::http::StatusCode::UNAUTHORIZED }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let client = NetworkClient::with_timeouts(long_timeouts());
+    let hosts = std::slice::from_ref(&host);
+    let semaphore = Arc::new(Semaphore::new(8));
+    client.fetch_remote_metrics(hosts, &semaphore).await;
+    // Failures on record put the next attempt well into the future.
+    for _ in 0..6 {
+        client.record_failure_for_tests(&host);
+    }
+
+    let data = client.fetch_remote_metrics(hosts, &semaphore).await;
+    let status = status_for(&data.connection_statuses, &host);
+    assert_eq!(status.connection_state.as_deref(), Some("backing-off"));
+    let error = status.last_error.as_deref().unwrap_or_default();
+    assert!(error.contains("last error: HTTP 401"), "{status:?}");
 }

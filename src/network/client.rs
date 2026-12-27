@@ -15,15 +15,16 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use regex::Regex;
-use tokio::sync::RwLock;
 
 use crate::app_state::ConnectionStatus;
 use crate::common::config::{AppConfig, EnvConfig};
+use crate::common::http_hosts::{parse_http_host_url, token_transport_is_safe};
 use crate::device::{ChassisInfo, CpuInfo, GpuInfo, MemoryInfo};
 use crate::network::metrics_parser::{ParsedProcessRow, ParsedRemoteMetrics};
 
@@ -32,6 +33,30 @@ use super::scrape_task::{ScrapeJob, ScrapeOutcome};
 use crate::storage::info::StorageInfo;
 
 const INITIAL_METRICS_BODY_CAPACITY: usize = 64 * 1024;
+
+/// Whether the bearer token goes to non-loopback `http://` hosts when
+/// [`ALLOW_INSECURE_AUTH_ENV`] is not set.
+const ALLOW_INSECURE_AUTH_BY_DEFAULT: bool = false;
+const ALLOW_INSECURE_AUTH_ENV: &str = "ALL_SMI_ALLOW_INSECURE_AUTH";
+
+/// Status of a host the token must not be sent to. The `insecure-auth`
+/// prefix is what `ConnectionStatus::mark_failure` classifies on.
+const INSECURE_AUTH_MESSAGE: &str = "insecure-auth: token not sent over cleartext HTTP; \
+     use https:// or set ALL_SMI_ALLOW_INSECURE_AUTH=1";
+
+/// Read the value of [`ALLOW_INSECURE_AUTH_ENV`].
+fn insecure_auth_allowed(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        None | Some("") => ALLOW_INSECURE_AUTH_BY_DEFAULT,
+        Some(value) => value == "1" || value.eq_ignore_ascii_case("true"),
+    }
+}
+
+/// Whether sending the token to `host` would expose it on the network. An
+/// endpoint that does not parse is never contacted, so it exposes nothing.
+fn is_cleartext_target(host: &str) -> bool {
+    parse_http_host_url(host).is_ok_and(|url| !token_transport_is_safe(&url))
+}
 
 pub(crate) async fn read_response_text_with_limit(
     mut response: reqwest::Response,
@@ -66,7 +91,8 @@ pub(crate) async fn read_response_text_with_limit(
     // `Response::text` behavior for malformed UTF-8 by replacing invalid byte
     // sequences rather than rejecting the entire scrape.
     drop(response);
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|invalid| String::from_utf8_lossy(invalid.as_bytes()).into_owned()))
 }
 
 /// Collect task results until every handle has been awaited or `budget`
@@ -108,11 +134,58 @@ async fn collect_until_deadline<T>(
 pub struct NetworkClient {
     client: reqwest::Client,
     auth_token: Option<String>,
-    rate_limiter: Arc<RwLock<RateLimiter>>,
+    /// Send the token to non-loopback `http://` hosts too.
+    allow_insecure_auth: bool,
     timeouts: ScrapeTimeouts,
     /// Per-host failure history. Kept here rather than in `AppState` so
     /// `record --source=remote`, which has no `AppState`, backs off too.
-    backoff: Arc<Mutex<BackoffTable>>,
+    failures: Mutex<FailureHistory>,
+}
+
+#[derive(Default)]
+struct FailureHistory {
+    backoff: BackoffTable,
+    /// Last error of each failing host, shown while the host backs off.
+    last_errors: HashMap<String, String>,
+}
+
+/// Settings of a [`NetworkClient`].
+pub(crate) struct ClientOptions {
+    pub(crate) auth_token: Option<String>,
+    pub(crate) allow_insecure_auth: bool,
+    pub(crate) timeouts: ScrapeTimeouts,
+    /// Keep one idle connection per host between refreshes.
+    pub(crate) keep_idle: bool,
+}
+
+impl Default for ClientOptions {
+    /// No token, and nothing read from the environment.
+    fn default() -> Self {
+        Self {
+            auth_token: None,
+            allow_insecure_auth: ALLOW_INSECURE_AUTH_BY_DEFAULT,
+            timeouts: ScrapeTimeouts::default(),
+            keep_idle: true,
+        }
+    }
+}
+
+impl ClientOptions {
+    /// Default settings plus the token settings from the environment.
+    pub(crate) fn from_env() -> Self {
+        let auth_token = std::env::var("ALL_SMI_AUTH_TOKEN")
+            .ok()
+            .filter(|token| !token.trim().is_empty());
+        if auth_token.is_some() {
+            eprintln!("Using authentication token from ALL_SMI_AUTH_TOKEN environment variable");
+        }
+        let allow = std::env::var(ALLOW_INSECURE_AUTH_ENV).ok();
+        Self {
+            auth_token,
+            allow_insecure_auth: insecure_auth_allowed(allow.as_deref()),
+            ..Self::default()
+        }
+    }
 }
 
 /// Internal structured result used by the remote view collector. The public
@@ -131,78 +204,43 @@ pub(crate) struct RemoteScrapeData {
     pub(crate) connection_statuses: Vec<ConnectionStatus>,
 }
 
-/// Simple rate limiter to prevent DoS attacks
-pub(crate) struct RateLimiter {
-    /// Map of host to (last_request_time, request_count)
-    host_requests: HashMap<String, (Instant, u32)>,
-    /// Maximum requests per host per second
-    max_requests_per_second: u32,
-    /// Time window in seconds
-    window_seconds: u64,
-}
-
-impl RateLimiter {
-    fn new() -> Self {
-        Self {
-            host_requests: HashMap::new(),
-            max_requests_per_second: 10, // 10 requests per second per host
-            window_seconds: 1,
-        }
-    }
-
-    /// Check if a request to a host is allowed
-    pub(crate) async fn check_rate_limit(&mut self, host: &str) -> bool {
-        let now = Instant::now();
-        let window = Duration::from_secs(self.window_seconds);
-
-        match self.host_requests.get_mut(host) {
-            Some((last_time, count)) => {
-                if now.duration_since(*last_time) > window {
-                    // Reset the window
-                    *last_time = now;
-                    *count = 1;
-                    true
-                } else if *count < self.max_requests_per_second {
-                    // Within window and under limit
-                    *count += 1;
-                    true
-                } else {
-                    // Rate limit exceeded
-                    false
-                }
-            }
-            None => {
-                // First request from this host
-                self.host_requests.insert(host.to_string(), (now, 1));
-                true
-            }
-        }
-    }
-}
-
 impl NetworkClient {
+    /// Client with the token settings from `ALL_SMI_AUTH_TOKEN` and
+    /// `ALL_SMI_ALLOW_INSECURE_AUTH`, which are read here once.
     pub fn new() -> Self {
-        // Check for authentication token in environment variable
-        let auth_token = std::env::var("ALL_SMI_AUTH_TOKEN").ok();
-        if auth_token.is_some() {
-            eprintln!("Using authentication token from ALL_SMI_AUTH_TOKEN environment variable");
-        }
-        Self::build(auth_token, ScrapeTimeouts::default())
+        Self::with_options(ClientOptions::from_env())
     }
 
     /// Client with explicit scrape time bounds, for tests that cannot wait
     /// out the production budget.
+    #[cfg(test)]
     pub(crate) fn with_timeouts(timeouts: ScrapeTimeouts) -> Self {
-        Self::build(None, timeouts)
+        Self::with_options(ClientOptions {
+            timeouts,
+            ..ClientOptions::default()
+        })
     }
 
-    fn build(auth_token: Option<String>, timeouts: ScrapeTimeouts) -> Self {
-        // Validate connection pool limits against system resources
-        let max_idle_per_host = Self::validate_pool_limits(AppConfig::POOL_MAX_IDLE_PER_HOST);
+    pub(crate) fn with_options(options: ClientOptions) -> Self {
+        let ClientOptions {
+            auth_token,
+            allow_insecure_auth,
+            timeouts,
+            keep_idle,
+        } = options;
+        let max_idle_per_host = if keep_idle {
+            AppConfig::POOL_MAX_IDLE_PER_HOST
+        } else {
+            0
+        };
 
         let client = reqwest::Client::builder()
             .connect_timeout(timeouts.connect)
             .timeout(timeouts.request)
+            // Explicitly disable redirects: the operator configures the exact
+            // endpoint, and a monitored host must not be able to make the
+            // viewer send requests to other addresses (SSRF).
+            .redirect(reqwest::redirect::Policy::none())
             .pool_idle_timeout(Duration::from_secs(AppConfig::POOL_IDLE_TIMEOUT_SECS))
             .pool_max_idle_per_host(max_idle_per_host)
             .tcp_keepalive(Duration::from_secs(AppConfig::TCP_KEEPALIVE_SECS))
@@ -213,10 +251,49 @@ impl NetworkClient {
         Self {
             client,
             auth_token,
-            rate_limiter: Arc::new(RwLock::new(RateLimiter::new())),
+            allow_insecure_auth,
             timeouts,
-            backoff: Arc::new(Mutex::new(BackoffTable::default())),
+            failures: Mutex::default(),
         }
+    }
+
+    /// Number of `hosts` that sending the token to would expose it. 0 without
+    /// a token.
+    fn cleartext_token_targets(&self, hosts: &[String]) -> usize {
+        if self.auth_token.is_none() {
+            return 0;
+        }
+        hosts.iter().filter(|h| is_cleartext_target(h)).count()
+    }
+
+    /// Number of `hosts` that are never contacted because the token would
+    /// cross the network in cleartext.
+    pub(crate) fn refused_hosts(&self, hosts: &[String]) -> usize {
+        if self.allow_insecure_auth {
+            return 0;
+        }
+        self.cleartext_token_targets(hosts)
+    }
+
+    /// What the operator should know about the token before the first scrape.
+    pub(crate) fn token_notice(&self, hosts: &[String]) -> Option<String> {
+        let exposed = self.cleartext_token_targets(hosts);
+        if exposed == 0 {
+            return None;
+        }
+        Some(if self.allow_insecure_auth {
+            format!(
+                "{ALLOW_INSECURE_AUTH_ENV} is set: the token is sent over cleartext HTTP to \
+                 {exposed} of {} hosts",
+                hosts.len()
+            )
+        } else {
+            format!(
+                "{exposed} of {} hosts will not be contacted, because the token would be sent \
+                 over cleartext HTTP. Use https:// or set {ALLOW_INSECURE_AUTH_ENV}=1",
+                hosts.len()
+            )
+        })
     }
 
     /// Validate and build a secure URL from the host string
@@ -276,60 +353,6 @@ impl NetworkClient {
         Ok(url.to_string())
     }
 
-    /// Validate pool limits against system resources
-    fn validate_pool_limits(requested: usize) -> usize {
-        // Get system limits using sysctl or /proc
-        #[cfg(unix)]
-        {
-            use crate::utils::command::new_command;
-
-            // Try to get system file descriptor limit
-            let limit = if cfg!(target_os = "macos") {
-                new_command("sysctl")
-                    .args(["kern.maxfiles"])
-                    .output()
-                    .ok()
-                    .and_then(|output| {
-                        String::from_utf8_lossy(&output.stdout)
-                            .split(':')
-                            .nth(1)
-                            .and_then(|s| s.trim().parse::<usize>().ok())
-                    })
-            } else {
-                // Linux: read from /proc
-                std::fs::read_to_string("/proc/sys/fs/file-max")
-                    .ok()
-                    .and_then(|s| s.trim().parse::<usize>().ok())
-            };
-
-            // Use conservative fraction of system limit
-            if let Some(sys_limit) = limit {
-                let safe_limit = sys_limit / 10; // Use max 10% of system limit
-                if requested > safe_limit {
-                    eprintln!(
-                        "Warning: Requested pool size {requested} exceeds safe limit {safe_limit}, using {safe_limit}"
-                    );
-                    return safe_limit;
-                }
-            }
-        }
-
-        // Validate against reasonable bounds
-        const MIN_POOL_SIZE: usize = 10;
-        const MAX_POOL_SIZE: usize = 500;
-
-        if requested < MIN_POOL_SIZE {
-            MIN_POOL_SIZE
-        } else if requested > MAX_POOL_SIZE {
-            eprintln!(
-                "Warning: Pool size {requested} exceeds maximum {MAX_POOL_SIZE}, using maximum"
-            );
-            MAX_POOL_SIZE
-        } else {
-            requested
-        }
-    }
-
     /// Scrape every host once.
     ///
     /// `re` is unused since issue #500 (the parser no longer runs a regex)
@@ -366,16 +389,17 @@ impl NetworkClient {
         )
     }
 
-    fn lock_backoff(&self) -> std::sync::MutexGuard<'_, BackoffTable> {
-        self.backoff.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock_failures(&self) -> std::sync::MutexGuard<'_, FailureHistory> {
+        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Scrape every host once within `ScrapeTimeouts::budget`.
     ///
     /// Hosts in backoff are not contacted and report a `backing-off`
-    /// status; hosts still pending at the deadline report `timeout`. Every
-    /// configured host therefore gets exactly one status per call, in the
-    /// order of `hosts`.
+    /// status, and with a token, hosts it must not be sent to report
+    /// `insecure-auth`. Hosts still pending at the deadline report `timeout`.
+    /// Every configured host therefore gets exactly one status per call, in
+    /// the order of `hosts`.
     pub(crate) async fn fetch_remote_metrics(
         &self,
         hosts: &[String],
@@ -391,17 +415,37 @@ impl NetworkClient {
         // Pick the hosts to contact this tick and drop backoff entries for
         // hosts that left the configuration.
         let mut to_scrape: Vec<usize> = Vec::with_capacity(hosts.len());
+        let mut cleartext_targets = 0_usize;
         {
             let now = Instant::now();
-            let mut table = self.lock_backoff();
+            let mut history = self.lock_failures();
             let configured: HashSet<&str> = host_ids.iter().map(String::as_str).collect();
-            table.retain_configured(&configured);
+            history.backoff.retain_configured(&configured);
+            history
+                .last_errors
+                .retain(|host_id, _| configured.contains(host_id.as_str()));
             for (index, host_id) in host_ids.iter().enumerate() {
-                match table.pending_backoff(host_id, now) {
+                if self.auth_token.is_some() && is_cleartext_target(&hosts[index]) {
+                    if !self.allow_insecure_auth {
+                        // Not a failed attempt, so it stays out of the
+                        // backoff table.
+                        let mut status =
+                            ConnectionStatus::new(host_id.clone(), hosts[index].clone());
+                        status.mark_failure(INSECURE_AUTH_MESSAGE.to_string());
+                        statuses[index] = Some(status);
+                        continue;
+                    }
+                    cleartext_targets += 1;
+                }
+                match history.backoff.pending_backoff(host_id, now) {
                     Some((remaining, failures)) => {
                         let mut status =
                             ConnectionStatus::new(host_id.clone(), hosts[index].clone());
-                        status.mark_failure(backing_off_message(remaining, failures));
+                        let mut message = backing_off_message(remaining, failures);
+                        if let Some(error) = history.last_errors.get(host_id) {
+                            message = format!("{message}; last error: {error}");
+                        }
+                        status.mark_failure(message);
                         status.consecutive_failures = failures;
                         statuses[index] = Some(status);
                     }
@@ -410,15 +454,26 @@ impl NetworkClient {
             }
         }
 
+        if cleartext_targets > 0 {
+            static CLEARTEXT_TOKEN_WARNING: Once = Once::new();
+            CLEARTEXT_TOKEN_WARNING.call_once(|| {
+                tracing::warn!(
+                    hosts = cleartext_targets,
+                    "sending the authentication token over cleartext HTTP"
+                );
+            });
+        }
+
         // Parallel data collection with concurrency limiting and retries
         let mut fetch_futures = FuturesUnordered::new();
         let spawn_count = to_scrape.len();
+        let started: Vec<Arc<AtomicBool>> = hosts.iter().map(|_| Arc::default()).collect();
         for (spawn_index, &index) in to_scrape.iter().enumerate() {
             let job = ScrapeJob {
                 client: self.client.clone(),
                 auth_token: self.auth_token.clone(),
-                rate_limiter: self.rate_limiter.clone(),
                 semaphore: semaphore.clone(),
+                started: started[index].clone(),
                 host: hosts[index].clone(),
                 host_id: host_ids[index].clone(),
                 stagger: Duration::from_millis(EnvConfig::connection_stagger_delay(
@@ -452,13 +507,20 @@ impl NetworkClient {
         )
         .await;
 
+        // A host still waiting for a connection slot was never contacted, so
+        // it has not failed.
+        let queued: HashSet<usize> = pending
+            .iter()
+            .copied()
+            .filter(|&index| deadline_hit && !started[index].load(Ordering::Relaxed))
+            .collect();
         for &index in &pending {
+            let budget_ms = self.timeouts.budget.as_millis();
             let mut status = ConnectionStatus::new(host_ids[index].clone(), hosts[index].clone());
-            status.mark_failure(if deadline_hit {
-                format!(
-                    "timeout: no response within {} ms",
-                    self.timeouts.budget.as_millis()
-                )
+            status.mark_failure(if queued.contains(&index) {
+                format!("timeout: not attempted within {budget_ms} ms (queued)")
+            } else if deadline_hit {
+                format!("timeout: no response within {budget_ms} ms")
             } else {
                 "Scrape task failed".to_string()
             });
@@ -466,18 +528,23 @@ impl NetworkClient {
         }
 
         // Feed this tick's results into the backoff table. Hosts skipped
-        // while backing off keep their schedule untouched.
+        // while backing off, or never contacted, keep their schedule untouched.
         {
             let now = Instant::now();
-            let mut table = self.lock_backoff();
-            for &index in &to_scrape {
+            let mut history = self.lock_failures();
+            for &index in to_scrape.iter().filter(|i| !queued.contains(i)) {
                 let Some(status) = statuses[index].as_mut() else {
                     continue;
                 };
+                let host_id = &host_ids[index];
                 if status.is_connected {
-                    table.record_success(&host_ids[index]);
+                    history.backoff.record_success(host_id);
+                    history.last_errors.remove(host_id);
                 } else {
-                    status.consecutive_failures = table.record_failure(&host_ids[index], now);
+                    status.consecutive_failures = history.backoff.record_failure(host_id, now);
+                    if let Some(error) = &status.last_error {
+                        history.last_errors.insert(host_id.clone(), error.clone());
+                    }
                 }
             }
         }
@@ -488,18 +555,20 @@ impl NetworkClient {
 
     #[cfg(test)]
     pub(crate) fn backoff_entry(&self, host_id: &str) -> Option<super::host_backoff::HostBackoff> {
-        self.lock_backoff().get(host_id).copied()
+        self.lock_failures().backoff.get(host_id).copied()
     }
 
     /// Make every backed-off host eligible again, as if its window passed.
     #[cfg(test)]
     pub(crate) fn expire_backoff_for_tests(&self) {
-        self.lock_backoff().expire_all();
+        self.lock_failures().backoff.expire_all();
     }
 
     #[cfg(test)]
     pub(crate) fn record_failure_for_tests(&self, host_id: &str) {
-        self.lock_backoff().record_failure(host_id, Instant::now());
+        self.lock_failures()
+            .backoff
+            .record_failure(host_id, Instant::now());
     }
 }
 
@@ -546,7 +615,7 @@ mod scrape_tests;
 #[cfg(test)]
 mod tests {
     use std::future::pending;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -582,6 +651,22 @@ mod tests {
         assert_eq!(text.len(), READ_LIMIT);
         assert!(text.bytes().all(|byte| byte == b'x'));
         let _ = server.await;
+    }
+
+    #[test]
+    fn cleartext_token_opt_out_needs_an_explicit_yes() {
+        for (value, allowed) in [
+            (None, false),
+            (Some(""), false),
+            (Some("0"), false),
+            (Some("false"), false),
+            (Some("yes"), false),
+            (Some("1"), true),
+            (Some("true"), true),
+            (Some(" TRUE "), true),
+        ] {
+            assert_eq!(insecure_auth_allowed(value), allowed, "{value:?}");
+        }
     }
 
     #[tokio::test]

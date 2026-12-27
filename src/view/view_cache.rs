@@ -271,7 +271,9 @@ impl ViewCache {
                     .chassis_info
                     .iter()
                     .enumerate()
-                    .filter(|(_, c)| c.host_id == *hostname || c.hostname == *hostname)
+                    .filter(|(_, c)| {
+                        crate::ui::tabs::row_is_on_host_tab(hostname, &c.host_id, &c.hostname)
+                    })
                     .map(|(i, _)| i)
                     .collect(),
                 cpu_indices: snapshot

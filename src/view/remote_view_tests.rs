@@ -209,15 +209,20 @@ async fn unreachable_explicit_http_host_keeps_disconnection_notice() {
         .await
         .expect("failed scrape result");
     collector.update_state(state.clone(), data, &config).await;
-    let snapshot = {
+    let (snapshot, cause) = {
         let mut state = state.lock().await;
-        assert!(!state.connection_status[&host_id].is_connected);
+        let status = &state.connection_status[&host_id];
+        assert!(!status.is_connected);
+        // The start of the error, which fits on the first row.
+        let error = status.last_error.as_deref().unwrap_or_default();
+        let cause = error.chars().take(25).collect::<String>();
         state.current_tab = state
             .tabs
             .iter()
             .position(|tab| tab == &host_id)
             .expect("unreachable host tab");
-        RenderSnapshot::capture(&mut state, &mut HeavyCache::default())
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        (snapshot, cause)
     };
 
     let mut args = ViewArgs::empty();
@@ -225,8 +230,8 @@ async fn unreachable_explicit_http_host_keeps_disconnection_notice() {
     let (output, _) = FrameRenderer::render_main(&snapshot, &args, 100, 35, None);
     assert!(output.contains("CONNECTION LOST"), "{output}");
     assert!(
-        output.contains("Unable to retrieve node information"),
-        "{output}"
+        output.contains(&cause),
+        "the notice must name the cause ({cause}): {output}"
     );
 }
 

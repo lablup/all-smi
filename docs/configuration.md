@@ -56,7 +56,7 @@ The canonical schema carries `schema_version = 1` at the top level and nine sect
 | Key | Type | Default | Env var | Description |
 |-----|------|---------|---------|-------------|
 | `hostfile` | string | — | `ALL_SMI_VIEW_HOSTFILE` | Path to a CSV/newline file listing remote `http://host:port` endpoints. |
-| `hosts` | array of strings | `[]` | `ALL_SMI_VIEW_HOSTS` (comma-separated) | Inline list of remote endpoints (alternative to `hostfile`). |
+| `hosts` | array of strings | `[]` | `ALL_SMI_VIEW_HOSTS` (comma-separated) | Inline list of up to 1000 remote endpoints (alternative to `hostfile`). |
 | `interval_secs` | integer | adaptive | `ALL_SMI_VIEW_INTERVAL_SECS` | Scrape interval in seconds. Omit for adaptive (based on host count); `0` removes the collection-loop sleep. |
 
 **`[api]`** — options for `all-smi api`
@@ -146,6 +146,14 @@ These variables have no config-file key; they also apply when all-smi is used as
 |---|---|
 | `ALL_SMI_CPU_TEMP_SENSOR` | Linux only. Selects the CPU temperature sensor: `<driver>:temp<N>` (for example `it87:temp2`), `<driver>:<label>` (for example `nct6798:CPUTIN`), or an absolute path to a `temp*_input` or thermal zone `temp` file under `/sys`. Read once per process; an invalid value is ignored and reported by `all-smi doctor`. See [Wrong or missing CPU temperature on Linux](troubleshooting.md#wrong-or-missing-cpu-temperature-on-linux). |
 | `ALL_SMI_AMD_PLUGIN` | Absolute path to the Linux AMD companion library (`liball_smi_amd.so`). See [Cargo features](LIB_mode.md#cargo-features). |
+
+The HTTP client of `view` and `record --source remote` reads these:
+
+| Env var | Description |
+|---|---|
+| `ALL_SMI_AUTH_TOKEN` | Bearer token sent to every remote host. It is not sent over cleartext HTTP except to loopback; see [Bearer token](usage.md#bearer-token). |
+| `ALL_SMI_ALLOW_INSECURE_AUTH` | `1` or `true` sends the token to non-loopback `http://` hosts too. Without it these hosts are not contacted while a token is set. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Proxy for remote hosts, loopback included. The proxy can read the token in requests to `http://` hosts. |
 
 ### Cache paths
 

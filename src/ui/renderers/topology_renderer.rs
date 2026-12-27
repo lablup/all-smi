@@ -100,7 +100,7 @@ fn filter_host_gpus(gpu_info: &[GpuInfo], host_id: &str) -> Vec<GpuInfo> {
     }
     gpu_info
         .iter()
-        .filter(|g| g.host_id == host_id || g.hostname == host_id)
+        .filter(|g| crate::ui::tabs::row_is_on_host_tab(host_id, &g.host_id, &g.hostname))
         .cloned()
         .collect()
 }

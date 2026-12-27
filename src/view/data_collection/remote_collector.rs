@@ -20,8 +20,10 @@ use tokio::sync::Mutex;
 use crate::app_state::{AppState, ConnectionStatus};
 use crate::common::config::AppConfig;
 use crate::network::NetworkClient;
+use crate::network::client::ClientOptions;
 use crate::network::host_backoff::ScrapeTimeouts;
 use crate::storage::info::StorageInfo;
+use crate::utils::fd_limit::scrape_connections;
 
 use super::aggregator::DataAggregator;
 use super::strategy::{
@@ -37,9 +39,22 @@ pub struct RemoteCollector {
     network_client: NetworkClient,
     semaphore: Arc<tokio::sync::Semaphore>,
     aggregator: DataAggregator,
+    startup_warnings: Vec<String>,
 }
 
 impl RemoteCollector {
+    /// What the operator should know before the first scrape. The caller
+    /// prints it to stderr, before the TUI starts.
+    pub(crate) fn startup_warnings(&self) -> &[String] {
+        &self.startup_warnings
+    }
+
+    /// Number of `hosts` that are never contacted because the token would
+    /// cross the network in cleartext.
+    pub(crate) fn refused_hosts(&self, hosts: &[String]) -> usize {
+        self.network_client.refused_hosts(hosts)
+    }
+
     /// `max_connections` caps concurrent scrapes. Each tick spawns one task
     /// per configured host, so the effective concurrency is
     /// `min(current host count, max_connections)` and follows hostfile
@@ -52,6 +67,7 @@ impl RemoteCollector {
             network_client,
             semaphore: Arc::new(tokio::sync::Semaphore::new(max_connections.max(1))),
             aggregator: DataAggregator::new(),
+            startup_warnings: Vec::new(),
         }
     }
 
@@ -266,6 +282,7 @@ pub struct RemoteCollectorBuilder {
     hosts: Vec<String>,
     max_connections: Option<usize>,
     timeouts: Option<ScrapeTimeouts>,
+    descriptor_limit: Option<u64>,
 }
 
 impl RemoteCollectorBuilder {
@@ -274,14 +291,23 @@ impl RemoteCollectorBuilder {
             hosts: Vec::new(),
             max_connections: None,
             timeouts: None,
+            descriptor_limit: None,
         }
     }
 
-    /// Hosts known at startup. Kept for API compatibility: the host list
-    /// itself travels in `CollectionConfig` on every tick, and concurrency
-    /// no longer depends on the startup count.
+    /// Hosts known at startup. The host list itself travels in
+    /// `CollectionConfig` on every tick; this one sizes the connections and
+    /// selects the startup warnings.
     pub fn with_hosts(mut self, hosts: Vec<String>) -> Self {
         self.hosts = hosts;
+        self
+    }
+
+    /// Open files this process may have, as returned by
+    /// [`raise_nofile_soft_limit`](crate::utils::fd_limit::raise_nofile_soft_limit).
+    /// `None` means no limit.
+    pub fn with_descriptor_limit(mut self, limit: Option<u64>) -> Self {
+        self.descriptor_limit = limit;
         self
     }
 
@@ -299,20 +325,75 @@ impl RemoteCollectorBuilder {
     }
 
     pub fn build(self) -> RemoteCollector {
-        let _ = self.hosts;
         let max_connections = self
             .max_connections
             .unwrap_or(AppConfig::MAX_CONCURRENT_CONNECTIONS);
-        let client = match self.timeouts {
-            Some(timeouts) => NetworkClient::with_timeouts(timeouts),
-            None => NetworkClient::new(),
+        let connections =
+            scrape_connections(self.descriptor_limit, self.hosts.len(), max_connections);
+        // Tests that set time bounds must not depend on the environment.
+        let mut options = match self.timeouts {
+            Some(timeouts) => ClientOptions {
+                timeouts,
+                ..ClientOptions::default()
+            },
+            None => ClientOptions::from_env(),
         };
-        RemoteCollector::with_network_client(client, max_connections)
+        options.keep_idle = connections.keep_idle;
+        let client = NetworkClient::with_options(options);
+
+        let mut warnings: Vec<String> = client.token_notice(&self.hosts).into_iter().collect();
+        if let Some(limit) = self.descriptor_limit
+            && !connections.keep_idle
+        {
+            warnings.push(format!(
+                "{} hosts do not fit in this process's limit of {limit} open files. Connections \
+                 are closed after each request, and at most {} hosts are contacted at once. \
+                 Raise the limit with `ulimit -n`",
+                self.hosts.len(),
+                connections.max_concurrent
+            ));
+        }
+
+        let mut collector =
+            RemoteCollector::with_network_client(client, connections.max_concurrent);
+        collector.startup_warnings = warnings;
+        collector
     }
 }
 
 impl Default for RemoteCollectorBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(hosts: usize, limit: Option<u64>) -> RemoteCollector {
+        RemoteCollectorBuilder::new()
+            .with_hosts((0..hosts).map(|i| format!("n{i}:9090")).collect())
+            .with_descriptor_limit(limit)
+            .with_timeouts(ScrapeTimeouts::default())
+            .build()
+    }
+
+    #[test]
+    fn a_low_descriptor_limit_caps_concurrency_and_warns() {
+        let collector = build(300, Some(100));
+        assert_eq!(collector.semaphore.available_permits(), 36);
+        let [warning] = collector.startup_warnings() else {
+            panic!("{:?}", collector.startup_warnings());
+        };
+        for part in ["300 hosts", "100 open files", "at most 36", "ulimit -n"] {
+            assert!(warning.contains(part), "{warning}");
+        }
+
+        for limit in [Some(1024), None] {
+            let collector = build(300, limit);
+            assert_eq!(collector.semaphore.available_permits(), 128);
+            assert!(collector.startup_warnings().is_empty());
+        }
     }
 }

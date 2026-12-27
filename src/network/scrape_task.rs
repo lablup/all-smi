@@ -16,14 +16,15 @@
 //! host's own task so the collector loop only merges results (issue #500).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::Semaphore;
 
 use crate::common::config::{AppConfig, EnvConfig};
 use crate::network::metrics_parser::{MAX_METRICS_TEXT_BYTES, MetricsParser, ParsedRemoteMetrics};
 
-use super::client::{RateLimiter, read_response_text_with_limit};
+use super::client::read_response_text_with_limit;
 
 /// Bodies up to this size are parsed inline on the host task; larger ones
 /// move to the blocking pool so a big exposition cannot stall a runtime
@@ -44,8 +45,9 @@ pub(crate) enum ScrapeOutcome {
 pub(crate) struct ScrapeJob {
     pub(crate) client: reqwest::Client,
     pub(crate) auth_token: Option<String>,
-    pub(crate) rate_limiter: Arc<RwLock<RateLimiter>>,
     pub(crate) semaphore: Arc<Semaphore>,
+    /// Set once the job holds a permit and is about to contact its host.
+    pub(crate) started: Arc<AtomicBool>,
     pub(crate) host: String,
     pub(crate) host_id: String,
     pub(crate) stagger: Duration,
@@ -62,12 +64,7 @@ impl ScrapeJob {
             return ScrapeOutcome::Failed("Connection limiter closed".to_string());
         };
 
-        {
-            let mut limiter = self.rate_limiter.write().await;
-            if !limiter.check_rate_limit(&self.host).await {
-                return ScrapeOutcome::Failed("Rate limit exceeded".to_string());
-            }
-        }
+        self.started.store(true, Ordering::Relaxed);
 
         let url = match super::NetworkClient::validate_and_build_url(&self.host) {
             Ok(url) => url,
@@ -121,6 +118,12 @@ impl ScrapeJob {
                 }
                 Ok(response) => {
                     let status = response.status();
+                    if status.is_redirection() {
+                        return Err(format!(
+                            "HTTP {}: redirects are not followed; configure the final URL",
+                            status.as_u16()
+                        ));
+                    }
                     if last || !status.is_server_error() {
                         return Err(format!("HTTP {status}"));
                     }

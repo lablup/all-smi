@@ -13,25 +13,24 @@
 // limitations under the License.
 
 use thiserror::Error;
-use url::Url;
+use url::{Host, Url};
 
-/// A syntactically invalid HTTP remote endpoint.
+/// Most remote hosts accepted from `--hosts`, from a hostfile, and from both
+/// together.
+pub(crate) const MAX_REMOTE_HOSTS: usize = 1000;
+
+/// An invalid HTTP remote endpoint, or a list with too many of them.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("invalid remote host {value:?}: {reason}")]
+#[error("{message}")]
 pub struct HttpHostError {
-    value: String,
-    reason: String,
+    message: String,
 }
 
 impl HttpHostError {
     fn new(value: &str, reason: impl Into<String>) -> Self {
+        let value = if value.is_empty() { "<empty>" } else { value };
         Self {
-            value: if value.is_empty() {
-                "<empty>".to_string()
-            } else {
-                value.to_string()
-            },
-            reason: reason.into(),
+            message: format!("invalid remote host {value:?}: {}", reason.into()),
         }
     }
 }
@@ -42,6 +41,8 @@ impl HttpHostError {
 /// so applying comma splitting to each element supports whitespace, comma, and
 /// mixed invocations while preserving the operator's ordering and explicit
 /// scheme spelling.
+///
+/// More than 1000 entries are an error.
 pub fn normalize_http_hosts(hosts: &[String]) -> Result<Vec<String>, HttpHostError> {
     let mut normalized = Vec::new();
 
@@ -53,6 +54,11 @@ pub fn normalize_http_hosts(hosts: &[String]) -> Result<Vec<String>, HttpHostErr
                     raw.trim(),
                     "host list contains an empty entry",
                 ));
+            }
+            if normalized.len() == MAX_REMOTE_HOSTS {
+                return Err(HttpHostError {
+                    message: format!("the host list has more than {MAX_REMOTE_HOSTS} entries"),
+                });
             }
             parse_http_host_url(host)?;
             normalized.push(host.to_string());
@@ -109,6 +115,22 @@ pub(crate) fn parse_http_host_url(host: &str) -> Result<Url, HttpHostError> {
     }
 
     Ok(url)
+}
+
+/// True when a bearer token may be sent to `url`: HTTPS, or a loopback host
+/// (`localhost`, 127.0.0.0/8, `::1`).
+///
+/// Reads the parsed host, so neither user info nor a name that merely starts
+/// with a loopback name or address passes. Anything else, such as an
+/// IPv4-mapped address or `localhost.`, counts as not safe.
+pub(crate) fn token_transport_is_safe(url: &Url) -> bool {
+    url.scheme() == "https"
+        || match url.host() {
+            Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        }
 }
 
 /// Return the scheme-less endpoint identifier used by remote-view tabs,
@@ -440,6 +462,41 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(redact_host_list(list), expected, "{list}");
+        }
+    }
+
+    #[test]
+    fn rejects_more_hosts_than_the_limit() {
+        let list = |n: usize| -> Vec<String> { (0..n).map(|i| format!("n{i}:9090")).collect() };
+        assert_eq!(normalize_http_hosts(&list(1000)).unwrap().len(), 1000);
+        for hosts in [list(1001), vec![list(1001).join(",")]] {
+            let error = normalize_http_hosts(&hosts).unwrap_err().to_string();
+            assert!(error.contains("more than 1000"), "{error}");
+        }
+    }
+
+    #[test]
+    fn token_is_not_sent_over_cleartext_to_non_loopback() {
+        for (host, safe) in [
+            ("https://h", true),
+            ("http://localhost:1", true),
+            ("LOCALHOST:1", true),
+            ("http://127.0.0.1:1", true),
+            ("127.8.9.10:1", true),
+            ("http://[::1]:1", true),
+            ("http://10.0.0.1:1", false),
+            ("http://example.com", false),
+            ("http://0.0.0.0:1", false),
+            ("http://localhost.example.com:1", false),
+            ("http://127.0.0.1.example.com:1", false),
+            ("http://127.0.0.1@example.com:1", false),
+            ("http://localhost:1@example.com:1", false),
+            ("http://localhost.:1", false),
+            ("http://[::ffff:127.0.0.1]:1", false),
+            ("http://[::ffff:10.0.0.1]:1", false),
+        ] {
+            let url = parse_http_host_url(host).unwrap();
+            assert_eq!(token_transport_is_safe(&url), safe, "{host}");
         }
     }
 }

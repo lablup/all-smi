@@ -47,7 +47,7 @@ use crate::ui::renderer::{
 use crate::ui::renderers::chassis_renderer::print_chassis_energy_row_for_host;
 use crate::ui::renderers::gpu_renderer::print_gpu_diagnostic_rows;
 use crate::ui::tabs::draw_tabs;
-use crate::ui::tabs::is_users_tab_active;
+use crate::ui::tabs::{is_users_tab_active, row_is_on_host_tab};
 use crate::ui::text::{display_width, marquee_offset, print_colored_text, truncate_to_width};
 use crate::view::render_snapshot::RenderSnapshot;
 use crate::view::view_cache::ViewCache;
@@ -568,7 +568,7 @@ impl FrameRenderer {
                 .heavy
                 .chassis_info
                 .iter()
-                .filter(|c| c.host_id == *current_host || c.hostname == *current_host)
+                .filter(|c| row_is_on_host_tab(current_host, &c.host_id, &c.hostname))
                 .collect()
         } else {
             snapshot.heavy.chassis_info.iter().collect()
@@ -611,26 +611,12 @@ impl FrameRenderer {
 
         let current_hostname = &snapshot.tabs[snapshot.current_tab];
 
-        // Check connection status for the current node
-        let is_connected =
-            if let Some(host_id) = snapshot.heavy.hostname_to_host_id.get(current_hostname) {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(host_id)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(false)
-            } else {
-                snapshot
-                    .heavy
-                    .connection_status
-                    .get(current_hostname)
-                    .map(|status| status.is_connected)
-                    .unwrap_or(true)
-            };
-
-        if !is_connected {
-            Self::render_disconnection_notification(buffer, current_hostname, width, None);
+        // Tab names are the configured identifiers that key the status map. A
+        // name a host reports for itself must not select a status (#576).
+        if let Some(status) = snapshot.heavy.connection_status.get(current_hostname)
+            && !status.is_connected
+        {
+            Self::render_disconnection_notification(buffer, current_hostname, width, Some(status));
             return;
         }
 
@@ -718,14 +704,14 @@ impl FrameRenderer {
             .collect()
     }
 
-    /// `ssh_status` is the status of an SSH host. Its error names what the
-    /// operator has to fix (a rejected key, an unknown host key), and the TUI
-    /// has no log that would show it.
+    /// The error in `status` names what the operator has to fix (a rejected
+    /// key, a token that must not be sent), and the TUI has no log that would
+    /// show it.
     fn render_disconnection_notification(
         buffer: &mut BufferWriter,
         hostname: &str,
         width: usize,
-        ssh_status: Option<&ConnectionStatus>,
+        status: Option<&ConnectionStatus>,
     ) {
         writeln!(buffer).unwrap();
         writeln!(buffer).unwrap();
@@ -738,7 +724,7 @@ impl FrameRenderer {
         let margin = width.saturating_sub(box_width) / 2;
         let margin_str = " ".repeat(margin);
 
-        let state = ssh_status.map(|s| (s.is_connected, s.connection_state.as_deref()));
+        let state = status.map(|s| (s.is_connected, s.connection_state.as_deref()));
         let (title, accent, no_cause) = match state {
             Some((true, _)) => ("NO DEVICE DATA", Color::Yellow, ""),
             Some((_, Some("connecting"))) => {
@@ -770,7 +756,7 @@ impl FrameRenderer {
         // Content rows: title, blank, hostname, status or cause, blank
         let node = format!("Node: {hostname}");
         // `mark_failure` has made the text safe to print.
-        let cause = ssh_status
+        let cause = status
             .and_then(|s| s.last_error.as_deref())
             .map(|e| wrap_words(e, inner_width, MAX_CAUSE_ROWS))
             .unwrap_or_default();
@@ -1832,5 +1818,35 @@ mod tests {
         // Pointer equality only holds for the cached `&'static str`; a
         // per-call lookup would hand back a fresh allocation each time.
         assert!(std::ptr::eq(current_username(), current_username()));
+    }
+
+    /// Issue #576: a host's tab shows that host's status, whatever name
+    /// another host reports for itself.
+    #[test]
+    fn a_reported_hostname_does_not_select_another_tabs_status() {
+        let (a, b) = ("host-a:9090", "host-b:9090");
+        let mut state = AppState::new();
+        state.is_local_mode = false;
+        state.loading = false;
+        state.tabs = vec!["All".into(), a.into(), b.into()];
+        state.current_tab = 2;
+        let mut first = ConnectionStatus::new(a.into(), format!("http://{a}"));
+        first.mark_success();
+        first.actual_hostname = Some(b.into());
+        let mut second = ConnectionStatus::new(b.into(), format!("http://{b}"));
+        second.mark_failure("HTTP 500 Internal Server Error".into());
+        state.hostname_to_host_id.insert(b.into(), a.into());
+        state.connection_status.insert(a.into(), first);
+        state.connection_status.insert(b.into(), second);
+        let snapshot = RenderSnapshot::capture(&mut state, &mut HeavyCache::default());
+        let mut args = make_local_args();
+        args.hosts = Some(vec![a.into(), b.into()]);
+
+        let (output, _) = FrameRenderer::render_main(&snapshot, &args, 100, 40, None);
+        assert!(output.contains("CONNECTION LOST"), "{output}");
+        assert!(
+            output.contains("HTTP 500 Internal Server Error"),
+            "{output}"
+        );
     }
 }
