@@ -10,7 +10,7 @@ This guide explains how to set up the Debian packaging and Ubuntu PPA upload for
 
 ## Setting up GitHub Secrets
 
-The workflow requires the following secrets to be configured in the GitHub repository under Settings → Secrets and variables → Actions → Repository secrets:
+The upload job runs in the `packaging` environment, so configure these secrets under Settings → Environments → packaging → Environment secrets:
 
 ### Required Secrets
 
@@ -22,48 +22,44 @@ The workflow requires the following secrets to be configured in the GitHub repos
    # Copy the contents of private.key to this secret
    ```
 
-2. **GPG_KEY_ID**
-   ```bash
-   # Find your key ID
-   gpg --list-secret-keys --keyid-format=long
-   
-   # Use the ID after the key type (e.g., "3AA5C34371567BD2")
-   # For ed25519 keys: look for the ID after "sec ed25519/"
-   # For rsa4096 keys: look for the ID after "sec rsa4096/"
-   ```
-
-3. **GPG_PASSPHRASE** (Optional)
+2. **GPG_PASSPHRASE** (Optional)
    ```bash
    # If your GPG key has a passphrase, add it as a secret
    # This is the passphrase you use to unlock your GPG key
    ```
 
+The workflow reads the key fingerprint from the imported key, so no key ID secret is needed. Export only the key registered with Launchpad: the first secret key found is the one used for signing.
+
 ## Workflow Usage
 
-### Automatic Trigger
-The Debian package workflow automatically runs after a successful release build:
-1. Create a new release on GitHub
-2. The Release workflow builds binaries
-3. The Debian package workflow triggers automatically
-4. Packages are built and uploaded to PPA
+PPA uploads are manual. A GitHub release does not upload to the PPA by itself.
 
-### Manual Trigger
-You can also manually trigger the workflow:
-1. Go to Actions → "Build and Upload Debian Package"
+1. Go to Actions → "Upload to Launchpad PPA"
 2. Click "Run workflow"
-3. Enter the release tag (e.g., "v0.6.3")
-4. Choose whether to upload to PPA
+3. Enter the release tag (e.g., "v0.31.2"), or leave it empty for the latest release
+4. Choose the target distributions (default: `jammy,noble,resolute`)
+
+Or from the command line:
+
+```bash
+gh workflow run launchpad_ppa.yml -f release_tag=v0.31.2
+```
+
+The workflow checks out the release tag, overlays the current `debian/` directory, vendors the Rust dependencies, then signs the source package with `debsign` and uploads it. Launchpad compiles the binary packages afterwards, so a successful workflow run does not mean the packages are available yet. Check the build state on the [PPA packages page](https://launchpad.net/~lablup/+archive/ubuntu/backend-ai/+packages).
+
+The separate "Build Debian Packages" workflow (`debian_build.yml`) runs automatically after a successful release. It wraps the prebuilt release binaries in `.deb` files and attaches them to the GitHub release; it does not touch the PPA.
 
 ## PPA Configuration
 
 The workflow is configured to upload to: `ppa:lablup/backend-ai`
 
 To change this:
-1. Edit `.github/workflows/debian_package.yml`
+1. Edit `.github/workflows/launchpad_ppa.yml`
 2. Update the `incoming` field in the dput configuration:
    ```
    incoming = ~YOUR_LAUNCHPAD_USERNAME/ubuntu/YOUR_PPA_NAME/
    ```
+3. Update the `-p lablup/backend-ai` argument of `update-changelog.sh` in the same file, which looks up existing versions in the PPA
 
 ## Installing from PPA
 
@@ -84,80 +80,52 @@ Do not run `apt install --install-suggests all-smi` on a host whose NVIDIA drive
 
 ## Updating Changelog
 
-To update the changelog from GitHub releases:
+The workflow regenerates `debian/changelog` from the GitHub release. To do the same locally, run the script from the repository root (it needs `gh`, `jq`, and GNU `date`):
+
 ```bash
-cd debian/
-./update-changelog.sh
+./debian/update-changelog.sh -d noble v0.31.2
 ```
 
-This will fetch all releases from GitHub and format them for the Debian changelog.
+This overwrites `debian/changelog`. Without a tag, the script processes the latest 100 releases.
 
 ## Package Structure
 
-- **Binary Package**: Downloads pre-built binaries from GitHub releases
-- **No Compilation**: Uses existing release artifacts to save build time
-- **Multi-Architecture**: Supports amd64 and arm64
-- **Multi-Distribution**: Builds for Ubuntu 22.04, 24.04, and 24.10
+- **Source Package**: Only sources and vendored crates are uploaded; Launchpad compiles all-smi for each distribution and architecture
+- **Multi-Architecture**: Built for amd64 and arm64
+- **Multi-Distribution**: Ubuntu 22.04 (jammy), 24.04 (noble), and 26.04 (resolute)
 
-## Rust Toolchain and Cargo.lock Compatibility
+## Rust Toolchain
 
-### Why rust-1.85-all is Required
+The build uses the versioned `rustc-X.Y` and `cargo-X.Y` packages that match the minimum Rust version in `Cargo.toml`. The Ubuntu archives do not carry a new enough version for the supported distributions, so the packages come from the `~lablup/+archive/ubuntu/rustc-release` PPA, which the target PPA must list as a dependency. See "Rust Version Requirements" in [README.packaging](README.packaging) for the current version and the state of each distribution.
 
-The PPA build process uses Ubuntu's **rust-1.85-all** package instead of the default `rustc` package. This is necessary due to Cargo.lock format compatibility:
+`debian/rules` prefers the versioned toolchain, falls back to the unversioned `rustc` and `cargo`, and stops the build if the selected version is too old.
 
-- **Ubuntu 24.04 (Noble)** default `rustc` package is **Rust 1.75.0**
-- **Cargo.lock version 4** requires **Rust 1.78+** to parse
-- The repository uses lockfile v4 (generated with newer Rust versions)
-- Rust 1.75's cargo cannot parse v4 lockfiles at all
+### Raising the Rust Version
 
-### How It Works
+1. Confirm that the new `rustc-X.Y` and `cargo-X.Y` packages are published in the `rustc-release` PPA for every target distribution and architecture
+2. Update `rust-version` in both `Cargo.toml` files
+3. Update `Build-Depends` in `debian/control` and `debian/control.source`, and the version checks in `debian/rules` and `debian/rules.source` (CI requires each pair to stay byte-identical)
+4. Update `vendor_rust` and `toolchain_source` in `.github/workflows/launchpad_ppa.yml`
+5. Update the `rust:X.Y` container images in `Makefile` and `tests/*.sh`, and the versions in `DEVELOPERS.md` and `debian/README.packaging`
 
-The build process has two phases:
+### Why Not rustup?
 
-#### 1. Prepare Source Package (before upload)
+Launchpad builders have no network access, so rustup cannot download a toolchain and cargo cannot download crates during the build. The toolchain has to come from a PPA package, and the crates have to be vendored into the source package.
 
-Run `prepare-source-package.sh` to vendor all Rust dependencies:
+### Preparing a Source Package Locally
+
+The workflow vendors dependencies itself. To reproduce that step locally, run from the repository root:
 
 ```bash
 ./debian/prepare-source-package.sh
 ```
 
 This script:
-- Runs `cargo vendor debian/vendor` to download all crates
-- Creates `.cargo/config.toml` to use vendored sources
-- Copies source-based packaging files (`control.source`, `rules.source`)
+- Copies `control.source` and `rules.source` over `control` and `rules`
+- Replaces `vendor/` and `.cargo/` with the output of `cargo vendor --locked`, including the vendored source configuration in `.cargo/config.toml`
+- Runs `sanitize-vendor.py` to remove checksum entries that break Launchpad source tarballs
 
-#### 2. Build on Launchpad (offline)
-
-The `debian/rules` file specifies:
-
-```makefile
-# Build-Depends in debian/control
-Build-Depends: ..., rust-1.85-all, ...
-
-# Build command uses --frozen for offline builds
-cargo-1.85 build --release --frozen
-```
-
-Ubuntu's versioned Rust packages provide version-suffixed binaries
-(`rustc-1.85`, `cargo-1.85`) to allow multiple Rust versions to coexist.
-
-### Benefits
-
-- **Full Cargo.lock v4 Support**: Rust 1.85 can parse modern lockfile formats
-- **Reproducible Builds**: Using `--frozen` ensures exact dependency versions
-- **Offline Builds**: Vendored crates work without network access
-- **No External Dependencies**: All build tools come from Ubuntu repositories
-
-### Why Not rustup?
-
-Launchpad PPA build environments have **no network access** for security reasons.
-This means:
-- rustup cannot download toolchains during the build
-- cargo cannot download crates from crates.io
-
-Using Ubuntu's official versioned Rust packages + vendored dependencies is the
-correct approach for PPA builds.
+Launchpad then builds with `cargo build --release --frozen`, which uses only the vendored crates and the exact versions in `Cargo.lock`.
 
 ## Troubleshooting
 
@@ -168,8 +136,9 @@ correct approach for PPA builds.
 ### PPA Upload Failures
 - Check that the version number is unique (can't upload same version twice)
 - Verify the GPG signature matches your Launchpad key
-- Ensure the distribution name is valid (jammy, noble, oracular)
+- Ensure the distribution name is valid (jammy, noble, resolute)
 
 ### Build Failures
 - Check Launchpad build logs at https://launchpad.net/~YOUR_USERNAME/+archive/ubuntu/YOUR_PPA/+packages
-- Common issues: missing dependencies, architecture mismatches
+- Common issues: missing dependencies, a Rust version that is too old, architecture mismatches
+- If a build fails without a log, it may be a builder problem on Launchpad: use "Retry this build" on the build page before changing the package

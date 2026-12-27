@@ -22,6 +22,9 @@ hardware it does not have.
 # Human-readable report (default)
 all-smi doctor
 
+# Extra detail per check
+all-smi doctor --verbose
+
 # Machine-readable JSON for CI and scripts
 all-smi doctor --json
 

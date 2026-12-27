@@ -1,5 +1,7 @@
 # All-SMI Refactoring TODO List
 
+> **Status: historical.** Phases 1 to 3 and section 4.1 were completed by August 2025, and the checkboxes are kept as they were then. Sections 4.2 (error handling) and 4.3 (dependency injection) were not carried out as planned here. Everything about PowerMetrics is obsolete: that code was removed when Apple Silicon support moved to native macOS APIs. Paths and line counts are from that time; see [ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the current structure.
+
 This document provides a checklist for incremental refactoring of the all-smi project.
 Each task can be completed independently and allows for immediate testing and deployment upon completion.
 
@@ -176,7 +178,7 @@ Read the guide below and check the box when you have completed each step.
 - [x] Dead code cleanup - removed unused public APIs
 - [x] UI notifications for PowerMetrics initialization
 - [x] Centralized configuration management via common/config.rs
-- [ ] Test: Verify actual view mode execution on macOS
+- [ ] Test: Verify actual view mode execution on macOS (obsolete: the PowerMetrics code was removed)
 
 ---
 
@@ -328,7 +330,7 @@ Read the guide below and check the box when you have completed each step.
 
 ### 4.3 Improve Dependency Injection
 - [ ] Create `src/di/` directory (optional)
-- [ ] Improve PowerMetricsManager singleton pattern
+- [ ] Improve PowerMetricsManager singleton pattern (obsolete: the PowerMetrics code was removed)
   - [ ] Add mock implementation for testing
   - [ ] Improve interface for dependency injection
 - [ ] Implement factory pattern for device reader creation

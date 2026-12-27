@@ -56,18 +56,18 @@ The main `all-smi` package does not link libdrm, so `cargo build` and `cargo bui
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
 # No additional dependencies required for macOS
-# Note: protobuf is NOT needed on macOS as Tenstorrent NPU support is Linux-only
+# Note: protobuf is NOT needed on macOS; only Linux builds compile the Google TPU gRPC client
 ```
 
 **Windows:**
-- Not officially supported, but may work with WSL2
+- Supported natively on x86_64 and ARM64 with the MSVC toolchain (Visual Studio Build Tools with the C++ workload)
 - On Windows on ARM64 (`aarch64-pc-windows-msvc`), install LLVM and put `clang` on `PATH` (for example `winget install LLVM.LLVM`, then add `C:\Program Files\LLVM\bin` to `PATH`). The `ring` and `aws-lc-sys` crates need clang on that target; MSVC alone cannot build them
 
 ### Setting Up the Repository
 
 ```bash
 # Clone the repository
-git clone https://github.com/inureyes/all-smi.git
+git clone https://github.com/lablup/all-smi.git
 cd all-smi
 
 # Install Rust (if not already installed)
@@ -207,9 +207,6 @@ make mock
 # Run tests
 make test
 
-# Run linting
-make lint
-
 # Build release version
 make release
 
@@ -229,7 +226,7 @@ make clean
 ### Running During Development
 
 ```bash
-# Run in local mode (may require sudo on macOS)
+# Run in local mode
 cargo run --bin all-smi -- local
 
 # Run in API mode
@@ -247,7 +244,7 @@ cargo run --features mock --bin all-smi-mock-server -- --port-range 10001-10010
 ### Running Tests
 
 ```bash
-# Run all unit tests (no sudo required)
+# Run all tests that need no special hardware
 cargo test
 
 # Run tests with output
@@ -258,17 +255,6 @@ cargo test test_name
 
 # Run tests in single thread (useful for debugging)
 cargo test -- --test-threads=1
-```
-
-### Platform-Specific Testing
-
-**macOS Tests Requiring sudo:**
-```bash
-# Run all tests including those requiring sudo
-sudo cargo test -- --include-ignored --test-threads=1
-
-# Skip sudo tests explicitly
-SKIP_SUDO_TESTS=1 cargo test
 ```
 
 ### Test Categories
@@ -328,10 +314,10 @@ Clippy is used for catching common mistakes and improving code quality:
 
 ```bash
 # Run clippy with warnings as errors
-cargo clippy -- -D warnings
+cargo clippy --all-targets -- -D warnings
 
 # Run clippy with all features
-cargo clippy --all-features -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 ```
 
 ### Code Style Guidelines
@@ -416,11 +402,12 @@ cargo run --features mock --bin all-smi-mock-server -- \
 
 ### Mock Server Options
 
-- `--port-range`: Specify port range for multiple instances
-- `--gpu-name`: Set custom GPU name for simulation
-- `--gpu-count`: Number of GPUs per node (default: 8)
-- `--failure-rate`: Simulate connection failures (0.0-1.0)
-- `-o, --output`: Generate hosts file for view mode
+- `--port-range`: Port range for multiple nodes, such as `10001-10010`
+- `--platform`: `nvidia` (default), `apple`, `jetson`, `intel`, `amd`, `amdgpu`, `tenstorrent`, `rebellions`, `furiosa`, `gaudi`, or `neuron`
+- `--gpu-name`: Device name to simulate
+- `--failure-nodes`: Number of nodes that randomly fail and recover (default: 0)
+- `--start-index`: First index for node names, such as `51` for `node-0051` (default: 1)
+- `-o, --o`: Output hosts file for view mode (default: `hosts.csv`)
 
 ### Testing with Mock Server
 
@@ -471,33 +458,36 @@ make docker-test-container-view
 
 The project uses GitHub Actions for CI:
 
-1. **Test Suite**: Runs on every push and PR (Linux)
-   - Unit tests
-   - Format checking (`cargo fmt`)
-   - Linting (`cargo clippy`)
+CI (`ci.yml`) runs on every pull request to `main` and on pushes to `main` and `develop`:
 
-2. **macOS Unit Tests**: Runs on every push and PR on a `macos-14` runner, in parallel with the test suite. It runs the unit tests of the macOS-only modules the Linux suite cannot compile: `cargo test --lib device::macos_native`, `cargo test --lib storage`, and `cargo test --lib device::process_list`. The runner is a VM without IOReport or a reachable SMC, so tests that need real hardware detect that and skip.
+1. **Test Suite** (Linux): unit and integration tests, Level Zero loader checks, `cargo fmt --check`, and `cargo clippy --all-targets`
+2. **Build Check** (Linux): release build, the AMD companion plugin, and the library-only configuration
+3. **macOS Unit Tests**: clippy, plus the unit tests of the macOS-only modules the Linux suite cannot compile. The runner is a VM without IOReport or a reachable SMC, so tests that need real hardware detect that and skip
+4. **Windows ARM64**: clippy, library tests, and a release build
+5. **Packaging Sync Check**: the duplicated files under `debian/` and `packaging/` match
+6. **systemd and launchd Service Smoke Tests**: install, start, and stop the service
 
-3. **Build Check**: Verifies release build
+`windows-selfhosted.yml` runs fmt, clippy, library tests, and a service smoke test on a Windows x86_64 machine. `docs.yml` checks documentation links.
+
+Most jobs use the latest stable Rust, so a new Rust release can bring new clippy lints. The PPA build uses the minimum version declared in `Cargo.toml`.
 
 ### Release Process
 
 Releases are automated via GitHub Actions:
 
-1. Tag a release: `git tag v0.9.0`
-2. Push tag: `git push origin v0.9.0`
-3. GitHub Actions builds and publishes:
-   - Binary releases for multiple platforms
-   - Debian/Ubuntu packages
-   - Homebrew formula updates
+1. Publish a GitHub pre-release with a `vX.Y.Z` tag. Pushing a tag alone does not start a build
+2. `release.yml` builds, signs, and uploads the binaries, then promotes the pre-release to a full release
+3. After it succeeds, `debian_build.yml` attaches the Debian packages to the release and `update_homebrew_formula.yml` updates the Homebrew tap
+4. Run the "Upload to Launchpad PPA" workflow by hand; see the [PPA guide](debian/README_PPA.md)
 
 ### Platform Builds
 
-The CI builds for these platforms:
-- Linux x86_64 (glibc and musl)
-- Linux aarch64
-- macOS x86_64
+Release binaries are built for:
+- Linux x86_64 and aarch64 (glibc and musl)
 - macOS aarch64 (Apple Silicon)
+- Windows x86_64 and aarch64
+
+Intel Macs are supported at runtime but have no release binary; install with Cargo or build from source.
 
 ## Platform-Specific Development
 
@@ -510,8 +500,17 @@ The CI builds for these platforms:
 ### Apple Silicon Support
 
 - Uses the native IOReport and SMC APIs for hardware metrics (no sudo, no external process)
-- Metal framework integration for GPU info
 - Located in `src/device/readers/apple_silicon_native.rs`
+
+### AMD GPU Support
+
+- Linux: `src/device/readers/amd.rs` loads the `all-smi-amd-plugin` companion at runtime
+- Windows: ADL with a WMI fallback, in `src/device/readers/amd_windows.rs` and `src/device/readers/amd_adl.rs`
+
+### Intel GPU Support
+
+- Linux sysfs reader in `src/device/readers/intel_gpu_linux.rs`, Windows reader in `src/device/readers/intel_gpu_windows.rs`
+- Level Zero backend for both in `src/device/readers/intel_gpu_level_zero.rs`
 
 ### NPU Support
 
@@ -526,18 +525,26 @@ The CI builds for these platforms:
 
 **Tenstorrent NPUs (Linux only):**
 - Uses `luwen` library for telemetry
-- Supports Grayskull, Wormhole, Blackhole architectures
+- Supports Wormhole and Blackhole. Grayskull is detected and skipped, because luwen no longer supports it
 - Located in `src/device/readers/tenstorrent.rs`
 
 **Rebellions NPUs:**
-- Uses `rbln-stat` command
-- Supports ATOM, ATOM+, ATOM Max
+- Uses the `rbln-stat` command, with `rbln-smi` as the fallback
+- Supports ATOM, ATOM+, ATOM Max, and REBEL100
 - Located in `src/device/readers/rebellions.rs`
 
 **Furiosa NPUs:**
-- Uses `furiosa-smi-rs` crate (optional dependency)
+- Uses the `furiosa-smi` command, or the `furiosa-smi-rs` crate when built with the `furiosa` feature
 - Supports RNGD architecture
 - Located in `src/device/readers/furiosa.rs`
+
+**Google TPUs (Linux only):**
+- Uses sysfs, the libtpu gRPC metrics server, and the `tpu-info` command
+- Located in `src/device/readers/google_tpu.rs` and `src/device/readers/tpu_grpc.rs`
+
+**AWS Neuron (Linux only):**
+- Uses `neuron-ls`, the Neuron driver's sysfs tree, and `neuron-monitor` for utilization
+- Located in `src/device/readers/neuron.rs`
 
 ### NVIDIA Jetson Support
 
@@ -619,8 +626,8 @@ cargo test --lib ioreport_cpu_source_diagnostics -- --ignored --nocapture
 # Check NVIDIA driver
 nvidia-smi
 
-# Check NVML availability
-ldd target/release/all-smi | grep nvidia
+# Check how all-smi sees the driver and NVML
+all-smi doctor --only nvidia
 ```
 
 #### Connection Issues in Remote Mode
@@ -637,25 +644,23 @@ export SUPPRESS_LOCALHOST_WARNING=1
 
 ### Debug Logging
 
+API mode and the Windows service log through `tracing` and honor `RUST_LOG`:
+
 ```bash
-# Enable debug logging
-RUST_LOG=debug cargo run -- local
+RUST_LOG=debug cargo run --bin all-smi -- api --port 9090
 
-# Enable trace logging for specific module
-RUST_LOG=all_smi::gpu=trace cargo run -- local
-
-# Enable network debugging
-RUST_LOG=reqwest=debug cargo run -- view --hosts http://localhost:9090
+# One module only
+RUST_LOG=all_smi::network=trace cargo run --bin all-smi -- api --port 9090
 ```
 
 ### Performance Profiling
 
 ```bash
-# Build with debug symbols
-cargo build --release
+# Release build with debug symbols (the release profile strips them)
+CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release
 
 # Profile with instruments (macOS)
-instruments -t "Time Profiler" target/release/all-smi
+xcrun xctrace record --template 'Time Profiler' --launch -- target/release/all-smi
 
 # Profile with perf (Linux)
 perf record -g target/release/all-smi
@@ -682,7 +687,7 @@ leaks --atExit -- target/release/all-smi
 
 ## Getting Help
 
-- **Issues**: [GitHub Issues](https://github.com/inureyes/all-smi/issues)
+- **Issues**: [GitHub Issues](https://github.com/lablup/all-smi/issues)
 - **Discussions**: Use GitHub Discussions for questions
 - **Documentation**: Check docs/ directory for additional guides
 

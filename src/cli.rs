@@ -36,7 +36,7 @@ pub use crate::cli_service::{ServiceAction, ServiceArgs};
 pub const ENERGY_HELP: &str = "Energy Session (TUI):
   Shows accumulated energy (kWh), avg power, and estimated cost since the
   process started. Press R in the TUI to reset the session counter (the
-  Prometheus all_smi_energy_joules_total counter is unaffected).
+  Prometheus all_smi_energy_consumed_joules_total counter is unaffected).
 
   Configure via [energy] in the TOML config (see `all-smi config path`
   for the active path) or these environment variables (override the

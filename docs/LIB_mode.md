@@ -49,7 +49,7 @@ Add `all-smi` to your `Cargo.toml`. The package is `all-smi`; the library is imp
 
 ```toml
 [dependencies]
-all-smi = "0.27"
+all-smi = "0.31"
 ```
 
 Or using cargo:
@@ -74,14 +74,14 @@ A library-only consumer can therefore disable default features without losing AM
 
 ```toml
 [dependencies]
-all-smi = { version = "0.25", default-features = false }
+all-smi = { version = "0.31", default-features = false }
 ```
 
 `default-features = false` turns off `cli` as well, so ask for it back if you need it:
 
 ```toml
 [dependencies]
-all-smi = { version = "0.25", default-features = false, features = ["cli"] }
+all-smi = { version = "0.31", default-features = false, features = ["cli"] }
 ```
 
 To activate AMD monitoring, deploy a companion from the same all-smi version in one of these locations, in order: the absolute path named by `ALL_SMI_AMD_PLUGIN`, beside the current executable, `../lib/all-smi` relative to the executable, `/usr/local/lib/all-smi`, or `/usr/lib/all-smi`. The override must be absolute. The loader canonicalizes candidates and refuses a plugin file or ancestor directory that is world-writable; it never searches the current working directory or passes an unqualified name to `dlopen`. A missing native dependency, missing entry point, ABI mismatch, or wire-format mismatch yields an empty AMD reader and a precise `all-smi doctor --only amd` message.

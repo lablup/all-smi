@@ -2,41 +2,34 @@
 
 ## Running Tests
 
-### Basic Tests (No sudo required)
+### Basic Tests
 ```bash
 cargo test
 ```
 
-This will run all tests except those marked with `#[ignore]` which require sudo privileges on macOS.
+No test in the default run needs sudo, on any platform. Tests marked `#[ignore]` are skipped; they are hardware diagnostics, benchmarks, and stress tests that you run by hand.
 
-### Platform-Specific Behavior
-- **Linux**: All tests run without requiring sudo
-- **macOS**: Some tests are skipped by default as they require sudo for PowerMetrics functionality
-- **CI/GitHub Actions**: Tests automatically skip sudo requirements
+`cargo test` at the workspace root covers the `all-smi` package only. Add `--workspace` to include the AMD companion plugin, which needs the libdrm development files on Linux.
 
-### Tests Requiring sudo (macOS only)
-On macOS, some tests require elevated privileges for PowerMetrics functionality.
-
-#### Run all tests including sudo tests:
+### Library-Only Configuration
 ```bash
-sudo cargo test -- --include-ignored --test-threads=1
+cargo test --no-default-features --lib --tests
 ```
 
-#### Run only sudo tests:
-```bash
-sudo cargo test -- --ignored --test-threads=1
-```
+CI runs this configuration too, because library consumers can build without the `cli` feature.
 
-### Skipping sudo Tests
-Tests that require sudo are automatically skipped in the following scenarios:
-- When running in CI/GitHub Actions
-- When running without sudo privileges
-- When `SKIP_SUDO_TESTS=1` environment variable is set
+### Ignored Tests
+Run an ignored test by name, with its output visible:
 
 ```bash
-# Skip sudo tests explicitly
-SKIP_SUDO_TESTS=1 cargo test
+# Which source Apple Silicon CPU power comes from
+cargo test --lib ioreport_cpu_source_diagnostics -- --ignored --nocapture
+
+# Benchmark of the per-tick stages
+cargo test --release --test perf_tick_stages -- --ignored --nocapture
 ```
+
+Do not run every ignored test at once with `--include-ignored`: the benchmarks need a release build to mean anything, and the two `ensure_sudo_permissions` tests on macOS can prompt for a password.
 
 ### Test Categories
 
@@ -59,58 +52,24 @@ cargo test utils::
 ```
 
 ### Continuous Integration
-Tests in CI automatically skip sudo-requiring tests to avoid failures. The CI environment is detected through:
-- `CI` environment variable
-- `GITHUB_ACTIONS` environment variable
+See [CI/CD Process](DEVELOPERS.md#cicd-process) for what runs on each platform.
 
 ### Writing Tests
 
-#### Tests requiring sudo
-Mark tests that require sudo with `#[ignore]`:
-
-```rust
-#[test]
-#[ignore] // Requires sudo
-fn test_powermetrics_manager() {
-    // Test code
-}
-```
-
-#### Conditional test skipping
-Use the helper macros provided in `utils::test_helpers`:
-
-```rust
-use crate::skip_without_sudo;
-
-#[test]
-fn test_that_might_need_sudo() {
-    skip_without_sudo!();
-    // Test code that requires sudo
-}
-```
-
-Or skip in CI:
-
-```rust
-use crate::skip_in_ci;
-
-#[test]
-fn test_not_for_ci() {
-    skip_in_ci!();
-    // Test code that shouldn't run in CI
-}
-```
+- Tests must pass on a machine without the hardware they cover. Detect missing hardware and return early, or test the parser against a fixture under `tests/fixtures/`.
+- Mark tests that need real hardware, a long run, or a release build with `#[ignore = "reason"]`, and say in the reason how to run them.
+- `skip_in_ci!()` and `skip_without_sudo!()` in `src/utils/test_helpers.rs` return early from a test in CI or without sudo.
 
 ### Shell Script Tests
 
-The `tests/` directory contains comprehensive shell scripts for testing various aspects of all-smi, particularly containerized environments and resource detection. These scripts test real-world scenarios that unit tests cannot easily cover.
+The `tests/` directory contains shell scripts that test all-smi in containers, mainly CPU and memory limit detection. They need Docker and build all-smi inside a `rust` container.
 
 ### Quick Start
 ```bash
 # Show all available test targets
 cd tests && make help
 
-# Run all structured tests
+# Run the CPU frequency tests (the `all` target covers only these)
 make all
 
 # Run specific test
@@ -123,7 +82,8 @@ For detailed information about shell script tests, see: [test scripts](tests/)
 - **Container Tests**: Test all-smi behavior inside Docker containers with resource limits
 - **CPU Frequency Detection**: Validate frequency detection in various environments (x86, ARM, containers)
 - **Memory Limit Detection**: Test cgroups v1/v2 memory limit detection
-- **Build-in-Container Tests**: All tests build all-smi inside containers for realistic scenarios
+
+Targets marked `TODO` in `make help` are placeholders.
 
 ### Homebrew Formula Workflow Tests
 
@@ -150,16 +110,9 @@ Nothing here pushes to the tap or contacts GitHub.
 
 ## Troubleshooting
 
-#### "sudo: a terminal is required to read the password"
-This error occurs when running tests that require sudo without proper authentication.
-Solutions:
-1. Run tests with sudo: `sudo cargo test`
-2. Skip sudo tests: `SKIP_SUDO_TESTS=1 cargo test`
-3. Use `--exclude` to skip specific test files
-
 #### Tests hanging
-Some tests might hang if they're waiting for sudo password input. Use:
+Run the tests one at a time with their output visible:
 ```bash
 cargo test -- --test-threads=1 --nocapture
 ```
-This will show what's happening and run tests sequentially.
+The last test name printed is the one that hangs.

@@ -1,5 +1,7 @@
 # All-SMI Codebase Refactoring Analysis
 
+> **Status: historical.** This analysis describes the codebase of mid-2025. Its file names, line counts, and problem descriptions no longer match the source. The proposed splits were carried out: the mock templates, UI renderers, NPU exporters, device readers, parsing helpers, and data collection strategies all have their own modules. The PowerMetrics code was removed entirely when Apple Silicon support moved to native macOS APIs. See [REFACTOR_TODO.md](REFACTOR_TODO.md) for what was completed and [ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the current structure.
+
 This document provides a comprehensive analysis of the all-smi codebase to identify refactoring opportunities based on file length, code duplication, Single Responsibility Principle violations, and function complexity.
 
 ## Executive Summary

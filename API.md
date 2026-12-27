@@ -238,14 +238,16 @@ For command-line exports and recording, see [Snapshots, recording, and replay](d
 
 ### GPU Metrics (All Platforms)
 
+The base labels of every `all_smi_gpu_*` series are `gpu` (device name), `instance`, `gpu_uuid`, and `gpu_index`. NPUs use the same generic series and labels, so one query covers mixed clusters; vendor-specific NPU series use `npu`, `instance`, `npu_uuid`, and `npu_index` instead.
+
 | Metric                                | Description                | Unit    | Labels                                    |
 |---------------------------------------|----------------------------|---------|-------------------------------------------|
-| `all_smi_gpu_utilization`             | GPU utilization percentage | percent | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_used_bytes`       | GPU memory used            | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_total_bytes`      | GPU memory total           | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_temperature_celsius`     | GPU temperature            | celsius | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_power_consumption_watts` | GPU power consumption      | watts   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_frequency_mhz`           | GPU frequency              | MHz     | `gpu_index`, `gpu_name`                   |
+| `all_smi_gpu_utilization`             | GPU utilization percentage | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_used_bytes`       | GPU memory used            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_total_bytes`      | GPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_temperature_celsius`     | GPU temperature            | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_power_consumption_watts` | GPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_frequency_mhz`           | GPU frequency              | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 | `all_smi_gpu_fan_speed_rpm`           | GPU fan speed              | RPM     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 | `all_smi_gpu_fan_duty_cycle`          | GPU fan duty cycle         | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 | `all_smi_gpu_pcie_gen_current`        | Current PCIe generation    | -       | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
@@ -258,7 +260,7 @@ For command-line exports and recording, see [Snapshots, recording, and replay](d
 | `all_smi_gpu_process_vram_budget_bytes` | VRAM budget of the all-smi process | bytes | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 | `all_smi_gpu_engine_utilization`      | GPU engine utilization, one row per engine class | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index`, `engine` |
 | `all_smi_gpu_clock_domain_current_mhz` | GPU clock domain frequency, one row per clock domain | MHz | `gpu`, `instance`, `gpu_uuid`, `gpu_index`, `domain` |
-| `all_smi_gpu_info`                    | GPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
+| `all_smi_gpu_info`                    | GPU device information     | info    | base labels plus `type` and the static details the reader provides |
 
 `all_smi_gpu_fan_speed_rpm` is emitted only by devices that expose a fan tachometer: AMD via amdgpu on Linux and ADL on Windows, and Intel via hwmon `fan1_input` or Level Zero Sysman. Passively cooled datacenter cards omit the series entirely, so absence means "no tachometer" rather than "fan stopped". A Level Zero device whose driver exposes no tachometer reports its fan as a duty cycle instead, which ships as `all_smi_gpu_fan_duty_cycle`; the two families never appear together on one device. The legacy `fan_speed` label on `all_smi_gpu_info` is gone: the reading ships only as the gauges.
 
@@ -325,6 +327,10 @@ The `all_smi_gpu_info` metric includes standardized labels for AI acceleration l
 | AMD GPU           | `ROCm`   | ROCm version      | `rocm_version`         |
 | NVIDIA Jetson     | `CUDA`   | CUDA version      | `cuda_version`         |
 | Apple Silicon     | `Metal`  | Metal version     | N/A                    |
+| Intel Gaudi       | `Habana` | Driver version    | N/A                    |
+| Google TPU        | `libtpu` | Runtime version   | N/A                    |
+| Tenstorrent       | `Luwen`  | ARC firmware version | `arc_fw_version`    |
+| Rebellions        | `RBLN-SDK` | Kernel driver version | `kmd_version`      |
 
 **Note**: Platform-specific labels (e.g., `cuda_version`, `rocm_version`) are maintained for backward compatibility with existing queries and dashboards.
 
@@ -470,12 +476,12 @@ NVIDIA MIG (Multi-Instance GPU) metrics are emitted only on hosts where at least
 
 | Metric                            | Description                                                  | Unit    | Labels                  |
 |-----------------------------------|--------------------------------------------------------------|---------|-------------------------|
-| `all_smi_dla_utilization`         | DLA (Deep Learning Accelerator) utilization                  | percent | `gpu_index`, `gpu_name` |
-| `all_smi_dla_power_watts`         | DLA power consumption                                        | watts   | `gpu_index`, `gpu_name` |
-| `all_smi_dla_frequency_mhz`       | DLA engine clock                                             | MHz     | `gpu_index`, `gpu_name` |
-| `all_smi_dla_max_frequency_mhz`   | DLA maximum engine clock                                     | MHz     | `gpu_index`, `gpu_name` |
-| `all_smi_dla_clock_memory_mhz`    | DLA memory clock                                             | MHz     | `gpu_index`, `gpu_name` |
-| `all_smi_dla_temperature_celsius` | DLA temperature                                              | celsius | `gpu_index`, `gpu_name` |
+| `all_smi_dla_utilization`         | DLA (Deep Learning Accelerator) utilization                  | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_dla_power_watts`         | DLA power consumption                                        | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_dla_frequency_mhz`       | DLA engine clock                                             | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_dla_max_frequency_mhz`   | DLA maximum engine clock                                     | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_dla_clock_memory_mhz`    | DLA memory clock                                             | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_dla_temperature_celsius` | DLA temperature                                              | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 
 On the NVIDIA RTX Spark N1X (Windows on ARM64) the NPU that NVML lists as a separate `DLA-` device is folded into the GPU row, so these series carry the GPU's labels instead of a device of their own. Every series except `all_smi_dla_utilization` is omitted when the driver does not report it. NVML exposes no DLA engine clock on N1X, so `all_smi_dla_frequency_mhz` and `all_smi_dla_max_frequency_mhz` come from the NPU adapter's D3DKMT node performance data, the source `nvidia-smi -q` uses for its `DLA Clocks` section; the remote view parses both back and drops values above 100000 MHz.
 
@@ -485,9 +491,6 @@ AMD GPUs (Radeon and Instinct series) provide comprehensive monitoring through R
 
 | Metric                        | Description                              | Unit    | Labels                                      |
 |-------------------------------|------------------------------------------|---------|---------------------------------------------|
-| `all_smi_amd_rocm_version`    | AMD ROCm version installed               | info    | `instance`, `version`                       |
-| `all_smi_gpu_memory_gtt_bytes`| GTT (GPU Translation Table) memory usage | bytes   | `gpu_index`, `gpu_name`                     |
-| `all_smi_gpu_memory_vram_bytes`| VRAM (Video RAM) usage                  | bytes   | `gpu_index`, `gpu_name`                     |
 | `all_smi_gpu_clock_memory_current_mhz` | Current memory clock            | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index`  |
 
 **Additional Details Available** (in `all_smi_gpu_info` labels):
@@ -506,20 +509,21 @@ The per-poll readings no longer ride on `all_smi_gpu_info` labels: `Current Link
 - Tracks both VRAM and GTT memory usage per process
 - Available with `--processes` flag in API mode
 
-**Platform Requirements**:
-- Requires ROCm drivers and `libamdgpu_top` library
-- Requires sudo access to `/dev/dri` devices or user in `video`/`render` groups
+**Platform Requirements** (Linux):
+- Requires the `amdgpu` driver and the `liball_smi_amd.so` companion library, which carries the libdrm dependency; see [hardware requirements](docs/installation.md#platform-specific-requirements)
+- Requires access to the `/dev/dri` devices, through root or the `video`/`render` groups
 - Only available in glibc builds (not musl static builds)
 
 ### Apple Silicon GPU Specific Metrics
 
 | Metric                          | Description            | Unit  | Labels                           |
 |---------------------------------|------------------------|-------|----------------------------------|
-| `all_smi_ane_utilization`       | ANE power (legacy name) | mW   | `gpu_index`, `gpu_name`          |
-| `all_smi_ane_power_watts`       | ANE power consumption  | watts | `gpu_index`, `gpu_name`          |
-| `all_smi_thermal_pressure_info` | Thermal pressure level | info  | `gpu_index`, `gpu_name`, `level` |
+| `all_smi_ane_utilization`       | ANE power (legacy name) | mW   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_ane_power_watts`       | ANE power consumption  | watts | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_combined_power_watts`  | CPU + GPU + ANE power  | watts | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_thermal_pressure_info` | Thermal pressure level | info  | `gpu`, `instance`, `gpu_uuid`, `gpu_index`, `level` |
 
-Note: on Apple Silicon (M1/M2/M3/M4) `all_smi_gpu_temperature_celsius` reports the SMC die reading, falling back to the CPU die when the GPU thermistor keys are not exposed, and is omitted entirely when neither sensor answers; `all_smi_thermal_pressure_info` reports the OS thermal pressure level alongside it. The CPU die reading is also published on its own as `all_smi_cpu_temperature_celsius`.
+Note: on Apple Silicon `all_smi_gpu_temperature_celsius` reports the SMC die reading, falling back to the CPU die when the GPU thermistor keys are not exposed, and is omitted entirely when neither sensor answers; `all_smi_thermal_pressure_info` reports the OS thermal pressure level alongside it. The CPU die reading is also published on its own as `all_smi_cpu_temperature_celsius`.
 
 #### Apple Silicon power availability
 
@@ -537,13 +541,13 @@ After start, a live counter needs about 2 s before its first reading. The series
 #### Basic NPU Metrics
 | Metric                                | Description                | Unit    | Labels                                    |
 |---------------------------------------|----------------------------|---------|-------------------------------------------|
-| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_temperature_celsius`     | NPU ASIC temperature       | celsius | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_frequency_mhz`           | NPU AI clock frequency     | MHz     | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_info`                    | NPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
+| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_temperature_celsius`     | NPU ASIC temperature       | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_frequency_mhz`           | NPU AI clock frequency     | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_info`                    | NPU device information     | info    | base labels plus `type` and the static details the reader provides |
 
 #### Tenstorrent-Specific Metrics
 | Metric                                          | Description                        | Unit    | Labels                                                    |
@@ -607,7 +611,7 @@ The same convention now covers the static details and the health registers. The 
 | `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index`             |
 | `all_smi_gpu_temperature_celsius`     | NPU temperature            | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index`             |
 | `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index`             |
-| `all_smi_gpu_info`                    | NPU device information     | gauge   | Base labels plus `type` and available detail fields         |
+| `all_smi_gpu_info`                    | NPU device information     | gauge   | base labels plus `type` and the static details the reader provides |
 
 #### Rebellions-Specific Metrics
 | Metric                                    | Description                          | Unit  | Labels                                                               |
@@ -650,13 +654,13 @@ so every ATOM+ device reports its own power and publishes no
 #### Basic NPU Metrics
 | Metric                                | Description                | Unit    | Labels                                    |
 |---------------------------------------|----------------------------|---------|-------------------------------------------|
-| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_temperature_celsius`     | NPU temperature            | celsius | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_frequency_mhz`           | NPU clock frequency        | MHz     | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_info`                    | NPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
+| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_temperature_celsius`     | NPU temperature            | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_frequency_mhz`           | NPU clock frequency        | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_info`                    | NPU device information     | info    | base labels plus `type` and the static details the reader provides |
 
 #### Furiosa-Specific Metrics
 | Metric                                   | Description                                      | Unit    | Labels                                                  |
@@ -671,14 +675,14 @@ Note: Furiosa NPUs use the RNGD architecture with 8 cores per NPU. `all_smi_gpu_
 #### Basic NPU Metrics
 | Metric                                | Description                | Unit    | Labels                                    |
 |---------------------------------------|----------------------------|---------|-------------------------------------------|
-| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu_index`, `gpu_name`                   |
+| `all_smi_gpu_utilization`             | NPU utilization percentage | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_used_bytes`       | NPU memory used            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_total_bytes`      | NPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
 | `all_smi_gpu_memory_free_bytes`       | NPU memory free            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
-| `all_smi_gpu_temperature_celsius`     | NPU temperature            | celsius | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_frequency_mhz`           | NPU clock frequency        | MHz     | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_info`                    | NPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
+| `all_smi_gpu_temperature_celsius`     | NPU temperature            | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_power_consumption_watts` | NPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_frequency_mhz`           | NPU clock frequency        | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_info`                    | NPU device information     | info    | base labels plus `type` and the static details the reader provides |
 
 `all_smi_gpu_memory_free_bytes` is taken from hl-smi's own CSV column rather than derived as `all_smi_gpu_memory_total_bytes` minus `all_smi_gpu_memory_used_bytes`, so it is the tool's reading and not an approximation of one. The old `Free Memory` label on `all_smi_gpu_info` is gone: the reading ships only as this gauge.
 
@@ -704,13 +708,13 @@ Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line
 #### Basic NPU Metrics
 | Metric                                | Description                | Unit    | Labels                                    |
 |---------------------------------------|----------------------------|---------|-------------------------------------------|
-| `all_smi_gpu_utilization`             | TPU utilization percentage | percent | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_used_bytes`       | TPU memory used            | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_memory_total_bytes`      | TPU memory total           | bytes   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_temperature_celsius`     | TPU temperature            | celsius | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_power_consumption_watts` | TPU power consumption      | watts   | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_frequency_mhz`           | TPU clock frequency        | MHz     | `gpu_index`, `gpu_name`                   |
-| `all_smi_gpu_info`                    | TPU device information     | info    | `gpu_index`, `gpu_name`, `driver_version` |
+| `all_smi_gpu_utilization`             | TPU utilization percentage | percent | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_used_bytes`       | TPU memory used            | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_memory_total_bytes`      | TPU memory total           | bytes   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_temperature_celsius`     | TPU temperature            | celsius | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_power_consumption_watts` | TPU power consumption      | watts   | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_frequency_mhz`           | TPU clock frequency        | MHz     | `gpu`, `instance`, `gpu_uuid`, `gpu_index` |
+| `all_smi_gpu_info`                    | TPU device information     | info    | base labels plus `type` and the static details the reader provides |
 
 #### TPU-Specific Metrics
 | Metric                                     | Description                          | Unit  | Labels                                                   |
@@ -735,33 +739,54 @@ Note: Intel Gaudi NPUs (Gaudi 1/2/3) are monitored via the `hl-smi` command-line
 
 Note: Google Cloud TPUs (v2-v7/Ironwood) are monitored via the `tpu-info` command-line tool running in streaming mode. Metrics include duty cycle utilization, HBM memory tracking, and chip configuration details.
 
+### AWS Neuron NPU Metrics
+
+Each NeuronCore is one device row, so a Trainium or Inferentia device with several cores publishes the generic `all_smi_gpu_*` series once per core. `all_smi_gpu_utilization` appears only while `neuron-monitor` reports a Neuron runtime attached to the device.
+
+#### AWS Neuron-Specific Metrics
+| Metric                               | Description                                    | Unit  | Labels |
+|--------------------------------------|------------------------------------------------|-------|--------|
+| `all_smi_neuron_device_info`         | PCI address of the parent device               | info  | `npu`, `instance`, `npu_uuid`, `npu_index`, `bdf` |
+| `all_smi_neuron_serial_info`         | Hardware serial number                         | info  | `npu`, `instance`, `npu_uuid`, `npu_index`, `serial_number` |
+| `all_smi_neuron_arch_info`           | NeuronCore architecture                        | info  | `npu`, `instance`, `npu_uuid`, `npu_index`, `architecture` |
+| `all_smi_neuron_instance_info`       | EC2 instance type reported by the driver       | info  | `npu`, `instance`, `npu_uuid`, `npu_index`, `instance_type` |
+| `all_smi_neuron_driver_info`         | Neuron kernel driver version                   | info  | `npu`, `instance`, `npu_uuid`, `npu_index`, `version` |
+| `all_smi_neuron_device_index`        | Driver enumeration index of the device         | gauge | `npu`, `instance`, `npu_uuid`, `npu_index` |
+| `all_smi_neuron_core_index`          | Global flat NeuronCore index                   | gauge | `npu`, `instance`, `npu_uuid`, `npu_index` |
+| `all_smi_neuron_core_count`          | NeuronCores on the parent device               | gauge | `npu`, `instance`, `npu_uuid`, `npu_index` |
+| `all_smi_neuron_device_memory_bytes` | HBM on the parent device; do not sum over its cores | bytes | `npu`, `instance`, `npu_uuid`, `npu_index` |
+
 ### CPU Metrics (All Platforms)
 
 | Metric                                | Description                | Unit    | Labels   |
 |---------------------------------------|----------------------------|---------|----------|
-| `all_smi_cpu_utilization`             | CPU utilization percentage | percent | -        |
-| `all_smi_cpu_socket_count`            | Number of CPU sockets      | count   | -        |
-| `all_smi_cpu_core_count`              | Total number of CPU cores  | count   | -        |
-| `all_smi_cpu_thread_count`            | Total number of CPU threads| count   | -        |
-| `all_smi_cpu_frequency_mhz`           | CPU frequency              | MHz     | -        |
-| `all_smi_cpu_temperature_celsius`     | CPU temperature            | celsius | -        |
-| `all_smi_cpu_power_consumption_watts` | CPU power consumption      | watts   | -        |
-| `all_smi_cpu_socket_utilization`      | Per-socket CPU utilization | percent | `socket` |
+| `all_smi_cpu_utilization`             | CPU utilization percentage | percent | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_socket_count`            | Number of CPU sockets      | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_core_count`              | Total number of CPU cores  | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_thread_count`            | Total number of CPU threads| count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_frequency_mhz`           | CPU frequency              | MHz     | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_temperature_celsius`     | CPU temperature            | celsius | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_power_consumption_watts` | CPU power consumption      | watts   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_socket_utilization`      | Per-socket CPU utilization | percent | `cpu_model`, `instance`, `hostname`, `cpu_index`, `socket_id` |
+| `all_smi_cpu_socket_frequency_mhz`    | Per-socket CPU frequency   | MHz     | `cpu_model`, `instance`, `hostname`, `cpu_index`, `socket_id` |
+| `all_smi_cpu_socket_temperature_celsius` | Per-socket CPU temperature (when reported) | celsius | `cpu_model`, `instance`, `hostname`, `cpu_index`, `socket_id` |
+| `all_smi_cpu_core_utilization`        | Per-core CPU utilization   | percent | `cpu_model`, `instance`, `hostname`, `core_id`, `core_type`, `cpu_tier` |
+| `all_smi_cpu_info`                    | CPU device information     | info    | `cpu_model`, `instance`, `hostname`, `index`, `architecture`, `platform_type` |
 
 ### Apple Silicon CPU Specific Metrics
 
 | Metric                                | Description                    | Unit    | Labels |
 |---------------------------------------|--------------------------------|---------|--------|
-| `all_smi_cpu_s_core_count`            | Number of Super cores          | count   | -      |
-| `all_smi_cpu_p_core_count`            | Number of performance cores    | count   | -      |
-| `all_smi_cpu_e_core_count`            | Number of efficiency cores     | count   | -      |
-| `all_smi_cpu_gpu_core_count`          | Number of integrated GPU cores | count   | -      |
-| `all_smi_cpu_s_core_utilization`      | S-core utilization percentage  | percent | -      |
-| `all_smi_cpu_p_core_utilization`      | P-core utilization percentage  | percent | -      |
-| `all_smi_cpu_e_core_utilization`      | E-core utilization percentage  | percent | -      |
-| `all_smi_cpu_s_cluster_frequency_mhz` | S-cluster frequency            | MHz     | -      |
-| `all_smi_cpu_p_cluster_frequency_mhz` | P-cluster frequency            | MHz     | -      |
-| `all_smi_cpu_e_cluster_frequency_mhz` | E-cluster frequency            | MHz     | -      |
+| `all_smi_cpu_s_core_count`            | Number of Super cores          | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_p_core_count`            | Number of performance cores    | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_e_core_count`            | Number of efficiency cores     | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_gpu_core_count`          | Number of integrated GPU cores | count   | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_s_core_utilization`      | S-core utilization percentage  | percent | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_p_core_utilization`      | P-core utilization percentage  | percent | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_e_core_utilization`      | E-core utilization percentage  | percent | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_s_cluster_frequency_mhz` | S-cluster frequency            | MHz     | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_p_cluster_frequency_mhz` | P-cluster frequency            | MHz     | `cpu_model`, `instance`, `hostname`, `index` |
+| `all_smi_cpu_e_cluster_frequency_mhz` | E-cluster frequency            | MHz     | `cpu_model`, `instance`, `hostname`, `index` |
 
 On Apple Silicon, `all_smi_cpu_power_consumption_watts` is omitted when no source has a reading; see [Apple Silicon power availability](#apple-silicon-power-availability).
 
@@ -798,28 +823,28 @@ A quota-only container (a CPU quota without a cpuset) detects tiers across the w
 
 | Metric                           | Description                   | Unit    | Labels |
 |----------------------------------|-------------------------------|---------|--------|
-| `all_smi_memory_total_bytes`     | Total system memory           | bytes   | -      |
-| `all_smi_memory_used_bytes`      | Used system memory            | bytes   | -      |
-| `all_smi_memory_available_bytes` | Available system memory       | bytes   | -      |
-| `all_smi_memory_free_bytes`      | Free system memory            | bytes   | -      |
-| `all_smi_memory_utilization`     | Memory utilization percentage | percent | -      |
-| `all_smi_swap_total_bytes`       | Total swap space              | bytes   | -      |
-| `all_smi_swap_used_bytes`        | Used swap space               | bytes   | -      |
-| `all_smi_swap_free_bytes`        | Free swap space               | bytes   | -      |
+| `all_smi_memory_total_bytes`     | Total system memory           | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_memory_used_bytes`      | Used system memory            | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_memory_available_bytes` | Available system memory       | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_memory_free_bytes`      | Free system memory            | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_memory_utilization`     | Memory utilization percentage | percent | `instance`, `hostname`, `index` |
+| `all_smi_swap_total_bytes`       | Total swap space              | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_swap_used_bytes`        | Used swap space               | bytes   | `instance`, `hostname`, `index` |
+| `all_smi_swap_free_bytes`        | Free swap space               | bytes   | `instance`, `hostname`, `index` |
 
 ### Linux-Specific Memory Metrics
 
 | Metric                         | Description             | Unit  | Labels |
 |--------------------------------|-------------------------|-------|--------|
-| `all_smi_memory_buffers_bytes` | Memory used for buffers | bytes | -      |
-| `all_smi_memory_cached_bytes`  | Memory used for cache   | bytes | -      |
+| `all_smi_memory_buffers_bytes` | Memory used for buffers | bytes | `instance`, `hostname`, `index` |
+| `all_smi_memory_cached_bytes`  | Memory used for cache   | bytes | `instance`, `hostname`, `index` |
 
 ### Storage Metrics
 
 | Metric                         | Description          | Unit  | Labels        |
 |--------------------------------|----------------------|-------|---------------|
-| `all_smi_disk_total_bytes`     | Total disk space     | bytes | `mount_point` |
-| `all_smi_disk_available_bytes` | Available disk space | bytes | `mount_point` |
+| `all_smi_disk_total_bytes`     | Total disk space     | bytes | `instance`, `mount_point`, `index` |
+| `all_smi_disk_available_bytes` | Available disk space | bytes | `instance`, `mount_point`, `index` |
 
 Note: Storage metrics exclude Docker bind mounts and are filtered to show only relevant filesystems.
 
@@ -832,6 +857,7 @@ Chassis metrics provide visibility into system-wide power consumption, thermal c
 | Metric                              | Description                                    | Unit    | Labels                  |
 |-------------------------------------|------------------------------------------------|---------|-------------------------|
 | `all_smi_chassis_power_watts`       | Platform-reported or estimated chassis power  | watts   | `hostname`, `instance`  |
+| `all_smi_chassis_info`              | Chassis identification; the detail labels appear when the platform reports them | info | `hostname`, `instance`, `platform`, `product_name`, `vendor`, `board`, `version`, `bios_version` |
 
 #### Apple Silicon Chassis Metrics
 
@@ -869,35 +895,33 @@ Runtime environment metrics are detected at startup and provide information abou
 
 ### Process Metrics (When --processes Flag is Used)
 
-| Metric                             | Description                     | Unit    | Labels                                                 |
-|------------------------------------|---------------------------------|---------|--------------------------------------------------------|
-| `all_smi_gpu_process_memory_bytes` | GPU memory used by process      | bytes   | `gpu_index`, `gpu_name`, `pid`, `process_name`, `user` |
-| `all_smi_gpu_process_sm_util`      | Process GPU SM utilization      | percent | `gpu_index`, `gpu_name`, `pid`, `process_name`, `user` |
-| `all_smi_gpu_process_mem_util`     | Process GPU memory utilization  | percent | `gpu_index`, `gpu_name`, `pid`, `process_name`, `user` |
-| `all_smi_gpu_process_enc_util`     | Process GPU encoder utilization | percent | `gpu_index`, `gpu_name`, `pid`, `process_name`, `user` |
-| `all_smi_gpu_process_dec_util`     | Process GPU decoder utilization | percent | `gpu_index`, `gpu_name`, `pid`, `process_name`, `user` |
+| Metric                               | Description                                     | Unit    | Labels |
+|--------------------------------------|-------------------------------------------------|---------|--------|
+| `all_smi_process_memory_used_bytes`  | GPU memory used by the process                  | bytes   | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
+| `all_smi_process_cpu_percent`        | CPU utilization of the process                  | percent | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
+| `all_smi_process_start_time_seconds` | Seconds derived from the process `TIME+` value  | seconds | `pid`, `name`, `user`, `device_id`, `gpu_index`, `device_uuid`, `command` |
+
+`device_id` and `gpu_index` carry the same value. Long `command`, `name`, and `user` values are truncated, but a command line can still contain secrets, so enable `--processes` only where every scraper may see them.
 
 ## Platform Support Matrix
 
-| Platform                     | GPU Metrics    | CPU Metrics    | Memory Metrics | Process Metrics |
-|------------------------------|----------------|----------------|----------------|-----------------|
-| Linux + NVIDIA               | ✓ Full         | ✓ Full         | ✓ Full         | ✓ Full          |
-| Linux + Intel Gaudi          | ✓ Full         | ✓ Full         | ✓ Full         | ✗ N/A*******    |
-| Linux + Tenstorrent          | ✓ Full***      | ✓ Full         | ✓ Full         | ✗ N/A****       |
-| Linux + Rebellions           | ✓ Full         | ✓ Full         | ✓ Full         | ✗ N/A*****      |
-| Linux + Furiosa              | ✓ Full         | ✓ Full         | ✓ Full         | ✗ N/A******     |
-| Linux + Google TPU           | ✓ Full         | ✓ Full         | ✓ Full         | ✗ N/A********    |
-| macOS + Apple Silicon        | ✓ Partial*     | ✓ Enhanced**   | ✓ Full         | ✓ Basic         |
-| NVIDIA Jetson                | ✓ Full + DLA   | ✓ Full         | ✓ Full         | ✓ Full          |
+| Platform              | Device metrics | CPU and memory | Per-process device memory |
+|-----------------------|----------------|----------------|---------------------------|
+| Linux + NVIDIA        | Full           | Full           | Yes                       |
+| Linux + AMD           | Full, with the companion library (glibc only) | Full | Yes       |
+| Linux + Intel GPU     | Varies by driver and Level Zero runtime | Full | Yes             |
+| NVIDIA Jetson         | Full + DLA     | Full           | Yes                       |
+| Linux + Intel Gaudi   | Full           | Full           | No                        |
+| Linux + Google TPU    | Full           | Full           | No                        |
+| Linux + Tenstorrent   | Full, plus board telemetry | Full | No                      |
+| Linux + Rebellions    | Full           | Full           | Yes                       |
+| Linux + Furiosa       | Full           | Full           | Yes                       |
+| Linux + AWS Neuron    | Memory and topology; utilization only while a Neuron runtime is attached; no temperature or power | Full | Yes |
+| macOS + Apple Silicon | Full; power depends on the chip and on what macOS publishes | Full, with per-tier CPU metrics | No |
+| macOS (Intel)         | None           | Full           | No                        |
+| Windows + NVIDIA, AMD, or Intel GPU | Varies by driver | Sensors depend on drivers and permissions | Yes |
 
-*Apple Silicon (M1/M2/M3/M4) GPU metrics do not include temperature (thermal pressure provided instead)
-**Apple Silicon (M1-M5) provides per-tier core counts, utilization, and cluster frequencies; the tiers are P+E on M1-M4, S+E on base M5, and S+P on M5 Pro/Max
-***Tenstorrent provides extensive hardware monitoring including multiple temperature sensors, health counters, and status registers
-****Tenstorrent NPUs do not expose per-process GPU usage information
-*****Rebellions NPUs do not expose per-process GPU usage information
-******Furiosa NPUs do not expose per-process GPU usage information
-*******Intel Gaudi NPUs do not expose per-process GPU usage information via hl-smi
-********Google Cloud TPUs do not expose per-process GPU usage information via tpu-info
+This table describes what each reader can collect, not what every device reports. See [hardware requirements](docs/installation.md#platform-specific-requirements) for drivers and permissions.
 
 ## Example Prometheus Queries
 
@@ -985,13 +1009,7 @@ sum(all_smi_mig_instance_memory_total_bytes)
 all_smi_gpu_fan_speed_rpm > 3000
 
 # VRAM utilization percentage
-(all_smi_gpu_memory_vram_bytes / all_smi_gpu_memory_total_bytes) * 100
-
-# AMD GPUs approaching power cap
-all_smi_gpu_power_consumption_watts / all_smi_amd_power_cap_watts > 0.9
-
-# Memory bandwidth usage (VRAM + GTT)
-all_smi_gpu_memory_vram_bytes + all_smi_gpu_memory_gtt_bytes
+(all_smi_gpu_memory_used_bytes / all_smi_gpu_memory_total_bytes) * 100
 
 # AMD GPU thermal efficiency (utilization per degree)
 all_smi_gpu_utilization / all_smi_gpu_temperature_celsius
@@ -1032,7 +1050,7 @@ rate(all_smi_tenstorrent_arc0_health[5m]) == 0
 all_smi_rebellions_pstate_info{pstate=~"P([6-9]|1[0-5])"} == 1
 
 # Devices with non-operational status
-all_smi_rebellions_status == 0
+all_smi_rebellions_status{status!="normal"} == 1
 
 # Device memory saturation
 (all_smi_gpu_memory_used_bytes / all_smi_gpu_memory_total_bytes) > 0.9
@@ -1098,10 +1116,10 @@ all_smi_tpu_hlo_exec_p90_microseconds > 1000000
 ### Process Monitoring
 ```promql
 # Top 5 GPU memory consumers
-topk(5, all_smi_gpu_process_memory_bytes)
+topk(5, all_smi_process_memory_used_bytes)
 
 # Processes using more than 1GB GPU memory
-all_smi_gpu_process_memory_bytes > 1073741824
+all_smi_process_memory_used_bytes > 1073741824
 ```
 
 ### Chassis/Node-Level Monitoring
@@ -1169,7 +1187,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "GPU {{ $labels.gpu_name }} is running hot"
+          summary: "GPU {{ $labels.gpu }} is running hot"
           
       - alert: GPUMemoryExhausted
         expr: (all_smi_gpu_memory_used_bytes / all_smi_gpu_memory_total_bytes) > 0.95
@@ -1283,16 +1301,14 @@ Higher update rates provide more real-time data but increase system load. For pr
 8. Rebellions NPU metrics include:
    - Performance state monitoring (P0-P15) for power management
    - Device status and KMD version tracking
-   - Support for ATOM, ATOM+, and ATOM Max variants
+   - Support for ATOM, ATOM+, ATOM Max, and REBEL100
    - Board serial and die-position labels for grouping ATOM Max dies by physical card
    - ATOM Max card power counted once per card (one power series per `sid`), with the
      card value on every die as `all_smi_gpu_card_power_watts`, which is for display
      only and must not be summed
 9. Furiosa NPU metrics include:
-   - Per-core PE utilization monitoring
-   - Core availability status tracking
-   - Power governor mode information
-   - Error counting and liveness monitoring
+   - Per-PE utilization, with the card utilization as their average
+   - Firmware version, and the power governor mode as an `all_smi_gpu_info` label
    - RNGD architecture with 8 cores per NPU
 10. Intel Gaudi NPU metrics include:
     - AIP (AI Processor) utilization monitoring
@@ -1327,4 +1343,4 @@ Higher update rates provide more real-time data but increase system load. For pr
     - Thermal thresholds (`all_smi_gpu_temperature_threshold_{slowdown,shutdown,max_operating,acoustic}_celsius`) and the canonical `all_smi_gpu_performance_state` gauge
     - Emitted only when the driver exposes the underlying NVML APIs; older drivers silently omit these metrics
     - Set `ALL_SMI_MOCK_HARDWARE_DETAILS=1` (with `--features mock` build) to have the mock emit the full extended hardware-detail set; when unset, the mock simulates an older driver
-15. `all_smi_gpu_info` carries device identity only. A changing reading does not belong on it, because a moving label starts a new Prometheus series on every scrape; each such reading has a dedicated series instead. The readings that used to ride on the label set, where to read each of them now, and the few not yet migrated (issue #434) are covered under "`all_smi_gpu_info` carries device identity only" above.
+15. `all_smi_gpu_info` carries device identity only. A changing reading does not belong on it, because a moving label starts a new Prometheus series on every scrape; each such reading has a dedicated series instead. The readings that used to ride on the label set, and where to read each of them now, are covered under "`all_smi_gpu_info` carries device identity only" above.

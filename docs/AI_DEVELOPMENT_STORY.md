@@ -10,7 +10,7 @@ The pain of installing multiple monitoring tools and jumping between different v
 Installation:
 * cargo install all-smi
 * Or on macOS: brew tap lablup/tap && brew install all-smi
-* Binaries & Packages: https://github/inureyes/all-smi
+* Binaries & Packages: https://github.com/lablup/all-smi
 
 Here's the real story though - I actually started this last August during vacation, thinking "maybe I should learn Rust." Back then, we had a mess of different GPUs and NPUs with no decent unified viewing tools, each with completely different interfaces. Rust seemed like a good choice simply because I'd never really used it beyond reading the Book of Rust in its pre-1.0 days.
 
