@@ -38,6 +38,7 @@ UMask=0077
 LimitNOFILE=4096
 TasksMax=1024
 MemoryMax=1G
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

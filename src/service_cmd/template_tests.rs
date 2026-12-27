@@ -102,6 +102,7 @@ const EXTENDED_HARDENING: &[&str] = &[
     "LimitNOFILE=4096",
     "TasksMax=1024",
     "MemoryMax=1G",
+    "OOMPolicy=continue",
 ];
 
 fn has_line(unit: &str, line: &str) -> bool {
@@ -128,6 +129,25 @@ fn root_system_render_drops_the_empty_capability_bounding_set() {
             assert!(has_line(&unit, directive), "{directive} missing:\n{unit}");
         }
     }
+}
+
+/// The Level Zero engine counters come from `perf_event_open`, which is not
+/// in `@system-service` and needs a capability that only root has here.
+#[test]
+fn only_a_unit_that_runs_as_root_may_open_perf_events() {
+    const PERF: &str = "SystemCallFilter=perf_event_open";
+    for account in [None, Some("root"), Some("0")] {
+        let unit = system_unit(account);
+        let lines: Vec<&str> = unit.lines().collect();
+        let base = lines
+            .iter()
+            .position(|l| *l == "SystemCallFilter=@system-service")
+            .expect("the base filter");
+        // The first line decides that the filter is an allow list.
+        assert_eq!(lines[base + 1], PERF);
+    }
+    assert!(!has_line(&system_unit(Some("all-smi")), PERF));
+    assert!(!has_line(&user_unit(), PERF));
 }
 
 #[test]
@@ -157,7 +177,15 @@ fn an_account_that_could_change_the_unit_is_rejected() {
             service_user: Some(account),
         })
     };
-    for name in ["", "a\nExecStartPre=/bin/true", "a b", "a=b", "%i"] {
+    for name in [
+        "",
+        ".",
+        "..",
+        "a\nExecStartPre=/bin/true",
+        "a b",
+        "a=b",
+        "%i",
+    ] {
         let error = render(Scope::System, name).expect_err(name);
         assert!(matches!(error, RenderError::UnsafeAccount(_)), "{name}");
         assert!(!error.to_string().contains('\n'), "{error}");
@@ -364,6 +392,7 @@ fn every_service_directive_in_the_user_render_is_classified() {
         "LimitNOFILE=",
         "TasksMax=",
         "MemoryMax=",
+        "OOMPolicy=",
     ];
 
     let unit = user_unit();

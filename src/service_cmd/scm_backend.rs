@@ -48,7 +48,7 @@
 #![warn(dead_code)]
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows_service::service::{
@@ -196,7 +196,7 @@ pub(super) fn executable_to_register() -> Result<PathBuf, ServiceError> {
     }
 }
 
-fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
+fn build_service_info(spec: &InstallSpec) -> ServiceInfo {
     ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(scm::SERVICE_DISPLAY_NAME),
@@ -206,7 +206,7 @@ fn build_service_info(exe: &Path, spec: &InstallSpec) -> ServiceInfo {
         // an operator investigating a boot-time thermal event needs.
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: exe.to_path_buf(),
+        executable_path: spec.exe.clone(),
         launch_arguments: scm::LAUNCH_ARGUMENTS.iter().map(OsString::from).collect(),
         dependencies: vec![],
         // `None` means LocalSystem. NVML, the WMI thermal-zone classes
@@ -289,8 +289,8 @@ impl ServiceBackend for ScmBackend {
             );
         }
 
-        let exe = executable_to_register()?;
-        let info = build_service_info(&exe, spec);
+        let exe = spec.exe.as_path();
+        let info = build_service_info(spec);
         let manager = open_manager_for_install()?;
 
         let access = ServiceAccess::QUERY_CONFIG
@@ -310,8 +310,8 @@ impl ServiceBackend for ScmBackend {
             // stamp a marker. Checked before the directories are touched,
             // because they belong to that other service.
             let command_line = registered_command_line(existing).unwrap_or_default();
-            if !scm::command_line_targets(&command_line, &exe) {
-                return Err(scm::binary_path_conflict(&command_line, &exe));
+            if !scm::command_line_targets(&command_line, exe) {
+                return Err(scm::binary_path_conflict(&command_line, exe));
             }
         }
 

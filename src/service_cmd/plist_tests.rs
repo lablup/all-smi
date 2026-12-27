@@ -184,6 +184,20 @@ fn the_rotating_log_goes_next_to_the_launchd_log() {
     assert_eq!(value(&render(Scope::System, None)).as_deref(), Some(system));
     assert_eq!(value(&render(Scope::User, None)).as_deref(), Some(user));
 
+    // The account cannot write to root's directory, and gets its own there.
+    for (scope, account, expected) in [
+        (
+            Scope::System,
+            "_all-smi",
+            "<string>/var/log/all-smi/_all-smi</string>",
+        ),
+        (Scope::System, "root", system),
+        (Scope::User, "_all-smi", user),
+    ] {
+        let rendered = render(scope, Some(account));
+        assert_eq!(value(&rendered).as_deref(), Some(expected));
+    }
+
     let odd = render_plist(&RenderParams {
         scope: Scope::User,
         exec_path: Path::new(EXEC),

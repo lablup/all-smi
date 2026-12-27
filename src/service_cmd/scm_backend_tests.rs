@@ -99,15 +99,15 @@ fn the_registered_path_is_not_a_verbatim_path() {
 
 #[test]
 fn the_service_info_registers_the_hidden_entry_point_at_autostart() {
-    let exe = executable_to_register().expect("current_exe must resolve");
     let spec = InstallSpec {
+        exe: executable_to_register().expect("current_exe must resolve"),
         scope: Scope::System,
         service_user: None,
         start_now: false,
         force: false,
         allow_untrusted_path: false,
     };
-    let info = build_service_info(&exe, &spec);
+    let info = build_service_info(&spec);
 
     assert_eq!(info.name, OsString::from(SERVICE_NAME));
     assert_eq!(info.service_type, ServiceType::OWN_PROCESS);
@@ -126,15 +126,15 @@ fn the_service_info_registers_the_hidden_entry_point_at_autostart() {
 
 #[test]
 fn a_service_account_is_passed_through_without_a_password() {
-    let exe = executable_to_register().expect("current_exe must resolve");
     let spec = InstallSpec {
+        exe: executable_to_register().expect("current_exe must resolve"),
         scope: Scope::System,
         service_user: Some("NT AUTHORITY\\LocalService".to_string()),
         start_now: false,
         force: false,
         allow_untrusted_path: false,
     };
-    let info = build_service_info(&exe, &spec);
+    let info = build_service_info(&spec);
     assert_eq!(
         info.account_name,
         Some(OsString::from("NT AUTHORITY\\LocalService"))
@@ -147,6 +147,7 @@ fn user_scope_is_refused_by_every_action() {
     let backend = ScmBackend::new();
     let spec = InstallSpec {
         scope: Scope::User,
+        exe: PathBuf::from("all-smi.exe"),
         service_user: None,
         start_now: false,
         force: false,

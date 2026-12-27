@@ -28,6 +28,7 @@
 //! | `ExecStart=` | canonicalized `current_exe()` | same |
 //! | `User=` / `Group=` | `--service-user` value, or dropped so the service runs as root | dropped |
 //! | `CapabilityBoundingSet=` | dropped when the service runs as root | dropped |
+//! | `SystemCallFilter=` | also allows `perf_event_open` when the service runs as root | kept |
 //! | `WantedBy=` | `multi-user.target` | `default.target` |
 //! | everything in [`USER_SCOPE_DROPPED_PREFIXES`] | kept | dropped |
 //!
@@ -176,7 +177,7 @@ pub fn render_unit(params: &RenderParams<'_>) -> Result<String, RenderError> {
         return Err(RenderError::UnsafeAccount(name.escape_debug().to_string()));
     }
 
-    let runs_as_root = account.is_none_or(|name| name == "root" || name == "0");
+    let runs_as_root = !user_scope && account.is_none_or(|name| name == "root" || name == "0");
 
     let mut out = String::with_capacity(UNIT_TEMPLATE.len() + 512);
     out.push_str(MANAGED_MARKER);
@@ -230,6 +231,12 @@ pub fn render_unit(params: &RenderParams<'_>) -> Result<String, RenderError> {
 
         out.push_str(line);
         out.push('\n');
+
+        // The Intel GPU engine counters need this one on top. Without a
+        // capability it would fail anyway.
+        if runs_as_root && key.starts_with("SystemCallFilter=") {
+            out.push_str("SystemCallFilter=perf_event_open\n");
+        }
     }
 
     Ok(out)

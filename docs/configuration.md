@@ -151,7 +151,7 @@ These variables have no config-file key; except for `ALL_SMI_LOG_DIR`, they also
 | Env var | Description |
 |---|---|
 | `ALL_SMI_CPU_TEMP_SENSOR` | Linux only. Selects the CPU temperature sensor: `<driver>:temp<N>` (for example `it87:temp2`), `<driver>:<label>` (for example `nct6798:CPUTIN`), or an absolute path to a `temp*_input` or thermal zone `temp` file under `/sys`. Read once per process; an invalid value is ignored and reported by `all-smi doctor`. See [Wrong or missing CPU temperature on Linux](troubleshooting.md#wrong-or-missing-cpu-temperature-on-linux). |
-| `ALL_SMI_LOG_DIR` | API mode only. Directory for daily log files (`all-smi.<date>.log`, the last 14 are kept) instead of standard output. Created if missing. If it cannot be used, all-smi prints a warning and logs to standard output. The [launchd service](services.md#macos-launchd) sets it. |
+| `ALL_SMI_LOG_DIR` | API mode only. Directory for daily log files (`all-smi.<date>.log`, the last 14 are kept) instead of standard output. Created if missing. It must not be a symbolic link, and root also needs a path that no other user or group can write to, which rules out `/var/log` on Ubuntu. If it cannot be used, all-smi prints a warning and logs to standard output. The [launchd service](services.md#macos-launchd) sets it. |
 | `ALL_SMI_AMD_PLUGIN` | Absolute path to the Linux AMD companion library (`liball_smi_amd.so`), in a [trusted location](installation.md#amd-companion-library-location). See [Cargo features](LIB_mode.md#cargo-features). |
 
 The HTTP client of `view` and `record --source remote` reads these:

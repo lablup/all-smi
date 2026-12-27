@@ -75,8 +75,13 @@ fn check_below(exe: &Path, stop_at: Option<&Path>) -> Result<(), String> {
 /// The Unix rule for one component, on plain numbers. The error completes
 /// "`<path>` is".
 ///
-/// On macOS, gid 80 is `admin`, whose members may use `sudo` anyway. It has
-/// write access to directories such as `/Applications`.
+/// Only root can replace the entries of a sticky directory that are root's,
+/// and the walk checks each of them, so its group does not matter. An example
+/// is `/nix/store`.
+///
+/// On macOS, gid 80 is `admin`. Its members can write without being asked for
+/// a password. It is accepted all the same, because macOS gives that group
+/// write access to its own system locations, such as `/Applications`.
 #[cfg(any(unix, test))]
 pub(crate) fn unix_component_verdict(
     uid: u32,
@@ -90,10 +95,21 @@ pub(crate) fn unix_component_verdict(
     if mode & 0o002 != 0 {
         return Err("writable by every user");
     }
-    if mode & 0o020 != 0 && gid != 0 && !(macos && gid == 80) {
+    let is_sticky_dir = mode & 0o170000 == 0o040000 && mode & 0o1000 != 0;
+    if mode & 0o020 != 0 && !is_sticky_dir && gid != 0 && !(macos && gid == 80) {
         return Err("writable by a group other than root's");
     }
     Ok(())
+}
+
+/// Whether the system-scope systemd unit hides `exe` from the service, which
+/// then cannot start: `ProtectHome=` and `PrivateTmp=` replace these
+/// directories. Never true where the service manager is not systemd.
+pub fn is_hidden_from_unit(exe: &Path) -> bool {
+    cfg!(target_os = "linux")
+        && ["/home", "/root", "/run/user", "/tmp", "/var/tmp"]
+            .iter()
+            .any(|dir| exe.starts_with(dir))
 }
 
 /// How to get an executable that [`check`] accepts. A complete sentence.
@@ -154,14 +170,17 @@ fn advice_with(exe: &Path, dir: Option<PathBuf>) -> String {
         );
     }
     // Without its companion, the copy would lose the AMD GPUs.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     let companion = Some(exe.with_file_name(crate::device::readers::amd::AMD_PLUGIN_FILENAME))
         .filter(|path| path.exists());
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", not(target_env = "musl"))))]
     let companion: Option<PathBuf> = None;
-    let files = match companion {
-        Some(companion) => format!("{} {}", quoted(exe), quoted(&companion)),
-        None => quoted(exe),
+    let (files, what) = match companion {
+        Some(companion) => (
+            format!("{} {}", quoted(exe), quoted(&companion)),
+            "a copy, together with the AMD companion library,",
+        ),
+        None => (quoted(exe), "a copy"),
     };
     let mkdir = if dir.exists() {
         String::new()
@@ -169,7 +188,7 @@ fn advice_with(exe: &Path, dir: Option<PathBuf>) -> String {
         format!("sudo mkdir -p {} && ", quoted(&dir))
     };
     format!(
-        "If you trust the file, install from a copy that only root can replace: `{mkdir}sudo \
+        "If you trust the file, install from {what} that only root can replace: `{mkdir}sudo \
          install -m 0755 {files} {}/ && sudo {} service install`, with the options you need.",
         quoted(&dir),
         quoted(&copy)

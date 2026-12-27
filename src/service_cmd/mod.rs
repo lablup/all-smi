@@ -210,6 +210,8 @@ impl std::fmt::Display for Scope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallSpec {
     pub scope: Scope,
+    /// The executable to register, which is the path that was checked.
+    pub exe: PathBuf,
     /// Account to run as. `None` means the platform default, which is
     /// root for system scope and the invoking user for user scope.
     pub service_user: Option<String>,
@@ -416,41 +418,69 @@ pub fn current_exe_canonical() -> Result<PathBuf, ServiceError> {
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn validate_service_account(name: &str) -> bool {
     !name.is_empty()
+        // Not account names, and the launchd backend names a directory after
+        // the account.
+        && !matches!(name, "." | "..")
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// Decide whether `exe` may be registered in `scope`.
+/// Decide whether the executable of `spec` may be registered.
 ///
-/// A user service runs with the rights of the user who can replace the
-/// file, so only the system scope needs the check. `Ok(Some)` is a warning
-/// to print: the check failed and `allow_untrusted` overrides it.
+/// A user service normally runs with the rights of the user who can replace
+/// the file, so it needs no check. One that root installs for itself has
+/// root's rights. `Ok(Some)` is a warning to print.
 fn accept_executable(
-    scope: Scope,
-    allow_untrusted: bool,
-    exe: &Path,
+    spec: &InstallSpec,
+    caller_is_root: bool,
     check: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Option<String>, ServiceError> {
-    if scope == Scope::User {
+    let InstallSpec { scope, exe, .. } = spec;
+    if *scope == Scope::User && !caller_is_root {
         return Ok(None);
     }
+    let hidden = *scope == Scope::System && exe_trust::is_hidden_from_unit(exe);
+    let not_visible = format!(
+        "the unit cannot see {} (ProtectHome=, PrivateTmp=), so the service will not start",
+        exe.display()
+    );
     let Err(reason) = check(exe) else {
-        return Ok(None);
+        return Ok(hidden.then(|| printable(&not_visible)));
     };
-    if allow_untrusted {
-        return Ok(Some(format!(
+    if spec.allow_untrusted_path {
+        let mut warning = format!(
             "{reason}. Registering it anyway because of --allow-untrusted-path: whoever can \
              replace the executable decides what the service runs."
-        )));
+        );
+        if hidden {
+            warning.push_str(&format!(" Also, {not_visible}."));
+        }
+        return Ok(Some(printable(&warning)));
     }
-    Err(ServiceError::Conflict(format!(
-        "refusing to install a system service that runs {}: {reason}. Whoever can replace the \
-         executable decides what the service runs. {} To accept the risk instead, pass \
-         --allow-untrusted-path.",
+    let otherwise = if hidden {
+        "--allow-untrusted-path does not help here, because the unit cannot see that path \
+         (ProtectHome=, PrivateTmp=)."
+    } else {
+        "To accept the risk instead, pass --allow-untrusted-path."
+    };
+    Err(ServiceError::Conflict(printable(&format!(
+        "refusing to install a {scope} service that runs {}: {reason}. Whoever can replace the \
+         executable decides what the service runs. {} {otherwise}",
         exe.display(),
         exe_trust::advice(exe)
-    )))
+    ))))
+}
+
+/// `text` with the control characters escaped that a path can contain.
+fn printable(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let escaped = c.is_control().then(|| c.escape_default());
+            let plain = escaped.is_none().then_some(c);
+            escaped.into_iter().flatten().chain(plain)
+        })
+        .collect()
 }
 
 /// The part of `install` after the package-manager refusal. `check` is
@@ -458,12 +488,12 @@ fn accept_executable(
 fn install(
     backend: &dyn ServiceBackend,
     spec: &InstallSpec,
-    exe: &Path,
+    caller_is_root: bool,
     check: impl FnOnce(&Path) -> Result<(), String>,
 ) -> i32 {
     let result = backend
         .preflight(spec.scope)
-        .and_then(|()| accept_executable(spec.scope, spec.allow_untrusted_path, exe, check))
+        .and_then(|()| accept_executable(spec, caller_is_root, check))
         .and_then(|warning| {
             if let Some(warning) = warning {
                 eprintln!("warning: {warning}");
@@ -507,21 +537,24 @@ pub fn run(action: &ServiceAction) -> i32 {
                      always runs as the invoking user"
                 );
             }
+            #[cfg(windows)]
+            let exe = scm_backend::executable_to_register();
+            #[cfg(not(windows))]
+            let exe = current_exe_canonical();
+            let exe = match exe {
+                Ok(exe) => exe,
+                Err(e) => return report(&e),
+            };
             let spec = InstallSpec {
                 scope,
+                exe,
                 service_user: args.service_user.clone(),
                 start_now: args.now,
                 force: args.force,
                 allow_untrusted_path: args.allow_untrusted_path,
             };
-            #[cfg(windows)]
-            let exe = scm_backend::executable_to_register();
-            #[cfg(not(windows))]
-            let exe = current_exe_canonical();
-            match exe {
-                Ok(exe) => install(backend.as_ref(), &spec, &exe, exe_trust::check),
-                Err(e) => report(&e),
-            }
+            let caller_is_root = crate::utils::path_trust::running_as_root();
+            install(backend.as_ref(), &spec, caller_is_root, exe_trust::check)
         }
         ServiceAction::Uninstall(args) => {
             let result = if args.force {

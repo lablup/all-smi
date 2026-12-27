@@ -330,7 +330,9 @@ the binary, or when the existing service definition lacks the
 .B \-\-allow\-untrusted\-path
 (\fBinstall\fR only) Register a system service although an account other than
 root (Administrators on Windows) can replace the executable. Prints a warning.
-Not implied by \fB\-\-force\fR.
+Not implied by \fB\-\-force\fR. Does not help on Linux for a file below
+\fI/home\fR, \fI/root\fR, \fI/run/user\fR, \fI/tmp\fR, or \fI/var/tmp\fR,
+which the unit cannot see.
 .TP
 .B \-\-json
 (\fBstatus\fR only) Emit a machine\-readable object instead of the human summary.
@@ -363,7 +365,8 @@ A system service runs the registered executable at every start, by default as
 root or LocalSystem. A system\-wide \fBinstall\fR therefore refuses an
 executable that someone else can replace. On Linux and macOS the file and every
 directory above it must belong to root and must not be writable by others or by
-a group other than gid 0 (on macOS also \fIadmin\fR). On Windows, no account
+a group other than gid 0 (on macOS also \fIadmin\fR), except that a sticky
+directory may be group\-writable. Access control lists are not read. On Windows, no account
 other than the system, Administrators, and TrustedInstaller may be able to change the file
 or its folder, or to replace a folder above. A binary in a home directory or a Homebrew
 prefix does not pass; install from a root\-owned copy:
@@ -428,7 +431,8 @@ The unit enables \fBNoNewPrivileges\fR, \fBProtectSystem=strict\fR,
 \fBRestrictSUIDSGID\fR, allows IP, Unix, and netlink sockets and the
 \fB@system\-service\fR system calls only, and sets \fBLimitNOFILE=4096\fR,
 \fBTasksMax=1024\fR, and \fBMemoryMax=1G\fR. A unit with an account also has an
-empty \fBCapabilityBoundingSet=\fR; one that runs as root does not.
+empty \fBCapabilityBoundingSet=\fR; one that runs as root does not, and may
+also call \fBperf_event_open\fR.
 \fBPrivateDevices=\fR
 and \fBProtectProc=\fR are deliberately absent: the former would hide
 \fI/dev/nvidia*\fR and \fI/dev/dri/*\fR from NVML and the AMD/Intel readers,
@@ -950,8 +954,9 @@ without it unless \fB--force\fR is passed. The canonical source is
 \fIpackaging/launchd/com.lablup.all-smi.plist\fR in the all-smi source tree.
 Logs go to \fIall-smi.<date>.log\fR in \fI/var/log/all-smi\fR and
 \fI~/Library/Logs/all-smi\fR respectively, with daily rotation and the last 14
-files retained. \fIall-smi.log\fR next to them has the startup messages and
-panics that launchd captures;
+files retained. With \fB\-\-service\-user\fR \fINAME\fR they go to
+\fI/var/log/all-smi/NAME\fR. \fIall-smi.log\fR has the startup messages, reader
+warnings, and panics that launchd captures;
 .B uninstall
 leaves them in place.
 .TP

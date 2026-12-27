@@ -56,9 +56,7 @@ use super::launchctl::{
     self, Layout, PLIST_FILE_NAME, layout, not_loaded_detail, parse_print_output,
 };
 use super::plist::{self, RenderParams};
-use super::{
-    Scope, ServiceBackend, ServiceError, ServiceStatus, current_exe_canonical, require_elevation,
-};
+use super::{Scope, ServiceBackend, ServiceError, ServiceStatus, require_elevation};
 
 /// `all-smi service` backed by launchd.
 #[derive(Debug, Clone, Copy, Default)]
@@ -104,17 +102,128 @@ fn guard_managed(path: &Path, force: bool, verb: &str) -> Result<(), ServiceErro
 /// `0755` matters for the system daemon: launchd refuses nothing here,
 /// but `/var/log/all-smi` has to stay readable by operators who are not
 /// root, and must not be writable by anyone else.
-fn create_log_dir(log_path: &Path) -> Result<(), ServiceError> {
+///
+/// `owner` is the uid the directory must belong to: root in system scope,
+/// where launchd writes to it as root. Another owner could have put a link
+/// there, so such a directory is refused rather than taken over.
+fn create_log_dir(log_path: &Path, owner: Option<u32>) -> Result<(), ServiceError> {
     let Some(dir) = log_path.parent() else {
         return Ok(());
     };
     fs::create_dir_all(dir)?;
+    if let Some(owner) = owner {
+        require_real_dir(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let uid = fs::symlink_metadata(dir)?.uid();
+            if uid != owner {
+                return Err(refused_log_dir(
+                    dir,
+                    &format!("belongs to uid {uid} instead of root"),
+                ));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = owner;
+    }
+    set_dir_mode(dir)
+}
+
+/// Create the directory for the log files of a `--service-user` daemon and
+/// hand it to that account. Its parent belongs to root, so nobody can
+/// exchange it between the check and the change.
+#[cfg(unix)]
+fn create_account_log_dir(dir: &Path, uid: u32, gid: u32) -> Result<(), ServiceError> {
+    match fs::create_dir(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => require_real_dir(dir)?,
+    }
+    std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
+    set_dir_mode(dir)
+}
+
+fn set_dir_mode(dir: &Path) -> Result<(), ServiceError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
     }
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
+}
+
+fn require_real_dir(dir: &Path) -> Result<(), ServiceError> {
+    if fs::symlink_metadata(dir)?.is_dir() {
+        Ok(())
+    } else {
+        Err(refused_log_dir(dir, "is not a directory"))
+    }
+}
+
+fn refused_log_dir(dir: &Path, problem: &str) -> ServiceError {
+    ServiceError::Conflict(format!(
+        "refusing to use {} for the service logs: it {problem}. Inspect it, then remove it and \
+         install again.",
+        dir.display()
+    ))
+}
+
+/// Create everything the job writes its logs to. Returns before anything is
+/// installed when `service_user` does not exist.
+fn prepare_logs(
+    scope: Scope,
+    log_path: &Path,
+    service_user: Option<&str>,
+) -> Result<(), ServiceError> {
+    let owner = (scope == Scope::System).then_some(0);
+    create_log_dir(log_path, owner)?;
+    #[cfg(unix)]
+    if let Some(account) = service_user
+        && let Some(dir) = plist::daemon_log_dir(scope, log_path, service_user)
+        && Some(dir.as_path()) != log_path.parent()
+    {
+        let (uid, gid) = account_ids(account)?;
+        create_account_log_dir(&dir, uid, gid)?;
+    }
+    #[cfg(not(unix))]
+    let _ = service_user;
+    Ok(())
+}
+
+/// The uid and primary gid of `account`.
+#[cfg(unix)]
+fn account_ids(account: &str) -> Result<(u32, u32), ServiceError> {
+    let unknown = || {
+        ServiceError::Conflict(format!(
+            "there is no account named `{account}`; create it first, or leave out --service-user"
+        ))
+    };
+    let name = std::ffi::CString::new(account).map_err(|_| unknown())?;
+    let mut buffer = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: `passwd` consists of integers and pointers, for which zero is
+    // a valid value.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated, the buffer is passed with its true
+    // length, and all pointers outlive the call.
+    let code = unsafe {
+        libc::getpwnam_r(
+            name.as_ptr(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if code != 0 {
+        return Err(std::io::Error::from_raw_os_error(code).into());
+    }
+    if found.is_null() {
+        return Err(unknown());
+    }
+    Ok((entry.pw_uid, entry.pw_gid))
 }
 
 /// Write the plist atomically with `0644`.
@@ -176,7 +285,8 @@ impl ServiceBackend for LaunchdBackend {
         if scope == Scope::System {
             require_elevation("install")?;
         }
-        Ok(())
+        // Refuses user scope for root, which has no such domain.
+        layout(scope).map(drop)
     }
 
     fn install(&self, spec: &super::InstallSpec) -> Result<(), ServiceError> {
@@ -184,16 +294,15 @@ impl ServiceBackend for LaunchdBackend {
         let layout = layout(spec.scope)?;
         guard_managed(&layout.plist, spec.force, "overwrite")?;
 
-        let exec = current_exe_canonical()?;
         let rendered = plist::render_plist(&RenderParams {
             scope: spec.scope,
-            exec_path: &exec,
+            exec_path: &spec.exe,
             log_path: &layout.log,
             service_user: spec.service_user.as_deref(),
         })
         .map_err(|e| ServiceError::Conflict(e.to_string()))?;
 
-        create_log_dir(&layout.log)?;
+        prepare_logs(spec.scope, &layout.log, spec.service_user.as_deref())?;
         write_plist(&layout.plist, &rendered)?;
 
         // Clear a persistent disable override, which survives both

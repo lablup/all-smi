@@ -62,24 +62,30 @@ pub const MAX_INTERVAL_SECS: u64 = 86_400;
 /// cap via `ALL_SMI_API_MAX_SSE_SUBSCRIBERS`.
 pub const DEFAULT_MAX_SSE_SUBSCRIBERS: usize = 256;
 
-/// Read the SSE subscriber cap from the environment, falling back to
-/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. A parse failure logs a warning and
-/// keeps the default so misconfiguration never disables the cap
-/// silently; setting the value to `0` explicitly disables the cap.
+/// The SSE subscriber cap from the environment, or
+/// [`DEFAULT_MAX_SSE_SUBSCRIBERS`]. `0` disables the cap. Read once, so that
+/// an invalid value is reported once and not for every request.
 fn configured_max_subscribers() -> usize {
-    match std::env::var("ALL_SMI_API_MAX_SSE_SUBSCRIBERS") {
-        Ok(v) => match v.trim().parse::<usize>() {
-            Ok(n) => n,
-            Err(e) => {
-                tracing::warn!(
-                    value = %v,
-                    error = %e,
-                    "ALL_SMI_API_MAX_SSE_SUBSCRIBERS is not a valid usize;                      falling back to default"
-                );
-                DEFAULT_MAX_SSE_SUBSCRIBERS
-            }
-        },
-        Err(_) => DEFAULT_MAX_SSE_SUBSCRIBERS,
+    static CAP: LazyLock<usize> = LazyLock::new(|| {
+        let value = std::env::var("ALL_SMI_API_MAX_SSE_SUBSCRIBERS").unwrap_or_default();
+        parse_max_subscribers(&value).unwrap_or_else(|error| {
+            tracing::warn!(
+                %value,
+                %error,
+                "ALL_SMI_API_MAX_SSE_SUBSCRIBERS is not a valid number; using the default of \
+                 {DEFAULT_MAX_SSE_SUBSCRIBERS}"
+            );
+            DEFAULT_MAX_SSE_SUBSCRIBERS
+        })
+    });
+    *CAP
+}
+
+/// An empty value counts as unset, as in the shipped environment file.
+fn parse_max_subscribers(value: &str) -> Result<usize, std::num::ParseIntError> {
+    match value.trim() {
+        "" => Ok(DEFAULT_MAX_SSE_SUBSCRIBERS),
+        value => value.parse(),
     }
 }
 
@@ -179,7 +185,7 @@ pub async fn events_handler(
         let body = serde_json::json!({
             "error": "subscriber_cap_exceeded",
             "message": format!(
-                "SSE subscriber cap {cap} reached; retry later or tune                  ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
+                "SSE subscriber cap {cap} reached; retry later or tune ALL_SMI_API_MAX_SSE_SUBSCRIBERS"
             ),
         })
         .to_string();
@@ -439,6 +445,17 @@ mod tests {
         // simply must not panic. Returning the saturated ceiling is the
         // documented degraded behaviour.
         assert!(d <= Duration::from_secs(MAX_INTERVAL_SECS));
+    }
+
+    #[test]
+    fn an_empty_subscriber_cap_means_the_default() {
+        for value in ["", " "] {
+            let cap = parse_max_subscribers(value);
+            assert_eq!(cap, Ok(DEFAULT_MAX_SSE_SUBSCRIBERS));
+        }
+        assert_eq!(parse_max_subscribers(" 12 "), Ok(12));
+        assert_eq!(parse_max_subscribers("0"), Ok(0));
+        assert!(parse_max_subscribers("many").is_err());
     }
 
     #[test]

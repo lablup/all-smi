@@ -147,7 +147,7 @@ pub struct ServiceInstallArgs {
     /// refuses a file or directory that somebody else owns or can write
     /// to. Prefer installing from a copy in a protected directory, such as
     /// `/usr/local/bin` or `C:\Program Files\all-smi`. `--force` does not
-    /// imply it. Has no effect in `--user` scope.
+    /// imply it. In `--user` scope only root needs it.
     #[arg(long)]
     pub allow_untrusted_path: bool,
 }

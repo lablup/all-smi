@@ -104,7 +104,7 @@ fn writing_leaves_no_temporary_behind_and_is_idempotent() {
 fn the_log_directory_is_created_readable() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("all-smi").join("all-smi.log");
-    create_log_dir(&log).unwrap();
+    create_log_dir(&log, None).unwrap();
     let parent = log.parent().unwrap();
     assert!(parent.is_dir());
     #[cfg(unix)]
@@ -114,5 +114,54 @@ fn the_log_directory_is_created_readable() {
         assert_eq!(mode, 0o755, "expected 0755, got {mode:o}");
     }
     // Idempotent: a reinstall must not fail on an existing directory.
-    create_log_dir(&log).unwrap();
+    create_log_dir(&log, None).unwrap();
+}
+
+/// launchd writes to the directory as root, so nobody else may own it.
+#[cfg(unix)]
+#[test]
+fn a_log_directory_of_another_account_is_refused() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("all-smi");
+    let log = dir.join("all-smi.log");
+    let me = fs::metadata(temp.path()).unwrap().uid();
+    create_log_dir(&log, Some(me)).unwrap();
+    let error = create_log_dir(&log, Some(me + 1)).unwrap_err();
+    assert!(matches!(error, ServiceError::Conflict(_)));
+    assert!(error.to_string().contains(&dir.display().to_string()));
+
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let error = create_log_dir(&link.join("all-smi.log"), Some(me)).unwrap_err();
+    assert!(error.to_string().contains("is not a directory"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_service_account_gets_a_log_directory_of_its_own() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let metadata = fs::metadata(temp.path()).unwrap();
+    let (uid, gid) = (metadata.uid(), metadata.gid());
+    let dir = temp.path().join("_all-smi");
+    for _ in 0..2 {
+        create_account_log_dir(&dir, uid, gid).unwrap();
+        let metadata = fs::metadata(&dir).unwrap();
+        assert_eq!((metadata.uid(), metadata.gid()), (uid, gid));
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o755);
+    }
+
+    // Following a link would hand over what it leads to.
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    assert!(create_account_log_dir(&link, uid, gid).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn accounts_are_looked_up_by_name() {
+    assert_eq!(account_ids("root").unwrap(), (0, 0));
+    let error = account_ids("no-such-account-578").unwrap_err();
+    assert!(error.to_string().contains("no-such-account-578"), "{error}");
 }

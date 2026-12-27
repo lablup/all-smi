@@ -21,8 +21,10 @@ There are deliberately no `--port` or `--interval` flags on `install`. Runtime c
 
 `install` registers the path of the `all-smi` that you run. A system service runs that file at every start, by default as root or LocalSystem, so a system-wide `install` refuses an executable that anyone but an administrator could replace. The refusal names the file or directory at fault and how to fix it.
 
-- **Linux and macOS:** the file and every directory above it must belong to root and must not be writable by others, or by a group other than gid 0 (on macOS also `admin`).
+- **Linux and macOS:** the file and every directory above it must belong to root and must not be writable by others, or by a group other than gid 0 (on macOS also `admin`). A sticky directory such as `/nix/store` may be group-writable.
 - **Windows:** the file and its folder must be owned by the system, Administrators, or TrustedInstaller, and no other account may be able to change them. No other account may be able to replace a folder further up either.
+
+On Linux and macOS the check reads owners and mode bits, not access control lists.
 
 A binary from `cargo install`, a build tree, or an archive unpacked in your home directory does not pass. Install from a copy that only root can replace:
 
@@ -34,9 +36,10 @@ sudo /usr/local/bin/all-smi service install --now
 
 - On glibc Linux with AMD GPUs, copy `liball_smi_amd.so` along with it. See [AMD companion library location](installation.md#amd-companion-library-location).
 - The copy is not updated with the original. Repeat the `install` command after an upgrade, then restart the service.
-- Where `/usr/local` belongs to a user, as with Homebrew on an Intel Mac, use `/opt/all-smi/bin` instead.
-- `--allow-untrusted-path` installs anyway and prints a warning. `--force` does not imply it.
-- `--user` installs are not checked, because such a service has no more rights than the user who owns the file.
+- Use `/opt/all-smi/bin` instead where `/usr/local` or `/usr/local/bin` belongs to a user, as with Homebrew on an Intel Mac, or is group-writable, as on some Debian installations.
+- `--allow-untrusted-path` installs anyway and prints a warning. `--force` does not imply it. On Linux it does not help for a file below `/home`, `/root`, `/run/user`, `/tmp`, or `/var/tmp`, because the unit cannot see those directories.
+- `--user` installs are not checked, because such a service has no more rights than the user who owns the file. The exception is root, whose user services are checked as well.
+- Services installed by an earlier release keep running from the path they were registered with. If that path does not pass, install again from a protected copy.
 
 ## Linux (systemd)
 
@@ -78,16 +81,21 @@ The subcommand default is root, not a dedicated account, because vendor CLIs (`h
 
 `--service-user` accepts ASCII letters, digits, `_`, `-`, and `.`. For an account whose name has other characters, such as `user@domain`, add a drop-in with `sudo systemctl edit all-smi` that sets `User=` and `Group=`.
 
-**Sandbox and limits.** The unit makes the filesystem and kernel settings read-only, limits system calls to systemd's `@system-service` set and sockets to IP, Unix, and netlink, and caps the service at 1 GiB of memory, 1024 tasks, and 4096 open files. The packaged unit, and an install with `--service-user`, also run without any capability. An install that runs as root keeps its capabilities. A filtered system call fails with `EPERM`, so a vendor tool that needs one loses its own metrics and the exporter goes on. If metrics that `sudo all-smi api` shows are missing from the service, relax the directive in a drop-in:
+**Sandbox and limits.** The unit makes the filesystem and kernel settings read-only, limits system calls to systemd's `@system-service` set and sockets to IP, Unix, and netlink, and caps the service at 1 GiB of memory, 1024 tasks, and 4096 open files. The packaged unit, and an install with `--service-user`, also run without any capability. An install that runs as root keeps its capabilities and may also call `perf_event_open`, which the Intel GPU engine counters need. A filtered system call fails with `EPERM`, so a vendor tool that needs one loses its own metrics and the exporter goes on. If metrics that `sudo all-smi api` shows are missing from the service, relax the directive in a drop-in. This one allows more system calls and more memory:
 
 ```ini
 # sudo systemctl edit all-smi
 [Service]
-SystemCallFilter=
+SystemCallFilter=@debug
 MemoryMax=2G
 ```
 
-A user service keeps the system call, socket, and resource limits, but not the directives that need privileges.
+- For isolation, use the packaged unit or `--service-user`. The sandbox of a service that runs as root limits accidents, but does not contain a compromised process.
+- A drop-in that sets `AmbientCapabilities=` must also list the same capabilities in `CapabilityBoundingSet=`.
+- If the service exceeds the memory limit, the kernel stops one of its processes. systemd restarts the service only if that was the exporter itself.
+- After a change of the hostname, restart the service to see the new one.
+- Older systemd versions ignore the directives they do not know, with a warning in the journal.
+- A user service keeps the system call, socket, and resource limits, but not the directives that need privileges. Its memory and task limits need cgroup v2.
 
 **Configuration.** The system service reads `/etc/all-smi/config.toml`; a user service reads your usual per-user config path. Environment variables from `/etc/default/all-smi` take precedence over the TOML file:
 
@@ -141,9 +149,9 @@ all-smi service install --user --now
 all-smi service status --user
 ```
 
-A Homebrew installation belongs to the user who installed it, so it is also refused as a system service when `--force` lifts the Homebrew refusal. Use `sudo brew services start all-smi`, or copy the binary as described above.
+A Homebrew installation belongs to the user who installed it, so it is also refused as a system service when `--force` lifts the Homebrew refusal. Use `sudo brew services start all-smi`, or copy the binary as described above. `sudo brew services` runs the binary as root from a prefix that this user can change, so prefer the copy where that matters.
 
-**Logs.** The service writes `all-smi.<date>.log` in `/var/log/all-smi` for the daemon and `~/Library/Logs/all-smi` for the agent. It starts a new file every day (UTC) and keeps the last 14. The plist sets this directory through `ALL_SMI_LOG_DIR`. `all-smi.log` in the same directory is what launchd captures: the startup messages and, after a crash, the panic message. If the dated files cannot be written, a warning goes to `all-smi.log` and so does the log itself, without rotation. That can happen with `--service-user`, because `/var/log/all-smi` belongs to root.
+**Logs.** The service writes `all-smi.<date>.log` in `/var/log/all-smi` for the daemon and `~/Library/Logs/all-smi` for the agent. It starts a new file every day (UTC) and keeps the last 14. The plist sets this directory through `ALL_SMI_LOG_DIR`. `all-smi.log` in the same directory is what launchd captures: startup messages, warnings of the device readers, and, after a crash, the panic message. With `--service-user NAME`, `install` creates `/var/log/all-smi/NAME` for the dated files and gives it to that account. If the dated files cannot be written, a warning goes to `all-smi.log` and so does the log itself, without rotation.
 
 ```bash
 tail -f /var/log/all-smi/all-smi.*.log

@@ -634,7 +634,8 @@ jobs:
               "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" \
               "SystemCallArchitectures=native" \
               "SystemCallFilter=@system-service" "SystemCallErrorNumber=EPERM" \
-              "UMask=0077" "LimitNOFILE=4096" "TasksMax=1024" "MemoryMax=1G"; do
+              "UMask=0077" "LimitNOFILE=4096" "TasksMax=1024" "MemoryMax=1G" \
+              "SystemCallFilter=perf_event_open" "OOMPolicy=continue"; do
             sudo grep -q "^${required}$" "$UNIT" || {
               echo "::error::system-scope unit lost hardening directive ${required}"
               diagnose
@@ -776,7 +777,9 @@ jobs:
           sudo "$PWD/target/debug/all-smi" service install --force > /tmp/refusal.txt 2>&1 && rc=0 || rc=$?
           cat /tmp/refusal.txt
           test "$rc" -eq 1
-          grep -q -- "--allow-untrusted-path" /tmp/refusal.txt
+          # The build tree is below /home, which the unit cannot see, so the
+          # override is not offered.
+          grep -q -- "--allow-untrusted-path does not help" /tmp/refusal.txt
           sudo test ! -f "$UNIT"
 
           printf '[Unit]\nDescription=hand written\n' | sudo tee "$UNIT" >/dev/null
@@ -955,6 +958,11 @@ jobs:
       - name: NVML handle
         run: cargo test --lib device::readers::nvml_handle
 
+      # The launchd backend, the executable check, and the log files.
+      - name: Service subcommand
+        run: |
+          cargo test --lib -- service_cmd:: api::file_log
+
   launchd-service:
     name: launchd Service Smoke Test
     runs-on: macos-15
@@ -1063,6 +1071,14 @@ jobs:
           test "$rc" -eq 1
           "$BIN" service install 2>&1 | grep -q "requires root"
           test ! -f /Library/LaunchDaemons/com.lablup.all-smi.plist
+
+          # So must an elevated one from the build tree, which belongs to
+          # the runner's user (#578).
+          sudo "$BIN" service install > /tmp/refusal.txt 2>&1 && rc=0 || rc=$?
+          cat /tmp/refusal.txt
+          test "$rc" -eq 1
+          grep -q -- "--allow-untrusted-path" /tmp/refusal.txt
+          sudo test ! -e /Library/LaunchDaemons/com.lablup.all-smi.plist
 
           printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
             '<plist version="1.0"><dict><key>Label</key><string>hand written</string></dict></plist>' \

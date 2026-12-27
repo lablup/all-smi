@@ -29,7 +29,7 @@
 //! |---|---|---|
 //! | `ProgramArguments` | canonicalized `current_exe()` plus `api` | same |
 //! | `StandardOutPath` / `StandardErrorPath` | `/var/log/all-smi/all-smi.log` | `~/Library/Logs/all-smi/all-smi.log` |
-//! | `EnvironmentVariables` | `ALL_SMI_LOG_DIR` set to the directory of those logs | same |
+//! | `EnvironmentVariables` | `ALL_SMI_LOG_DIR` from [`daemon_log_dir`] | same |
 //! | `UserName` | `--service-user` value, else `root` | dropped |
 //! | `GroupName` | dropped when `--service-user` is given, else `wheel` | dropped |
 //! | everything in [`USER_SCOPE_DROPPED_KEYS`] | kept | dropped |
@@ -46,7 +46,7 @@
 //! Omitting `GroupName` makes launchd use the account's primary group
 //! straight out of the password database, which is always right.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{Scope, validate_service_account};
 use crate::api::file_log::LOG_DIR_ENV;
@@ -145,6 +145,23 @@ pub enum RenderError {
     UnsafeAccount(String),
 }
 
+/// Where the daemon keeps its daily log files: next to `log_path`, the file
+/// launchd captures, or in a directory of its own below that.
+///
+/// The directory of `log_path` stays root's in system scope, because launchd
+/// writes there. A `--service-user` account could not create files in it.
+pub fn daemon_log_dir(
+    scope: Scope,
+    log_path: &Path,
+    service_user: Option<&str>,
+) -> Option<PathBuf> {
+    let dir = log_path.parent()?;
+    Some(match service_user {
+        Some(account) if scope == Scope::System && account != "root" => dir.join(account),
+        _ => dir.to_path_buf(),
+    })
+}
+
 /// Render the plist for one install.
 ///
 /// The template is walked as a sequence of `<key>` / value pairs rather
@@ -154,7 +171,9 @@ pub enum RenderError {
 pub fn render_plist(params: &RenderParams<'_>) -> Result<String, RenderError> {
     let exec = xml_text(params.exec_path)?;
     let log = xml_text(params.log_path)?;
-    let log_dir = params.log_path.parent().map(xml_text).transpose()?;
+    let log_dir = daemon_log_dir(params.scope, params.log_path, params.service_user)
+        .map(|dir| xml_text(&dir))
+        .transpose()?;
     let user_scope = params.scope == Scope::User;
     if let Some(account) = params.service_user
         && !user_scope

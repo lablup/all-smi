@@ -30,7 +30,7 @@ fn only_root_may_own_a_component() {
 
 #[test]
 fn write_access_for_everyone_is_refused() {
-    for mode in [0o40757, 0o41777] {
+    for mode in [0o40757, 0o41777, 0o41757] {
         assert_eq!(
             unix_component_verdict(0, 0, mode, false),
             Err("writable by every user")
@@ -47,6 +47,10 @@ fn group_write_access_depends_on_the_group() {
             "gid {gid}, macos {macos}"
         );
     }
+    // `/nix/store` is `root:nixbld` 1775. The bit means nothing on a file.
+    assert_eq!(unix_component_verdict(0, 30000, 0o41775, false), Ok(()));
+    assert!(unix_component_verdict(0, 30000, 0o101775, false).is_err());
+    assert!(unix_component_verdict(1000, 30000, 0o41775, false).is_err());
     assert_eq!(unix_component_verdict(0, 80, 0o40775, true), Ok(()));
     assert!(unix_component_verdict(0, 80, 0o40777, true).is_err());
 }
@@ -136,7 +140,7 @@ mod on_unix {
         assert!(!advice.contains("sudo"), "{advice}");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     #[test]
     fn the_advice_takes_the_amd_companion_along() {
         let temp = tempfile::tempdir().unwrap();
@@ -144,6 +148,7 @@ mod on_unix {
         fs::write(&companion, b"").unwrap();
         let advice = advice_with(&temp.path().join("all-smi"), Some("/usr/local/bin".into()));
         assert!(advice.contains(&*companion.to_string_lossy()), "{advice}");
+        assert!(advice.contains("AMD companion library"), "{advice}");
     }
 
     #[test]

@@ -22,7 +22,8 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnFailure, TraceLayer};
+use tracing::Level;
 use tracing::subscriber::NoSubscriber;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -47,6 +48,7 @@ use crate::api::server_state::ApiState;
 use crate::app_state::AppState;
 use crate::cli::ApiArgs;
 use crate::common::config_file::Settings;
+use crate::common::secure_write::create_trusted_dir;
 
 /// Get the default Unix domain socket path for the current platform.
 /// - Linux: /var/run/all-smi.sock (fallback to /tmp/all-smi.sock if no permission)
@@ -118,7 +120,11 @@ fn init_logging() {
     // #311). Do not create a log file next to it that would stay empty.
     let has_subscriber = tracing::dispatcher::get_default(|current| !current.is::<NoSubscriber>());
     if !has_subscriber && let Some(dir) = file_log::dir_from_env() {
-        match file_log::init(&dir) {
+        // Root must not write through a directory another user controls.
+        let opened = create_trusted_dir(&dir)
+            .map_err(|e| format!("could not use the log directory {}: {e}", dir.display()))
+            .and_then(|dir| file_log::init(&dir));
+        match opened {
             Ok(_) => return,
             Err(e) => eprintln!(
                 "warning: {e} (from {}); logging to standard output instead",
@@ -319,7 +325,10 @@ pub fn build_router(state: ApiState) -> Router {
         .route("/snapshot", get(snapshot_handler))
         .with_state(state)
         .layer(build_cors_layer())
-        .layer(TraceLayer::new_for_http())
+        // Not at `ERROR`, the default, because a 503 is an expected answer
+        // of `/-/ready` and of `/events` at the subscriber cap. Handlers log
+        // the failures that matter themselves (issue #578).
+        .layer(TraceLayer::new_for_http().on_failure(DefaultOnFailure::new().level(Level::DEBUG)))
 }
 
 /// Run only the TCP listener
@@ -623,6 +632,10 @@ fn build_cors_layer() -> CorsLayer {
             HeaderName::from_static("last-event-id"),
         ])
 }
+
+#[cfg(test)]
+#[path = "server_log_tests.rs"]
+mod log_tests;
 
 #[cfg(test)]
 #[path = "server_drain_tests.rs"]
