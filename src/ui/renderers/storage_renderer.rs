@@ -17,25 +17,9 @@ use std::io::Write;
 use crossterm::{queue, style::Color, style::Print};
 
 use crate::storage::info::StorageInfo;
-use crate::ui::text::{print_colored_text, truncate_to_width};
+use crate::ui::renderers::utils::HOSTNAME_WIDTH;
+use crate::ui::text::{fit_to_width, marquee_window, print_colored_text};
 use crate::ui::widgets::draw_bar;
-
-/// Helper function to format hostname with scrolling
-fn format_hostname_with_scroll(hostname: &str, scroll_offset: usize) -> String {
-    if hostname.len() > 9 {
-        let scroll_len = hostname.len() + 3;
-        let start_pos = scroll_offset % scroll_len;
-        let extended_hostname = format!("{hostname}   {hostname}");
-        extended_hostname
-            .chars()
-            .skip(start_pos)
-            .take(9)
-            .collect::<String>()
-    } else {
-        // Always return 9 characters, left-aligned with space padding
-        format!("{hostname:<9}")
-    }
-}
 
 /// Render storage information including mount point, total space, used space, and utilization
 pub fn print_storage_info<W: Write>(
@@ -71,13 +55,14 @@ pub fn print_storage_info<W: Write>(
     print_colored_text(stdout, "Disk ", Color::Cyan, None, None);
     print_colored_text(
         stdout,
-        &format!("{:<15}", truncate_to_width(&info.mount_point, 15)),
+        &fit_to_width(&info.mount_point, 15),
         Color::White,
         None,
         None,
     );
     if show_hostname {
-        let hostname_display = format_hostname_with_scroll(&info.hostname, hostname_scroll_offset);
+        let hostname_display =
+            marquee_window(&info.hostname, hostname_scroll_offset, HOSTNAME_WIDTH);
         print_colored_text(stdout, " @ ", Color::DarkGreen, None, None);
         print_colored_text(stdout, &hostname_display, Color::White, None, None);
     }
@@ -176,6 +161,27 @@ mod tests {
         let mut buf: Vec<u8> = Vec::new();
         print_storage_info(&mut buf, 0, &info, 120, 0, false);
         assert!(!buf.is_empty());
+    }
+
+    #[test]
+    fn wide_mount_point_and_hostname_keep_the_columns_in_place() {
+        for mount in ["/", "/데이터/학습/모델/저장소", "/데이터"] {
+            for hostname in ["host", "서울-서버-노드"] {
+                for step in 0..20 {
+                    let info = make_storage_info(hostname, mount);
+                    let mut buf = Vec::new();
+                    print_storage_info(&mut buf, 0, &info, 120, step, true);
+                    let output = String::from_utf8(buf).unwrap();
+                    let before_total = output.split(" Total:").next().unwrap();
+                    // "Disk ", the mount point, " @ ", and the host name.
+                    assert_eq!(
+                        crate::ui::text::ansi_display_width(before_total),
+                        5 + 15 + 3 + 9,
+                        "{output:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

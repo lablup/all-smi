@@ -394,8 +394,20 @@ fn compile_regex(pattern: &str, col: usize) -> Result<Regex, ParseError> {
         .build()
         .map_err(|e| ParseError {
             col,
-            msg: format!("invalid regex: {e}"),
+            msg: format!("invalid regex: {}", regex_error_summary(&e.to_string())),
         })
+}
+
+/// The cause from a regex error, which spans several lines for a syntax error:
+/// the pattern, a position marker, and a last line `error: <cause>`. The
+/// message is shown in the one-line filter bar.
+fn regex_error_summary(text: &str) -> &str {
+    let last = text
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or_default();
+    last.strip_prefix("error: ").unwrap_or(last)
 }
 
 fn tok_display(t: &Token) -> String {
@@ -740,6 +752,10 @@ mod tests {
         // message.
         let err = must_fail(r#"host~="[unclosed""#);
         assert!(err.msg.contains("invalid regex"));
+        assert!(!err.msg.contains(['\r', '\n']), "{:?}", err.msg);
+
+        let err = must_fail(r#"host~="(unclosed""#);
+        assert_eq!(err.msg, "invalid regex: unclosed group");
     }
 
     #[test]

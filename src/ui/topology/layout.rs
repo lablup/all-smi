@@ -115,13 +115,15 @@ impl GraphLayout {
             .collect();
 
         // Horizontal stacking: sum the box widths plus inter-box gaps.
-        let horizontal_width: u16 = numa_groups
+        // In `usize`: a recorded frame can name any number of NUMA nodes.
+        let horizontal_width = numa_groups
             .iter()
-            .map(|grp| numa_box_width_cells(grp.gpu_slots.len() as u32))
-            .sum::<u16>()
-            + numa_groups.len().saturating_sub(1) as u16 * 3;
+            .map(|grp| usize::from(numa_box_width_cells(grp.gpu_slots.len() as u32)))
+            .sum::<usize>()
+            + numa_groups.len().saturating_sub(1) * 3;
 
-        let stacking = if numa_groups.len() <= 1 || horizontal_width <= available_width {
+        let stacking = if numa_groups.len() <= 1 || horizontal_width <= usize::from(available_width)
+        {
             BoxStacking::Horizontal
         } else {
             BoxStacking::Vertical
@@ -235,6 +237,15 @@ mod tests {
         let layout = GraphLayout::plan(&model, 50);
         assert_eq!(layout.stacking, BoxStacking::Vertical);
         assert_eq!(layout.numa_groups.len(), 2);
+    }
+
+    #[test]
+    fn very_many_numa_nodes_stack_vertically_without_overflow() {
+        let gpus: Vec<_> = (0..4000).map(|i| mk_gpu(i, Some(i as i32))).collect();
+        let model = TopologyModel::from_host("h", &gpus);
+        let layout = GraphLayout::plan(&model, 200);
+        assert_eq!(layout.stacking, BoxStacking::Vertical);
+        assert_eq!(layout.numa_groups.len(), 4000);
     }
 
     #[test]

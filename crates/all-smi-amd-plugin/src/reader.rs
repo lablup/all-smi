@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use all_smi::device::GpuReader;
+use all_smi::device::common::warn_throttled;
 use all_smi::device::readers::common_cache::{DetailBuilder, DeviceStaticInfo};
 use all_smi::device::types::{GpuInfo, MAX_GPU_FAN_RPM, ProcessInfo};
 use all_smi::utils::get_hostname;

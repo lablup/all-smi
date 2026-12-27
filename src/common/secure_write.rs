@@ -170,24 +170,55 @@ fn pick_tmp_path(final_path: &Path) -> PathBuf {
 
 type TrustCheck<'a> = dyn Fn(&Path) -> Result<(), String> + 'a;
 
-/// The check a directory has to pass in this process: only one running as
-/// root has something to lose to the owner of the directory.
-fn required_check() -> Option<&'static TrustCheck<'static>> {
-    running_as_root().then_some(&reject_untrusted_path)
+/// The check a directory has to pass: only a process running as root has
+/// something to lose to the owner of the directory.
+fn required_check(is_root: bool) -> Option<&'static TrustCheck<'static>> {
+    is_root.then_some(&reject_untrusted_path)
+}
+
+/// The error of [`ensure_trusted_dir`] and [`create_trusted_dir`] for a
+/// directory that they refuse, as opposed to one they cannot access. Find it
+/// with [`DirRefused::in_error`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirRefused {
+    pub reason: String,
+    /// The directory is a symbolic link, rather than one that another user
+    /// controls.
+    pub is_symlink: bool,
+}
+
+impl DirRefused {
+    pub fn in_error(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+impl std::fmt::Display for DirRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for DirRefused {}
+
+impl From<DirRefused> for io::Error {
+    fn from(refused: DirRefused) -> Self {
+        io::Error::new(io::ErrorKind::PermissionDenied, refused)
+    }
 }
 
 /// Fail unless state files may be kept in the existing directory `dir`.
 ///
 /// It must not be a symbolic link. For root, it must also pass
 /// [`reject_untrusted_path`]. A refusal has the kind `PermissionDenied` and
-/// carries no OS error code.
+/// contains a [`DirRefused`].
 ///
 /// Returns the directory to open files in. For root that is the canonical
 /// path, which is what was checked: `dir` may lead through a link in a
 /// directory that another user controls.
 #[must_use = "open files under the returned path, which is the one that was checked"]
 pub fn ensure_trusted_dir(dir: &Path) -> io::Result<PathBuf> {
-    ensure_dir(dir, required_check())
+    ensure_dir(dir, required_check(running_as_root()))
 }
 
 /// [`ensure_trusted_dir`], but create `dir` and its parents if necessary.
@@ -196,31 +227,46 @@ pub fn ensure_trusted_dir(dir: &Path) -> io::Result<PathBuf> {
 /// directory is created where another user could have redirected it.
 #[must_use = "open files under the returned path, which is the one that was checked"]
 pub fn create_trusted_dir(dir: &Path) -> io::Result<PathBuf> {
-    create_dir(dir, required_check())
+    create_dir(dir, required_check(running_as_root()))
 }
 
-fn refused(message: String) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, message)
+fn untrusted(reason: String) -> io::Error {
+    let is_symlink = false;
+    DirRefused { reason, is_symlink }.into()
+}
+
+/// `create_dir_all` with mode 0755, whatever the umask would allow. A
+/// directory that others can write to would be refused right afterwards.
+fn make_dirs(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o755);
+    builder.create(dir)
 }
 
 fn ensure_dir(dir: &Path, check: Option<&TrustCheck<'_>>) -> io::Result<PathBuf> {
     if fs::symlink_metadata(dir)?.file_type().is_symlink() {
-        return Err(refused(format!(
-            "directory {} is a symbolic link",
-            dir.display()
-        )));
+        let target = fs::read_link(dir)
+            .map(|target| format!(" to {}", target.display()))
+            .unwrap_or_default();
+        return Err(DirRefused {
+            reason: format!("directory {} is a symbolic link{target}", dir.display()),
+            is_symlink: true,
+        }
+        .into());
     }
     let Some(check) = check else {
         return Ok(dir.to_path_buf());
     };
     let canonical = dir.canonicalize()?;
-    check(&canonical).map_err(refused)?;
+    check(&canonical).map_err(untrusted)?;
     Ok(canonical)
 }
 
 fn create_dir(dir: &Path, check: Option<&TrustCheck<'_>>) -> io::Result<PathBuf> {
     let Some(check) = check else {
-        fs::create_dir_all(dir)?;
+        make_dirs(dir)?;
         return ensure_dir(dir, None);
     };
     let existing = dir
@@ -235,9 +281,9 @@ fn create_dir(dir: &Path, check: Option<&TrustCheck<'_>>) -> io::Result<PathBuf>
     } else {
         existing.canonicalize()?
     };
-    check(&base).map_err(refused)?;
+    check(&base).map_err(untrusted)?;
     let target = base.join(dir.strip_prefix(existing).unwrap_or(dir));
-    fs::create_dir_all(&target)?;
+    make_dirs(&target)?;
     ensure_dir(&target, Some(check))
 }
 
@@ -343,7 +389,7 @@ mod tests {
         for check in [None, Some(&(|_: &Path| Ok(())) as &TrustCheck<'_>)] {
             let error = ensure_dir(&link, check).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-            assert!(error.raw_os_error().is_none());
+            assert!(DirRefused::in_error(&error).unwrap().is_symlink);
             assert!(create_dir(&link, check).is_err());
             assert!(ensure_dir(&target, check).is_ok());
         }
@@ -390,6 +436,30 @@ mod tests {
         let error = create_dir(&missing, Some(&|_| Err("theirs".to_string()))).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(error.to_string(), "theirs");
+        assert!(!DirRefused::in_error(&error).unwrap().is_symlink);
         assert!(!dir.path().join("a").exists());
+    }
+
+    #[test]
+    fn only_root_checks_who_controls_the_directory() {
+        assert!(required_check(false).is_none());
+        let check = required_check(true).expect("root has a check");
+        // Below the world-writable `/tmp`, except on targets without modes.
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        assert_eq!(check(&dir), reject_untrusted_path(&dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directories_are_created_without_write_access_for_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("a").join("b");
+        create_dir(&dir, None).unwrap();
+        for path in [&dir, &temp.path().join("a")] {
+            let mode = path.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o022, 0, "{mode:o}");
+        }
     }
 }

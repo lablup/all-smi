@@ -141,7 +141,7 @@ pub const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 // import so every settings-consuming callsite uses the same
 // implementation.
 use crate::common::paths::{cache_dir, expand_tilde};
-use crate::common::secure_write::{create_trusted_dir, ensure_trusted_dir};
+use crate::common::secure_write::{DirRefused, create_trusted_dir, ensure_trusted_dir};
 
 /// Resolve the on-disk WAL path from the merged energy config.
 ///
@@ -313,10 +313,13 @@ pub fn acquire_wal_lock(wal_path: &Path) -> WalLockOutcome {
 }
 
 /// Opening the WAL is exclusive on Windows (`share_mode(0)`), so there is
-/// nothing to lock.
+/// nothing to lock. A refused directory is reported as on Unix.
 #[cfg(not(unix))]
-pub fn acquire_wal_lock(_wal_path: &Path) -> WalLockOutcome {
-    WalLockOutcome::Held(WalLock { _file: None })
+pub fn acquire_wal_lock(wal_path: &Path) -> WalLockOutcome {
+    match in_trusted_dir(&expand_tilde(wal_path), ensure_trusted_dir) {
+        Err(e) if DirRefused::in_error(&e).is_some() => WalLockOutcome::Unavailable(e),
+        _ => WalLockOutcome::Held(WalLock { _file: None }),
+    }
 }
 
 /// `<file name>.<suffix>` next to the WAL at `wal_path`.
@@ -333,7 +336,7 @@ fn sibling_path(wal_path: &Path, suffix: &str) -> PathBuf {
 pub(crate) struct WalStartup {
     pub(crate) replay: WalReplayIndex,
     /// Whether this process writes the WAL. `false` while another instance
-    /// does.
+    /// does, and when its directory was refused.
     pub(crate) persist: bool,
     /// Keep it until the final flush is done.
     pub(crate) lock: Option<WalLock>,
@@ -368,7 +371,8 @@ fn acquire_wal_lock_within(wal_path: &Path, wait: Duration) -> WalLockOutcome {
 /// Lock and replay the WAL for a starting server, off the async workers.
 ///
 /// The lock comes first, so that no other instance adds records between the
-/// replay and the first flush. Neither failure stops the server. `lock_wait`
+/// replay and the first flush. Neither failure stops the server. A directory
+/// that [`in_trusted_dir`] refuses is not used at all. `lock_wait`
 /// is [`LOCK_WAIT`] except in tests.
 #[cfg(feature = "cli")]
 pub(crate) async fn start(wal_path: &Path, lock_wait: Duration) -> WalStartup {
@@ -389,6 +393,18 @@ pub(crate) async fn start(wal_path: &Path, lock_wait: Duration) -> WalStartup {
                 wal_path.display()
             );
             (false, None)
+        }
+        WalLockOutcome::Unavailable(e) if DirRefused::in_error(&e).is_some() => {
+            tracing::warn!(
+                "energy WAL: not using {}: {e}. Until the next start, energy counters start from \
+                 zero and stay in memory. A file that is already there is left as it is",
+                wal_path.display()
+            );
+            return WalStartup {
+                replay: WalReplayIndex::unloaded(),
+                persist: false,
+                lock: None,
+            };
         }
         WalLockOutcome::Unavailable(e) => {
             tracing::warn!(
@@ -1272,6 +1288,20 @@ fn replace_wal(tmp_path: &Path, wal_path: &Path, expected_len: u64) -> io::Resul
     })
 }
 
+/// Say what to do about a refused WAL directory.
+fn with_remedy(refused: DirRefused) -> DirRefused {
+    let remedy = if refused.is_symlink {
+        "Set ALL_SMI_ENERGY_WAL_PATH to a file in the directory that the link points to"
+    } else {
+        "Set ALL_SMI_ENERGY_WAL_PATH to a file in a directory that only root can write to, or, \
+         under sudo, use `sudo -H`"
+    };
+    DirRefused {
+        reason: format!("{refused}. {remedy}"),
+        ..refused
+    }
+}
+
 /// `path` in the directory that `resolve` returns for its parent: one of
 /// [`create_trusted_dir`] and [`ensure_trusted_dir`], which refuse a symbolic
 /// link and, for root, a directory that another user controls.
@@ -1284,19 +1314,9 @@ fn in_trusted_dir(path: &Path, resolve: fn(&Path) -> io::Result<PathBuf>) -> io:
     } else {
         parent
     };
-    let dir = resolve(parent).map_err(|e| {
-        // A refusal, not an error from the system.
-        if e.kind() == io::ErrorKind::PermissionDenied && e.raw_os_error().is_none() {
-            io::Error::new(
-                e.kind(),
-                format!(
-                    "{e}. Set ALL_SMI_ENERGY_WAL_PATH to a file in a directory that only root \
-                     or the user running all-smi can write to"
-                ),
-            )
-        } else {
-            e
-        }
+    let dir = resolve(parent).map_err(|e| match DirRefused::in_error(&e) {
+        Some(refused) => with_remedy(refused.clone()).into(),
+        None => e,
     })?;
     Ok(dir.join(name))
 }
@@ -1425,8 +1445,8 @@ fn open_secure_read(path: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::test_env::trusted_tempdir as tempdir;
     use std::fs;
-    use tempfile::tempdir;
 
     #[test]
     fn write_then_replay_round_trips() {
@@ -1835,7 +1855,7 @@ mod tests {
         use std::sync::Arc;
         use tokio::sync::RwLock;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::common::test_env::trusted_tempdir().unwrap();
         let wal_path = dir.path().join("shutdown-test.bin");
 
         // Build a minimal AppState with one GPU sample already integrated

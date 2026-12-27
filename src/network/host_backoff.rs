@@ -77,11 +77,15 @@ pub(crate) struct HostBackoff {
 /// Status message for a host skipped while backing off. The `backing-off`
 /// prefix is what `ConnectionStatus::mark_failure` classifies on.
 pub(crate) fn backing_off_message(remaining: Duration, failures: u32) -> String {
-    let secs = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
     format!(
         "backing-off: next retry in {}s ({failures} consecutive failures)",
-        secs.max(1)
+        whole_seconds(remaining)
     )
+}
+
+/// `remaining` rounded up to whole seconds, at least 1.
+pub(crate) fn whole_seconds(remaining: Duration) -> u64 {
+    (remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)).max(1)
 }
 
 /// Per-host backoff state keyed by host identity (`host:port`).
@@ -121,6 +125,21 @@ impl BackoffTable {
         entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
         entry.next_attempt = now + backoff_delay(entry.consecutive_failures).unwrap_or_default();
         entry.consecutive_failures
+    }
+
+    /// Like [`Self::record_failure`], but the next attempt is at least
+    /// `floor` away.
+    pub(crate) fn record_failure_with_floor(
+        &mut self,
+        host_id: &str,
+        now: Instant,
+        floor: Duration,
+    ) -> u32 {
+        let failures = self.record_failure(host_id, now);
+        if let Some(entry) = self.hosts.get_mut(host_id) {
+            entry.next_attempt = entry.next_attempt.max(now + floor);
+        }
+        failures
     }
 
     #[cfg(test)]
@@ -168,6 +187,21 @@ mod tests {
         let (remaining, failures) = table.pending_backoff("a:1", now).unwrap();
         assert_eq!((remaining, failures), (Duration::from_secs(2), 2));
         assert_eq!(table.pending_backoff("a:1", now + remaining), None);
+        table.record_success("a:1");
+        assert!(table.get("a:1").is_none());
+    }
+
+    #[test]
+    fn floor_delays_the_first_retry_and_success_clears_it() {
+        let floor = Duration::from_secs(300);
+        let mut table = BackoffTable::default();
+        let now = Instant::now();
+        assert_eq!(table.record_failure_with_floor("a:1", now, floor), 1);
+        assert_eq!(table.pending_backoff("a:1", now), Some((floor, 1)));
+        assert_eq!(table.pending_backoff("a:1", now + floor), None);
+        // A floor below the regular schedule does not shorten it.
+        table.record_failure_with_floor("a:1", now, Duration::from_millis(1));
+        assert_eq!(table.pending_backoff("a:1", now), Some((BACKOFF_BASE, 2)));
         table.record_success("a:1");
         assert!(table.get("a:1").is_none());
     }

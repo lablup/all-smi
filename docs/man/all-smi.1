@@ -185,7 +185,7 @@ yes (default) refuses unknown host keys, accept-new trusts a host on first use, 
 known_hosts file (default: ~/.ssh/known_hosts).
 .TP
 .B \-\-ssh\-timeout\-secs \fISECONDS\fR
-Connect timeout per target (default: 10). Remote commands have a separate 15-second limit.
+Limit per target for the TCP connect, SSH handshake, and authentication together (default: 10). Remote commands have a separate 15-second limit.
 .TP
 .B \-\-ssh\-fallback \fILIST\fR
 Comma-separated fallback order: nvidia-smi, rocm-smi, or none. Both are enabled when omitted.
@@ -854,7 +854,8 @@ to compiled defaults plus env vars when no candidate file exists.
 On Linux and macOS, root skips a candidate, with a warning, unless the file
 and every directory above it belong to root and are not writable by other users
 or by a group other than gid 0. This affects \fBsudo\fR with a preserved
-\fBHOME\fR. A path given with \fB--config\fR is never skipped.
+\fBHOME\fR; use \fBsudo -H\fR there. A path given with \fB--config\fR is never
+skipped.
 .RE
 .TP
 .I energy-wal.bin
@@ -990,7 +991,7 @@ integration. Default: 10.
 .SH ENVIRONMENT
 .TP
 .B ALL_SMI_AMD_PLUGIN
-Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0; the current working directory is never searched.
+Absolute path to the glibc Linux AMD companion library. When unset, all-smi searches beside the current executable, then ../lib/all-smi relative to it, then /usr/local/lib/all-smi and /usr/lib/all-smi. Relative overrides are refused, and so is a plugin when the file or a directory above it belongs to anyone but root or the running user, or is writable by other users or by a group other than gid 0 (a copy installed with the program may also be controlled by whoever can already replace the program); the current working directory is never searched.
 .TP
 .B RUST_LOG
 Set logging level (e.g., debug, info, warn, error)

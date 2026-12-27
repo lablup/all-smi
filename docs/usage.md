@@ -82,6 +82,8 @@ On first connect the transport probes each host, in order:
    `rocm-smi`.
 4. Otherwise the host is marked `unsupported`.
 
+A host that is `unsupported`, or whose probe timed out, is probed again every 60 seconds over the same connection, so a tool installed later is picked up without a restart.
+
 Quick start:
 
 ```bash
@@ -105,7 +107,7 @@ Key flags:
 | `--ssh-hostfile <path>` | — | One `user@host[:port]` per line; `#` comments allowed. |
 | `--ssh-key <path>` | auto-probe | Overrides `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` discovery. |
 | `--ssh-strict-host-key yes\|accept-new\|no` | `yes` | `yes` refuses unknown host keys, `accept-new` trusts a host on first use, `no` accepts any key. See [Host key verification](#host-key-verification) for what is read from `known_hosts`. |
-| `--ssh-timeout-secs <n>` | `10` | Per-target TCP/handshake timeout. |
+| `--ssh-timeout-secs <n>` | `10` | Per-target limit for the TCP connect, SSH handshake, and authentication together. Remote commands have a separate 15-second limit. |
 | `--ssh-fallback nvidia-smi,rocm-smi,none` | both enabled | Which shim(s) to try when `all-smi` is absent. |
 | `--ssh-known-hosts <path>` | `~/.ssh/known_hosts` | Custom known-hosts file. |
 | `--ssh-concurrency <n>` | `32` | Bound on concurrent SSH connects (semaphore-limited). |
@@ -116,8 +118,8 @@ Security notes:
   password ever flows through the CLI or logs.
 - The SSH command string emitted on the wire is fixed per transport and
   does not interpolate remote input into shell commands.
-- `--ssh-strict-host-key=no` logs a prominent TUI warning so a
-  misconfiguration is obvious to the operator.
+- `--ssh-strict-host-key=no` accepts any host key, and the TUI shows no
+  warning about it. Use it only where the network path is trusted.
 - `known_hosts` writes use `O_NOFOLLOW` and reject a pre-existing
   symlink at the target path; an attacker who controls the directory
   cannot redirect host-key lines into an arbitrary file (e.g.
@@ -129,6 +131,18 @@ Security notes:
 - A target whose user part contains whitespace or control characters is
   rejected.
 
+### Slow and failing hosts
+
+Each update waits at most 4 seconds for the hosts and then shows the latest result of each, so one slow host does not delay the others. The chip next to a tab shows the transport of a connected host and otherwise its state. Select the tab to see the error. The tab of an `unsupported` host says which tools were not found.
+
+- `connecting`: no result yet.
+- `timeout`: the connect, a command, or a version probe hit its limit, or a running host gave no result for 30 seconds (or two update intervals, when that is longer).
+- `disconnected`: the connection failed for another reason, or a command failed.
+- `backing-off`: after two failures in a row all-smi waits before it connects again, from 2 seconds up to 60 seconds. The message includes the last error.
+- `auth-failed`, `host-key-rejected`, `no-key` (no usable private key found): retrying does not fix these, so the next attempt is at least 5 minutes later. Restart `view` to retry at once after correcting the cause.
+
+A target given more than once gets one tab and one connection.
+
 ### Host key verification
 
 `yes` and `accept-new` read the `known_hosts` file as follows:
@@ -139,7 +153,7 @@ Security notes:
 - `accept-new` refuses to add a host while the file has entries that might cover it but cannot be evaluated: a malformed or unknown host hash, or a matching line whose key cannot be parsed. Correct or remove the entry, or add the host with `ssh`.
 - The server's Ed25519 key is preferred, whatever types the file holds. A host saved only with another key type is therefore rejected as changed if it also has an Ed25519 key: add that key to the file.
 
-A rejected host shows `host-key-rejected`. The message is the same for an unknown, changed, or revoked key and for entries that cannot be evaluated.
+A rejected host shows `host-key-rejected`. The message on its tab says whether the host is not in `known_hosts`, its key has changed or is revoked, or an entry or the file cannot be read.
 
 ## Interactive UI
 - **Enhanced Controls:**

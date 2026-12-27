@@ -290,13 +290,19 @@ pub fn candidate_config_paths() -> Vec<PathBuf> {
 /// [`reject_untrusted_path`]. Everyone else, and every process on other
 /// targets, may use any candidate.
 ///
-/// This is the check [`crate::common::config_file::load`] applies. A path
-/// passed with `--config` is never subject to it.
+/// `path` itself is checked, without resolving links, so it has to be the
+/// path that is opened afterwards. [`crate::common::config_file::load`]
+/// passes it that way. A path given with `--config` is never subject to this.
 pub fn default_config_trust(path: &Path) -> Result<(), String> {
-    if !running_as_root() {
-        return Ok(());
-    }
-    reject_untrusted_path(&resolve_parent(path))
+    config_trust(running_as_root(), path, &reject_untrusted_path)
+}
+
+fn config_trust(
+    is_root: bool,
+    path: &Path,
+    check: &dyn Fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if is_root { check(path) } else { Ok(()) }
 }
 
 /// `path` with the links in its directory resolved, on Unix. The last
@@ -320,21 +326,38 @@ pub fn ignored_config_reason(path: &Path) -> Option<String> {
     if !path.exists() {
         return None;
     }
-    default_config_trust(path).err()
+    default_config_trust(&resolve_parent(path)).err()
+}
+
+/// Whether the implicit loader would skip a file at `path`. If there is none
+/// yet, the closest existing directory above it decides.
+fn would_be_ignored(path: &Path) -> bool {
+    if path.exists() {
+        return ignored_config_reason(path).is_some();
+    }
+    path.ancestors()
+        .skip(1)
+        .find_map(|dir| dir.canonicalize().ok())
+        .is_some_and(|dir| default_config_trust(&dir).is_err())
 }
 
 /// Pick the first path from [`candidate_config_paths`] that exists on
 /// disk and passes [`default_config_trust`]. Returns `None` when there is
 /// none, in which case the loader returns compiled defaults.
 pub fn discover_existing_config() -> Option<PathBuf> {
-    candidate_config_paths()
-        .into_iter()
-        .find(|p| p.exists() && ignored_config_reason(p).is_none())
+    first_usable(&candidate_config_paths(), &would_be_ignored)
+}
+
+fn first_usable(candidates: &[PathBuf], ignored: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|p| p.exists() && !ignored(p))
+        .cloned()
 }
 
 /// Path the implicit loader would treat as active for user-facing
-/// discovery: the first existing candidate if one is present, otherwise
-/// the platform-canonical default path where a new config would be
+/// discovery: the first existing candidate that it does not ignore,
+/// otherwise the platform-canonical default path where a new config would be
 /// created.
 ///
 /// This keeps `all-smi --help` and `all-smi config path` aligned with
@@ -344,35 +367,32 @@ pub fn discover_existing_config() -> Option<PathBuf> {
 /// reports the fallback as active instead of incorrectly labelling the
 /// missing canonical path as the active one.
 ///
-/// When the file at the default path is one the loader ignores, the first
-/// candidate without a file is reported instead: that is where a config
-/// would take effect.
+/// When root would ignore a file at the default path, because the directory
+/// belongs to another user, the first candidate where a new file would be
+/// used is reported instead. On macOS the fallback is in the same home
+/// directory, so that is the system-wide path there too.
 pub fn active_config_path() -> Option<PathBuf> {
-    active_config_path_from(
-        &candidate_config_paths(),
-        default_config_path(),
-        &ignored_config_reason,
-    )
+    discover_existing_config().or_else(|| {
+        place_for_new_config(
+            &candidate_config_paths(),
+            default_config_path(),
+            &would_be_ignored,
+        )
+    })
 }
 
-fn active_config_path_from(
+/// Only for when no candidate is usable as it is.
+fn place_for_new_config(
     candidates: &[PathBuf],
     default: Option<PathBuf>,
-    ignored: &dyn Fn(&Path) -> Option<String>,
+    ignored: &dyn Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let used = candidates
-        .iter()
-        .find(|p| p.exists() && ignored(p).is_none());
-    if let Some(path) = used {
-        return Some(path.clone());
-    }
     let default = default?;
-    if ignored(&default).is_some()
-        && let Some(free) = candidates.iter().find(|p| !p.exists())
-    {
-        return Some(free.clone());
+    if !ignored(&default) {
+        return Some(default);
     }
-    Some(default)
+    let usable = candidates.iter().find(|p| !p.exists() && !ignored(p));
+    Some(usable.cloned().unwrap_or(default))
 }
 
 /// [`format_path_with_existence`] for a path that discovery found: a file
@@ -697,24 +717,42 @@ mod tests {
     }
 
     #[test]
+    fn root_checks_exactly_the_path_it_is_given() {
+        let path = Path::new("/not/resolved/../config.toml");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let check = |path: &Path| {
+            seen.borrow_mut().push(path.to_path_buf());
+            Err("theirs".to_string())
+        };
+        assert_eq!(config_trust(false, path, &check), Ok(()));
+        assert!(seen.borrow().is_empty());
+        assert_eq!(config_trust(true, path, &check), Err("theirs".to_string()));
+        assert_eq!(*seen.borrow(), [path]);
+    }
+
+    #[test]
     fn the_active_path_skips_ignored_files() {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("user.toml");
+        let fallback = dir.path().join("fallback.toml");
         let system = dir.path().join("system.toml");
-        std::fs::write(&user, "").unwrap();
-        let candidates = [user.clone(), system.clone()];
-        let ignored = |path: &Path| (path == user).then(|| "theirs".to_string());
-        let active = |ignored: &dyn Fn(&Path) -> Option<String>| {
-            active_config_path_from(&candidates, Some(user.clone()), ignored)
+        let candidates = [user.clone(), fallback.clone(), system.clone()];
+        let ignored = |path: &Path| path != system;
+        let active = |ignored: &dyn Fn(&Path) -> bool| {
+            first_usable(&candidates, ignored)
+                .or_else(|| place_for_new_config(&candidates, Some(user.clone()), ignored))
         };
 
-        assert_eq!(active(&|_| None), Some(user.clone()));
-        // Where a config would take effect.
+        assert_eq!(active(&|_| false), Some(user.clone()));
+        // No file anywhere, and one in the user's directory would be skipped.
+        assert_eq!(active(&ignored), Some(system.clone()));
+        std::fs::write(&user, "").unwrap();
+        assert_eq!(active(&|_| false), Some(user.clone()));
         assert_eq!(active(&ignored), Some(system.clone()));
         std::fs::write(&system, "").unwrap();
         assert_eq!(active(&ignored), Some(system.clone()));
         // Nothing is left to suggest, and the marker tells why.
-        assert_eq!(active(&|_| Some("theirs".to_string())), Some(user.clone()));
+        assert_eq!(active(&|_| true), Some(user.clone()));
     }
 
     #[cfg(unix)]

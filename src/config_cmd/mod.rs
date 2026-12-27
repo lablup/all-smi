@@ -29,6 +29,7 @@ use all_smi::cli::{ConfigAction, ConfigPrintArgs, ConfigPrintFormat, ConfigValid
 use all_smi::common::config_file::{self, ConfigError, escape_printable};
 use all_smi::common::paths;
 use all_smi::common::secure_write;
+use all_smi::utils::path_trust::running_as_root;
 
 mod example;
 mod path;
@@ -56,6 +57,29 @@ pub fn run(explicit_config_path: Option<&Path>, action: &ConfigAction) -> i32 {
     }
 }
 
+/// `target` in its directory with links resolved, created if necessary. Fails
+/// if another user controls the directory.
+fn in_directory_of_root(target: &Path) -> std::io::Result<PathBuf> {
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return Ok(target.to_path_buf());
+    };
+    // The loader follows a link here too. What it points to gets checked.
+    let parent = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
+    Ok(secure_write::create_trusted_dir(&parent)?.join(name))
+}
+
+/// The macOS path has a space in it.
+fn shell_quoted(path: &Path) -> String {
+    let path = path.display().to_string();
+    if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path
+    }
+}
+
 fn run_init(explicit: Option<&Path>, force: bool) -> i32 {
     let Some(target) = explicit
         .map(Path::to_path_buf)
@@ -63,6 +87,27 @@ fn run_init(explicit: Option<&Path>, force: bool) -> i32 {
     else {
         eprintln!("error: could not determine a config directory for this platform");
         return 1;
+    };
+
+    // Root must not create files for whoever controls the directory. A path
+    // given with `--config` is the operator's own choice.
+    let target = if explicit.is_none() && running_as_root() {
+        match in_directory_of_root(&target) {
+            Ok(target) => target,
+            Err(e) => {
+                eprintln!("error: not creating a config at {}: {e}", target.display());
+                if let Some(system) = paths::candidate_config_paths().last() {
+                    eprintln!(
+                        "hint: run `sudo -H all-smi config init` for root's own config, or pass \
+                         `--config <path>`, for example `--config {}` for the machine-wide one",
+                        shell_quoted(system)
+                    );
+                }
+                return 1;
+            }
+        }
+    } else {
+        target
     };
 
     if let Err(e) = paths::ensure_parent_dir(&target) {
@@ -156,18 +201,20 @@ fn run_print(explicit: Option<&Path>, args: &ConfigPrintArgs) -> i32 {
 fn run_validate(explicit: Option<&Path>, args: &ConfigValidateArgs) -> i32 {
     // Resolution order mirrors the operator's expectation for a
     // "global" `--config`: positional `validate <path>` wins first,
-    // then the global `--config`, then the platform-canonical default.
+    // then the global `--config`, then the file the loader would use.
     let path: PathBuf = if let Some(p) = &args.path {
         p.clone()
     } else if let Some(p) = explicit {
         p.to_path_buf()
-    } else if let Some(p) = paths::default_config_path() {
-        if let Some(reason) = paths::ignored_config_reason(&p) {
-            eprintln!(
-                "warning: {}{}: {reason}",
-                config_file::IGNORED_CANDIDATE_PREFIX,
-                p.display()
-            );
+    } else if let Some(p) = paths::active_config_path() {
+        for skipped in paths::candidate_config_paths() {
+            if let Some(reason) = paths::ignored_config_reason(&skipped) {
+                eprintln!(
+                    "warning: {}{}: {reason}",
+                    config_file::IGNORED_CANDIDATE_PREFIX,
+                    skipped.display()
+                );
+            }
         }
         p
     } else {

@@ -14,6 +14,8 @@
 
 //! Shared rendering utilities used across multiple renderer modules.
 
+use crate::ui::text::{display_width, truncate_to_width};
+
 /// Indentation applied to per-instance rows nested under a GPU line (vGPU
 /// instances, MIG instances, and the thermal/P-state / hardware-details
 /// secondary rows in the GPU renderer).
@@ -30,12 +32,18 @@ pub(crate) const SUB_ITEM_INDENT: &str = "      ";
 /// signalling that it belongs to the GPU row above it.
 pub(crate) const SECTION_HEADER_INDENT: &str = "  ";
 
-/// Truncate a display string on char boundaries to the given max char count.
-/// Appends a single ellipsis character (`…`, U+2026) when truncation occurred.
+/// Cells of a host name field. Longer names scroll.
+pub(crate) const HOSTNAME_WIDTH: usize = 9;
+
+/// Cells of a GPU or CPU name field. Longer names scroll.
+pub(crate) const DEVICE_NAME_WIDTH: usize = 15;
+
+/// Truncate a display string to at most `max_cells` terminal cells, including
+/// the ellipsis (`…`, U+2026, one cell) that is appended when something was cut.
 ///
-/// Truncation is based on Unicode scalar values (`char`) rather than bytes.
-/// This means multi-byte sequences such as CJK ideographs, emoji, or accented
-/// characters each count as one "character" regardless of their byte length.
+/// CJK characters and most emoji take two cells, so the result can be one cell
+/// short of the cap. Pad it with [`pad_to_width`] rather than `{:<N}`, which
+/// counts characters.
 ///
 /// # Examples
 ///
@@ -44,11 +52,13 @@ pub(crate) const SECTION_HEADER_INDENT: &str = "  ";
 /// assert_eq!(truncate_str("hello", 5), "hello");
 /// assert_eq!(truncate_str("hello world", 5), "hell…");
 /// ```
-pub(crate) fn truncate_str(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
+///
+/// [`pad_to_width`]: crate::ui::text::pad_to_width
+pub(crate) fn truncate_str(s: &str, max_cells: usize) -> String {
+    if display_width(s) <= max_cells {
         return s.to_string();
     }
-    let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+    let mut out = truncate_to_width(s, max_cells.saturating_sub(1)).into_owned();
     out.push('…');
     out
 }
@@ -93,35 +103,29 @@ mod tests {
     }
 
     #[test]
-    fn multibyte_cjk_characters_counted_by_char_not_byte() {
-        // Each CJK character is 3 bytes in UTF-8, but should count as 1 char.
-        let input = "你好世界ABC"; // 4 CJK + 3 ASCII = 7 chars, 15 bytes
-        assert_eq!(input.chars().count(), 7);
+    fn cjk_characters_count_as_two_cells() {
+        let input = "你好世界ABC"; // 4 CJK + 3 ASCII = 11 cells, 15 bytes
+        assert_eq!(display_width(input), 11);
 
-        // No truncation: 7 chars fits in cap 7.
-        assert_eq!(truncate_str(input, 7), input);
-        assert_eq!(truncate_str(input, 10), input);
+        // No truncation: 11 cells fit in cap 11.
+        assert_eq!(truncate_str(input, 11), input);
+        assert_eq!(truncate_str(input, 15), input);
 
-        // Truncated to 4 chars: "你好世…"
-        let out = truncate_str(input, 4);
-        assert_eq!(out.chars().count(), 4);
-        assert!(out.ends_with('…'), "expected ellipsis, got: {out:?}");
-        assert!(out.starts_with("你好世"), "unexpected prefix: {out:?}");
+        // The ellipsis is part of the cap.
+        assert_eq!(truncate_str(input, 10), "你好世界A…");
+        assert_eq!(truncate_str(input, 5), "你好…");
+        // A second character would end at cell 5, so one cell stays unused.
+        assert_eq!(truncate_str(input, 4), "你…");
     }
 
     #[test]
-    fn multibyte_emoji_counted_by_scalar_value() {
-        // Emoji are multi-byte but each counts as one char (scalar value).
-        // Note: grapheme clusters (e.g. family emoji with ZWJ) would differ,
-        // but this function intentionally uses scalar-value counting.
-        let input = "🦀🎉🚀AB"; // 3 emoji + 2 ASCII = 5 chars
-        assert_eq!(input.chars().count(), 5);
+    fn emoji_count_as_two_cells() {
+        let input = "🦀🎉🚀AB"; // 3 emoji + 2 ASCII = 8 cells
+        assert_eq!(display_width(input), 8);
 
-        assert_eq!(truncate_str(input, 5), input);
-
-        let out = truncate_str(input, 4);
-        assert_eq!(out.chars().count(), 4);
-        assert!(out.ends_with('…'));
+        assert_eq!(truncate_str(input, 8), input);
+        assert_eq!(truncate_str(input, 7), "🦀🎉🚀…");
+        assert_eq!(truncate_str(input, 4), "🦀…");
     }
 
     #[test]

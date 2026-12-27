@@ -23,7 +23,10 @@ use crate::record::replay::parse_timecode;
 use crate::ui::aggregation::user::UserSortKey;
 use crate::ui::filter_dsl::{apply as apply_filter, parse as parse_filter};
 use crate::ui::layout::LayoutCalculator;
-use crate::ui::tabs::{topology_tab_index, users_tab_index};
+use crate::ui::process_renderer::{
+    PROCESS_COLUMN_WIDTHS, PROCESS_SCROLL_STEP, max_process_scroll_offset,
+};
+use crate::ui::tabs::{scroll_offset_for_selected, topology_tab_index, users_tab_index};
 use crate::ui::viewport::Viewport;
 
 /// Upper bound on the filter input buffer size (bytes).
@@ -881,10 +884,7 @@ fn handle_left_arrow(state: &mut AppState) {
     // Check if we're in local mode ("All" tab + local hostname)
     if state.is_local_mode {
         // Local mode - handle horizontal scrolling for process list
-        if state.process_horizontal_scroll_offset > 0 {
-            state.process_horizontal_scroll_offset =
-                state.process_horizontal_scroll_offset.saturating_sub(10);
-        }
+        scroll_processes_left(state, Viewport::current().cols as usize);
     } else {
         // Remote mode - handle tab switching
         if state.current_tab > 0 {
@@ -905,52 +905,46 @@ fn handle_left_arrow(state: &mut AppState) {
     }
 }
 
+/// Largest useful scroll offset for the process rows on display.
+fn process_scroll_limit(state: &AppState, viewport_cols: usize) -> usize {
+    max_process_scroll_offset(displayed_processes(state), viewport_cols)
+}
+
+/// Scroll the process list one step left. An offset left beyond the end by a
+/// shrinking list is brought back first, so the key always has a visible effect.
+fn scroll_processes_left(state: &mut AppState, viewport_cols: usize) {
+    let limit = process_scroll_limit(state, viewport_cols);
+    state.process_horizontal_scroll_offset = state
+        .process_horizontal_scroll_offset
+        .min(limit)
+        .saturating_sub(PROCESS_SCROLL_STEP);
+}
+
+/// Scroll the process list one step right, stopping at the end of the widest
+/// command on display.
+fn scroll_processes_right(state: &mut AppState, viewport_cols: usize) {
+    let limit = process_scroll_limit(state, viewport_cols);
+    state.process_horizontal_scroll_offset =
+        (state.process_horizontal_scroll_offset + PROCESS_SCROLL_STEP).min(limit);
+}
+
 fn handle_right_arrow(state: &mut AppState) {
     // Check if we're in local mode ("All" tab + local hostname)
     if state.is_local_mode {
         // Local mode - handle horizontal scrolling for process list
-        state.process_horizontal_scroll_offset += 10;
+        scroll_processes_right(state, Viewport::current().cols as usize);
     } else {
         // Remote mode - handle tab switching
         if state.current_tab < state.tabs.len() - 1 {
             state.current_tab += 1;
 
-            // If we're moving to a node tab (not "All" tab), check if we need to scroll
-            if state.current_tab > 0 {
-                let cols = Viewport::current().cols;
-                let mut available_width = cols.saturating_sub(8); // Space for "Tabs: " prefix
-
-                // Reserve space for "All" tab (always visible)
-                if !state.tabs.is_empty() {
-                    let all_tab_width = state.tabs[0].len() as u16 + 2;
-                    available_width = available_width.saturating_sub(all_tab_width);
-                }
-
-                // Calculate which node tabs are visible starting from scroll offset
-                let mut last_visible_node_tab_index = state.tab_scroll_offset;
-
-                for (node_index, tab) in state
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .skip(state.tab_scroll_offset)
-                {
-                    let tab_width = tab.len() as u16 + 2;
-                    if available_width < tab_width {
-                        break;
-                    }
-                    available_width -= tab_width;
-                    last_visible_node_tab_index = node_index - 1; // Convert to node tab index (subtract 1 for "All")
-                }
-
-                // Check if current tab is a node tab and not visible
-                let current_node_tab_index = state.current_tab - 1; // Convert to node tab index
-                if current_node_tab_index > last_visible_node_tab_index {
-                    state.tab_scroll_offset += 1;
-                }
-            }
-            // If moving to "All" tab, no scroll adjustment needed since it's always visible
+            state.tab_scroll_offset = scroll_offset_for_selected(
+                &state.tabs,
+                &state.connection_status,
+                state.current_tab,
+                state.tab_scroll_offset,
+                Viewport::current().cols,
+            );
         }
         state.gpu_scroll_offset = 0;
         state.storage_scroll_offset = 0;
@@ -1165,9 +1159,9 @@ fn scrolls_gpu_list(state: &AppState, args: &ViewArgs) -> bool {
         || (args.hide_storage && !state.is_local_mode)
 }
 
-/// Number of process rows the renderer shows, after the GPU-process filter
-/// and the interactive filter query.
-fn displayed_process_count(state: &AppState) -> usize {
+/// Process rows the renderer shows, after the GPU-process filter and the
+/// interactive filter query.
+fn displayed_processes(state: &AppState) -> impl Iterator<Item = &crate::device::ProcessInfo> {
     let query = state
         .filter_query
         .as_ref()
@@ -1175,9 +1169,12 @@ fn displayed_process_count(state: &AppState) -> usize {
     state
         .process_info
         .iter()
-        .filter(|p| !state.gpu_filter_enabled || p.used_memory > 0)
-        .filter(|p| query.is_none_or(|expr| crate::ui::filter_dsl::apply(Some(expr), *p)))
-        .count()
+        .filter(move |p| !state.gpu_filter_enabled || p.used_memory > 0)
+        .filter(move |p| query.is_none_or(|expr| apply_filter(Some(expr), *p)))
+}
+
+fn displayed_process_count(state: &AppState) -> usize {
+    displayed_processes(state).count()
 }
 
 /// Select process row `target`, limited to the rows the renderer shows, and
@@ -1264,7 +1261,6 @@ fn handle_process_header_click(x: u16, y: u16, state: &mut AppState) {
     }
 
     // Calculate column positions based on fixed widths
-    let fixed_widths = [7, 12, 3, 3, 6, 6, 1, 5, 5, 5, 7, 8];
     let mut column_start: usize = 0;
     let mut column_index = None;
 
@@ -1272,7 +1268,7 @@ fn handle_process_header_click(x: u16, y: u16, state: &mut AppState) {
     let scroll_offset = state.process_horizontal_scroll_offset;
 
     // Find which column was clicked
-    for (i, &width) in fixed_widths.iter().enumerate() {
+    for (i, &width) in PROCESS_COLUMN_WIDTHS.iter().enumerate() {
         let column_end = column_start + width;
 
         // Adjust for scroll offset
@@ -1515,9 +1511,8 @@ mod tests {
         assert_eq!(state.gpu_scroll_offset, 0);
     }
 
-    #[tokio::test]
-    async fn home_and_end_jump_through_local_process_list() {
-        let process = |pid: u32, used_memory: u64| crate::device::ProcessInfo {
+    fn local_process(pid: u32, used_memory: u64) -> crate::device::ProcessInfo {
+        crate::device::ProcessInfo {
             device_id: 0,
             device_uuid: String::new(),
             pid,
@@ -1538,14 +1533,119 @@ mod tests {
             priority: 0,
             nice_value: 0,
             gpu_utilization: 0.0,
-        };
-        let mut state = AppState {
+        }
+    }
+
+    fn local_state() -> AppState {
+        AppState {
             is_local_mode: true,
             loading: false,
             visible_process_rows: 10,
             ..AppState::default()
-        };
-        state.process_info = (0..100).map(|i| process(i, u64::from(i < 30))).collect();
+        }
+    }
+
+    #[tokio::test]
+    async fn right_arrow_stops_at_the_end_of_the_widest_command() {
+        let cols = Viewport::current().cols as usize;
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0), local_process(2, 1)];
+        state.process_info[0].command = "한".repeat(cols);
+
+        for _ in 0..100 {
+            handle_key_event(key(KeyCode::Right), &mut state, &args()).await;
+        }
+        let limit = max_process_scroll_offset(&state.process_info, cols);
+        assert!(limit >= cols, "{limit}");
+        assert_eq!(state.process_horizontal_scroll_offset, limit);
+        handle_key_event(key(KeyCode::Left), &mut state, &args()).await;
+        assert_eq!(state.process_horizontal_scroll_offset, limit - 10);
+
+        // A row hidden by the GPU filter does not extend the scroll range.
+        state.gpu_filter_enabled = true;
+        handle_key_event(key(KeyCode::Right), &mut state, &args()).await;
+        assert_eq!(
+            state.process_horizontal_scroll_offset,
+            max_process_scroll_offset(&state.process_info[1..], cols)
+        );
+    }
+
+    #[test]
+    fn process_list_does_not_scroll_when_every_row_fits() {
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0)];
+        state.process_info[0].command = "worker".to_string();
+        // The fixed columns take 82 cells and the command 6.
+        scroll_processes_right(&mut state, 88);
+        assert_eq!(state.process_horizontal_scroll_offset, 0);
+        scroll_processes_right(&mut state, 87);
+        assert_eq!(state.process_horizontal_scroll_offset, 10);
+    }
+
+    #[test]
+    fn left_from_beyond_a_shrunken_list_needs_one_press() {
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0)];
+        state.process_info[0].command = "x".repeat(28);
+        state.process_horizontal_scroll_offset = 5000;
+        // 82 fixed cells and 28 for the command, 30 more than the viewport.
+        scroll_processes_left(&mut state, 80);
+        assert_eq!(state.process_horizontal_scroll_offset, 20);
+        scroll_processes_left(&mut state, 200);
+        assert_eq!(state.process_horizontal_scroll_offset, 0);
+    }
+
+    #[test]
+    fn scroll_limit_ignores_rows_hidden_by_the_filter_query() {
+        let mut state = local_state();
+        state.process_info = vec![local_process(1, 0), local_process(2, 0)];
+        state.process_info[0].user = "alice".to_string();
+        state.process_info[1].user = "bob".to_string();
+        state.process_info[1].command = "x".repeat(300);
+        state.filter_query = parse_filter("user==alice").unwrap();
+        assert!(process_scroll_limit(&state, 100) >= 282);
+        state.filter_hide_nonmatching = true;
+        assert_eq!(process_scroll_limit(&state, 100), 0);
+    }
+
+    #[test]
+    fn header_clicks_follow_the_horizontal_scroll() {
+        let header_row = (Viewport::current().rows / 2).saturating_sub(1);
+        // At offset 40, CPU% covers columns 5 to 9 and TIME+ 31 to 40.
+        for (column, expected) in [
+            (5, SortCriteria::CpuPercent),
+            (9, SortCriteria::CpuPercent),
+            (31, SortCriteria::CpuTime),
+            (40, SortCriteria::CpuTime),
+        ] {
+            let mut state = local_state();
+            state.process_horizontal_scroll_offset = 40;
+            handle_process_header_click(column, header_row, &mut state);
+            assert_eq!(state.sort_criteria, expected, "{column}");
+        }
+    }
+
+    #[test]
+    fn time_header_is_clickable_across_all_its_cells() {
+        let header_row = (Viewport::current().rows / 2).saturating_sub(1);
+        // TIME+ covers columns 71 to 80 at offset 0.
+        for column in [71, 79, 80] {
+            let mut state = local_state();
+            handle_process_header_click(column, header_row, &mut state);
+            assert_eq!(state.sort_criteria, SortCriteria::CpuTime, "{column}");
+        }
+        let mut state = local_state();
+        let before = state.sort_criteria;
+        handle_process_header_click(81, header_row, &mut state);
+        assert_eq!(state.sort_criteria, before);
+    }
+
+    #[tokio::test]
+    async fn home_and_end_jump_through_local_process_list() {
+        let mut state = local_state();
+        state.process_info = (0..100)
+            .map(|i| local_process(i, u64::from(i < 30)))
+            .collect();
 
         handle_key_event(key(KeyCode::End), &mut state, &args()).await;
         assert_eq!((state.selected_process_index, state.start_index), (99, 90));
@@ -2659,5 +2759,35 @@ mod tests {
             crate::ui::topology::TopologyViewMode::Graph,
             "M outside the Topology tab must not toggle topology_view_mode"
         );
+    }
+
+    #[test]
+    fn right_arrow_keeps_the_selected_ssh_tab_in_view() {
+        let mut state = AppState {
+            is_local_mode: false,
+            tabs: vec!["All".into()],
+            ..AppState::default()
+        };
+        for i in 0..40 {
+            let host = format!("admin@dgx-{i:02}:22");
+            let mut status = crate::app_state::ConnectionStatus::new(host.clone(), String::new());
+            status.mark_failure("host-key-rejected: x".into());
+            state.connection_status.insert(host.clone(), status);
+            state.tabs.push(host);
+        }
+        let cols = Viewport::current().cols;
+        for selected in 1..=40 {
+            handle_right_arrow(&mut state);
+            assert_eq!(state.current_tab, selected);
+            let needed = scroll_offset_for_selected(
+                &state.tabs,
+                &state.connection_status,
+                selected,
+                state.tab_scroll_offset,
+                cols,
+            );
+            assert_eq!(state.tab_scroll_offset, needed);
+        }
+        assert!(state.tab_scroll_offset > 40 - usize::from(cols / 40) - 1);
     }
 }

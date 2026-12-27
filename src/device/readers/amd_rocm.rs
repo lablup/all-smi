@@ -64,8 +64,9 @@ pub fn detect_rocm_version() -> Option<RocmVersion> {
 /// Tries the copy under the install root first so `ROCM_PATH` wins, then the
 /// soname through the system loader path (ROCm registers it with ldconfig).
 fn query_rocm_core(root: &Path) -> Option<RocmVersion> {
-    trusted_rocm_core_paths(root, &reject_untrusted_path)
+    rocm_core_copies(root, &reject_untrusted_path)
         .into_iter()
+        .flatten()
         .chain([PathBuf::from(ROCM_CORE_SONAME)])
         .find_map(|candidate| {
             let (major, minor, patch) = call_get_rocm_version(&candidate)?;
@@ -76,24 +77,30 @@ fn query_rocm_core(root: &Path) -> Option<RocmVersion> {
         })
 }
 
-/// The copies of `librocm-core` under `root` that `trust` accepts, as
-/// canonical paths: what was checked is what gets loaded.
-fn trusted_rocm_core_paths(
+/// Why each copy of `librocm-core` under the install root that was not loaded
+/// was refused. For diagnostics.
+pub fn refused_rocm_core() -> Vec<String> {
+    rocm_core_copies(&rocm_root(), &reject_untrusted_path)
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
+}
+
+/// The copies of `librocm-core` under `root` as canonical paths, or the
+/// reason why `trust` refuses one. What was checked is what gets loaded.
+fn rocm_core_copies(
     root: &Path,
     trust: &dyn Fn(&Path) -> Result<(), String>,
-) -> Vec<PathBuf> {
+) -> Vec<Result<PathBuf, String>> {
     ["lib", "core/lib"]
         .iter()
         .filter_map(|dir| {
             let path = root.join(dir).join(ROCM_CORE_SONAME);
             let canonical = path.canonicalize().ok().filter(|path| path.is_file())?;
-            match trust(&canonical) {
-                Ok(()) => Some(canonical),
-                Err(reason) => {
-                    tracing::debug!("ROCm: not loading {}: {reason}", canonical.display());
-                    None
-                }
-            }
+            Some(match trust(&canonical) {
+                Ok(()) => Ok(canonical),
+                Err(reason) => Err(format!("not loading {}: {reason}", canonical.display())),
+            })
         })
         .collect()
 }
@@ -232,11 +239,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let real = write_rocm_core(root.path());
         let seen = std::cell::RefCell::new(Vec::new());
-        let paths = trusted_rocm_core_paths(root.path(), &|path| {
+        let paths = rocm_core_copies(root.path(), &|path| {
             seen.borrow_mut().push(path.to_path_buf());
             Ok(())
         });
-        assert_eq!(paths, std::slice::from_ref(&real));
+        assert_eq!(paths, [Ok(real.clone())]);
         assert_eq!(*seen.borrow(), [real]);
     }
 
@@ -244,18 +251,19 @@ mod tests {
     fn a_rocm_core_in_a_group_writable_directory_is_skipped() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
-        write_rocm_core(root.path());
-        std::fs::set_permissions(
-            root.path().join("lib"),
-            std::fs::Permissions::from_mode(0o775),
-        )
-        .unwrap();
-        let reasons = std::cell::RefCell::new(Vec::new());
-        let paths = trusted_rocm_core_paths(root.path(), &|path| {
-            reject_untrusted_path(path).inspect_err(|e| reasons.borrow_mut().push(e.clone()))
-        });
-        assert_eq!(paths, Vec::<PathBuf>::new());
-        assert_eq!(reasons.borrow().len(), 1, "{reasons:?}");
+        let real = write_rocm_core(root.path());
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let lib = root.path().join("lib");
+        let gid = crate::common::test_env::make_group_writable(&lib);
+
+        let copies = rocm_core_copies(root.path(), &reject_untrusted_path);
+
+        let [Err(reason)] = copies.as_slice() else {
+            panic!("expected one refusal: {copies:?}");
+        };
+        let lib = lib.canonicalize().unwrap();
+        let expected = format!("{} is group-writable by gid {gid}", lib.display());
+        assert!(reason.contains(&expected), "{reason}");
     }
 
     #[test]

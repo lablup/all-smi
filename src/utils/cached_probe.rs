@@ -14,9 +14,8 @@
 
 //! Cache for an expensive probe whose answer rarely or never changes.
 //!
-//! The Windows readers use it for WMI inventory queries, the macOS CPU reader
-//! for its one-time hardware probe (issue #501), and the Google TPU reader for
-//! the accelerator type `tpu-info` reports. A success is kept
+//! The Windows readers use it for WMI inventory queries and the macOS CPU
+//! reader for its one-time hardware probe (issue #501). A success is kept
 //! for `success_ttl` (`None` keeps it for the process lifetime); a failure
 //! is not retried until `failure_retry` has passed, so a host where the
 //! probe keeps failing pays for it once per retry window instead of once

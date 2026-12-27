@@ -33,7 +33,7 @@ use crate::device::readers::amd_plugin_api::{
     AmdPluginBuffer, ReadJsonFn,
 };
 use crate::device::{GpuInfo, GpuReader, ProcessInfo};
-use crate::utils::path_trust::reject_untrusted_path;
+use crate::utils::path_trust::{ProgramOwners, reject_untrusted_companion};
 
 pub const AMD_PLUGIN_ENV: &str = "ALL_SMI_AMD_PLUGIN";
 pub const AMD_PLUGIN_FILENAME: &str = "liball_smi_amd.so";
@@ -87,12 +87,12 @@ fn load_plugin() -> Result<Arc<LoadedPlugin>, String> {
     let candidates = configured_candidates()?;
     let mut failures = Vec::new();
 
-    for candidate in candidates {
+    for (candidate, owners) in candidates {
         if !candidate.exists() {
             failures.push(format!("{}: not found", candidate.display()));
             continue;
         }
-        let path = match validate_candidate(&candidate) {
+        let path = match validate_candidate(&candidate, &owners) {
             Ok(path) => path,
             Err(error) => {
                 failures.push(error);
@@ -106,12 +106,14 @@ fn load_plugin() -> Result<Arc<LoadedPlugin>, String> {
     }
 
     Err(format!(
-        "AMD plugin unavailable; {}. Install {AMD_PLUGIN_FILENAME} beside the executable or in /usr/lib/all-smi, or set {AMD_PLUGIN_ENV} to an absolute path. Every part of that path must belong to root or the user running all-smi, without write access for other users or for a group other than gid 0",
+        "AMD plugin unavailable; {}. Install {AMD_PLUGIN_FILENAME} beside the executable or in /usr/lib/all-smi, or set {AMD_PLUGIN_ENV} to an absolute path, every part of which must belong to root or the user running all-smi, without write access for other users or for a group other than gid 0",
         failures.join("; ")
     ))
 }
 
-fn configured_candidates() -> Result<Vec<PathBuf>, String> {
+/// The places to look in, each with the accounts trusted there in addition to
+/// root and the running user.
+fn configured_candidates() -> Result<Vec<(PathBuf, ProgramOwners)>, String> {
     if let Some(override_path) = std::env::var_os(AMD_PLUGIN_ENV) {
         if override_path.is_empty() {
             return Err(format!("{AMD_PLUGIN_ENV} is set but empty"));
@@ -123,7 +125,7 @@ fn configured_candidates() -> Result<Vec<PathBuf>, String> {
                 path.display()
             ));
         }
-        return Ok(vec![path]);
+        return Ok(vec![(path, ProgramOwners::default())]);
     }
 
     let executable = std::env::current_exe().map_err(|error| {
@@ -132,29 +134,30 @@ fn configured_candidates() -> Result<Vec<PathBuf>, String> {
     Ok(default_candidates(&executable))
 }
 
-fn default_candidates(executable: &Path) -> Vec<PathBuf> {
+fn default_candidates(executable: &Path) -> Vec<(PathBuf, ProgramOwners)> {
     let mut candidates = Vec::new();
     if let Some(bin_dir) = executable.parent() {
-        candidates.push(bin_dir.join(AMD_PLUGIN_FILENAME));
-        candidates.push(
-            bin_dir
-                .join("..")
-                .join("lib")
-                .join("all-smi")
-                .join(AMD_PLUGIN_FILENAME),
-        );
+        // Installed together with the program, so whoever controls the
+        // program may control these.
+        let owners = ProgramOwners::of(executable);
+        let lib_dir = bin_dir.join("..").join("lib").join("all-smi");
+        for dir in [bin_dir, &lib_dir] {
+            candidates.push((dir.join(AMD_PLUGIN_FILENAME), owners.clone()));
+        }
     }
-    candidates.push(PathBuf::from("/usr/local/lib/all-smi").join(AMD_PLUGIN_FILENAME));
-    candidates.push(PathBuf::from("/usr/lib/all-smi").join(AMD_PLUGIN_FILENAME));
+    for dir in ["/usr/local/lib/all-smi", "/usr/lib/all-smi"] {
+        let path = Path::new(dir).join(AMD_PLUGIN_FILENAME);
+        candidates.push((path, ProgramOwners::default()));
+    }
 
     let mut seen = HashSet::new();
     candidates
         .into_iter()
-        .filter(|candidate| seen.insert(candidate.clone()))
+        .filter(|(candidate, _)| seen.insert(candidate.clone()))
         .collect()
 }
 
-fn validate_candidate(candidate: &Path) -> Result<PathBuf, String> {
+fn validate_candidate(candidate: &Path, owners: &ProgramOwners) -> Result<PathBuf, String> {
     if !candidate.is_absolute() {
         return Err(format!(
             "{}: plugin path is not absolute",
@@ -173,7 +176,7 @@ fn validate_candidate(candidate: &Path) -> Result<PathBuf, String> {
             canonical.display()
         ));
     }
-    reject_untrusted_path(&canonical).map_err(|reason| {
+    reject_untrusted_companion(&canonical, owners).map_err(|reason| {
         format!(
             "{}: refusing AMD plugin because {reason}",
             canonical.display()
@@ -186,8 +189,9 @@ type EntryV1 = unsafe extern "C" fn() -> *const AmdPluginApiV1;
 
 fn load_candidate(path: PathBuf) -> Result<LoadedPlugin, String> {
     // SAFETY: the path is absolute, canonicalized, and accepted by
-    // `reject_untrusted_path`, so only root or the user running all-smi can
-    // have put the file there. The library stays owned by
+    // `reject_untrusted_companion`: by owner and mode bits (it does not read
+    // ACLs), nobody but root, the running user, and those who can replace this
+    // program can write to it. The library stays owned by
     // `LoadedPlugin` for longer than every copied function pointer.
     let library =
         unsafe { Library::new(&path) }.map_err(|error| format!("dlopen failed: {error}"))?;

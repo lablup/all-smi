@@ -21,6 +21,7 @@ use super::{
     AMD_PLUGIN_ABI_VERSION, AMD_PLUGIN_FILENAME, AmdPluginApiV1, AmdPluginBuffer, PluginMetadata,
     default_candidates, validate_api, validate_candidate, validate_metadata,
 };
+use crate::utils::path_trust::ProgramOwners;
 
 unsafe extern "C" fn create() -> *mut c_void {
     std::ptr::null_mut()
@@ -51,14 +52,14 @@ fn api(version: u32, struct_size: usize) -> AmdPluginApiV1 {
 fn search_paths_are_qualified_and_never_include_the_working_directory() {
     let candidates = default_candidates(Path::new("/opt/all-smi/bin/all-smi"));
     assert_eq!(
-        candidates[0],
+        candidates[0].0,
         PathBuf::from("/opt/all-smi/bin").join(AMD_PLUGIN_FILENAME)
     );
-    assert!(candidates.iter().all(|path| path.is_absolute()));
+    assert!(candidates.iter().all(|(path, _)| path.is_absolute()));
     assert!(
         candidates
             .iter()
-            .all(|path| path != Path::new(AMD_PLUGIN_FILENAME))
+            .all(|(path, _)| path != Path::new(AMD_PLUGIN_FILENAME))
     );
 }
 
@@ -87,19 +88,12 @@ fn world_writable_plugin_locations_are_refused() {
     fs::write(&plugin, b"not a library").expect("plugin fixture");
     // Not left to the umask, so that the directory is what gets refused.
     fs::set_permissions(&plugin, fs::Permissions::from_mode(0o644)).expect("plugin mode");
-    let error = validate_candidate(&plugin).unwrap_err();
+    let error = validate_candidate(&plugin, &ProgramOwners::default()).unwrap_err();
     let component = plugin_dir.canonicalize().expect("canonical directory");
     assert!(
         error.contains(&format!("{} is world-writable", component.display())),
         "{error}"
     );
-}
-
-/// The primary group of the test user, or `None` when it is gid 0, which is
-/// trusted, so that a group-writable directory proves nothing.
-fn untrusted_gid(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::MetadataExt;
-    Some(fs::metadata(path).expect("metadata").gid()).filter(|gid| *gid != 0)
 }
 
 #[test]
@@ -110,14 +104,9 @@ fn group_writable_plugin_locations_are_refused() {
     let plugin = plugin_dir.join(AMD_PLUGIN_FILENAME);
     fs::write(&plugin, b"not a library").expect("plugin fixture");
     fs::set_permissions(&plugin, fs::Permissions::from_mode(0o644)).expect("plugin mode");
-    fs::set_permissions(&plugin_dir, fs::Permissions::from_mode(0o775))
-        .expect("group-writable mode");
-    let Some(gid) = untrusted_gid(&plugin_dir) else {
-        eprintln!("not asserted: the test user's group is gid 0");
-        return;
-    };
+    let gid = crate::common::test_env::make_group_writable(&plugin_dir);
 
-    let error = validate_candidate(&plugin).unwrap_err();
+    let error = validate_candidate(&plugin, &ProgramOwners::default()).unwrap_err();
 
     let component = plugin_dir.canonicalize().expect("canonical directory");
     assert!(
@@ -127,6 +116,22 @@ fn group_writable_plugin_locations_are_refused() {
         )),
         "{error}"
     );
+}
+
+/// The build tree of a user with umask 002, or a Homebrew prefix.
+#[test]
+fn only_candidates_beside_the_program_get_its_owners() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let program = temp.path().join("all-smi");
+    fs::write(&program, b"").expect("program fixture");
+
+    let candidates = default_candidates(&program);
+
+    let owners = ProgramOwners::of(&program);
+    assert_ne!(owners, ProgramOwners::default());
+    let expected = [&owners, &owners, &Default::default(), &Default::default()];
+    let actual: Vec<_> = candidates.iter().map(|(_, owners)| owners).collect();
+    assert_eq!(actual, expected);
 }
 
 #[test]

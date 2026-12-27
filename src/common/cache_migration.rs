@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn tempdir() -> tempfile::TempDir {
-        tempfile::tempdir().expect("create tempdir")
+        crate::common::test_env::trusted_tempdir().expect("create tempdir")
     }
 
     #[test]
