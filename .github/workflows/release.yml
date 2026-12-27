@@ -192,7 +192,9 @@ jobs:
 
       # 3) Install Rust toolchain
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # Reads the rust-toolchain.toml of the source being built. A tag that
+        # predates the file builds with the runner's default toolchain.
+        run: rustup show active-toolchain || rustup toolchain install
 
       # 4) Add target architecture
       - name: Add target architecture

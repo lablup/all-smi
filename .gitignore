@@ -3,9 +3,6 @@
 **/*.rs.bk
 *.pdb
 
-# Cargo
-Cargo.lock
-
 # IDE and editor files
 .idea/
 .vscode/
@@ -64,7 +61,26 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Environment files
+.env
+.env.*
+
+# Local tooling state and worktrees; never commit these
+/.claude/
+/worktrees/
+
+# Written by start-mock-cluster.sh
+/mock-cluster.pids
+
+# Technical reports are kept locally. The negated patterns cover the numbers
+# of the reports that are in the repository; add another one with `git add -f`
+# and widen the pattern to match it.
+/TECHNICAL_REPORTS/*
+!/TECHNICAL_REPORTS/[0-9][0-9]-*
+!/TECHNICAL_REPORTS/[1-3][0-9][0-9]-*
+!/TECHNICAL_REPORTS/4[0-2][0-9]-*
+!/TECHNICAL_REPORTS/43[0-2]-*
+/TECHNICAL_REPORTS/360-promote-gpu-fan-speed-field-*
+
 # Project maintenance (custom)
-*.md
-.*
 tmp.pb
