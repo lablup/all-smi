@@ -25,6 +25,8 @@ mod row_caches;
 #[path = "process_list/table.rs"]
 mod table;
 
+#[cfg(target_os = "linux")]
+pub(crate) use collect::refresh_rows_in_shared_table;
 pub use collect::{collect_process_rows, collect_process_rows_scoped, refresh_rows_for_pids};
 pub use policy::{CommandPolicy, ProcessPolicy, ProcessScope, apply_process_policy};
 pub use table::ProcessTable;
@@ -159,7 +161,7 @@ impl<'a> RowBuilder<'a> {
             start_time: format!("{}", process.start_time()),
             cpu_time: process.run_time(),
             command: get_process_command(process),
-            ppid: process.parent().map(|p| p.as_u32()).unwrap_or(0),
+            ppid: parent_pid(process),
             threads: 1, // sysinfo doesn't provide thread count directly
             uses_gpu,
             priority,
@@ -297,7 +299,7 @@ fn new_entry_from_sysinfo(
         start_time: format!("{}", process.start_time()),
         cpu_time: process.run_time(),
         command: get_process_command(process),
-        ppid: process.parent().map(|p| p.as_u32()).unwrap_or(0),
+        ppid: parent_pid(process),
         threads: 1,
         uses_gpu,
         priority,
@@ -318,6 +320,15 @@ fn refresh_entry_from_sysinfo(
     cached.memory_vms = process.virtual_memory();
     cached.state = convert_process_state(process.status());
     cached.cpu_time = process.run_time();
+}
+
+/// The metadata of an existing row that can change during the life of its
+/// process, for the caches that live between full refreshes: the parent, when it
+/// exits, and the user name, when an earlier lookup failed for the moment.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn refresh_metadata(cached: &mut ProcessInfo, process: &sysinfo::Process) {
+    cached.ppid = parent_pid(process);
+    cached.user = get_process_user(process);
 }
 
 /// GPU attribution for this cycle; a process may start or stop using the GPU.
@@ -379,6 +390,11 @@ fn process_user_with(process: &sysinfo::Process) -> String {
         Some(user_id) => user_id.to_string(),
         None => "unknown".to_string(),
     }
+}
+
+/// The parent's PID, 0 when there is none.
+fn parent_pid(process: &sysinfo::Process) -> u32 {
+    process.parent().map_or(0, |parent| parent.as_u32())
 }
 
 /// Get process command line

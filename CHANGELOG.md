@@ -129,11 +129,11 @@
 - Library: `RecorderOptions` has a new `default_output_dir` field, `Alerter::flash_visible` takes the `GpuInfo`, and `doctor::exec::which` is gone (#560, #575, #576).
 - The TUI no longer copies all collected data on each key press, only when new data, an alert, or an energy reset arrives, and sorting GPUs no longer parses their index on every comparison (#577).
 - `view --replay` now limits its cache of decoded frames to 256 MiB as well as 1024 frames, so a recording with very large frames no longer fills the memory. Stepping back past the cached frames reads the file again (#577).
-- `all-smi api --processes --process-scope all` on Linux and macOS now reads the whole process table on every fifth collection, or after 15 seconds, and samples the known processes in between. A new process without an accelerator can appear that much later (#577).
-- On Linux with Intel GPUs, all-smi looks for new GPU processes every 5 seconds instead of on every collection. A new one, and its share of the memory use on `xe` kernels that do not report it, appears up to 5 seconds late (#577).
+- `all-smi api --processes --process-scope all` on Linux now reads the whole process table on every fifth collection, or after 15 seconds, and samples the known processes in between. A new process without an accelerator can appear up to four collections, or about 15 seconds, later than before (#577).
+- On Linux with Intel GPUs, all-smi looks for new GPU processes every 5 seconds instead of on every collection. A new one, and its share of the memory use on `xe` kernels that do not report it, appears up to 5 seconds late. The API server no longer keeps exited Intel GPU processes in memory (#577).
 - The AMD reader reads only GPU processes instead of all of them, and their full command line is now shown instead of the process name in brackets (#577).
 - `/snapshot` and `/events` serialize large bodies outside the async workers, and `/snapshot` no longer copies the body for each request (#577).
-- Library: `FrameBus::body_for` is async and returns `BodyError`, `AppState` has a new `heavy_version` field, and `process_list::ProcessTable` and `refresh_rows_for_pids` are new (#577).
+- Library: `FrameBus::body_for` is async and returns `BodyError`, `AppState` has a new `heavy_version` field, `ReplayFrame` has a private field, and `process_list::ProcessTable` and `refresh_rows_for_pids` are new (#577).
 
 ## v0.31.3 (2026/12/27)
 

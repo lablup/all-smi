@@ -312,10 +312,11 @@ impl FrameBus {
                 inner.probe.started.fetch_add(1, Ordering::SeqCst);
                 drop(inner.probe.hold.blocking_lock());
             }
-            serialize_filtered(&snapshot, &filter, pretty)
+            // The conversion copies the text, so it belongs in here as well.
+            serialize_filtered(&snapshot, &filter, pretty).map(Arc::from)
         })
         .await??;
-        Ok(Arc::from(body))
+        Ok(body)
     }
 
     /// The cache cell of one key, or `None` when frame `seq` is older than the

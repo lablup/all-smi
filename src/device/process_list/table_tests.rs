@@ -68,6 +68,89 @@ fn exits_and_new_gpu_processes_do_not_wait_for_a_full_read() {
     assert_eq!((row.uses_gpu, row.device_uuid.as_str()), (false, ""));
 }
 
+/// A process whose parent exits gets a new parent, and its row follows at the
+/// next full read.
+#[test]
+fn a_row_follows_its_process_to_a_new_parent() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    /// Kills the orphan, which is no child of the test that could be waited for.
+    struct Orphan(libc::pid_t);
+    impl Drop for Orphan {
+        fn drop(&mut self) {
+            // SAFETY: a signal to a process this test started.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+
+    // The shell leaves when its standard input closes, its child stays.
+    let mut shell = crate::utils::command::new_command("sh")
+        .args(["-c", "sleep 600 </dev/null >/dev/null & echo $!; read _"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn sh");
+    let mut line = String::new();
+    BufReader::new(shell.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let pid: u32 = line.trim().parse().expect("a PID");
+    let _orphan = Orphan(pid as libc::pid_t);
+
+    let table = ProcessTable::default();
+    let now = Instant::now();
+    let parent_at = |now| {
+        let rows = table.system_rows(&HashSet::new(), now);
+        rows.iter().find(|row| row.pid == pid).expect("runs").ppid
+    };
+    assert_eq!(parent_at(now), shell.id());
+    drop(shell.stdin.take());
+    shell.wait().unwrap();
+    assert_ne!(parent_at(now + FULL_REFRESH_MAX_AGE), shell.id());
+}
+
+/// A process first listed because it used the GPU stays listed when it lets go
+/// of the GPU before the next full read.
+#[test]
+fn a_process_that_leaves_the_gpu_stays_listed() {
+    let table = ProcessTable::default();
+    let now = Instant::now();
+    table.system_rows(&HashSet::new(), now);
+    let child = Sleeper::spawn();
+    let on_gpu = HashSet::from([child.pid()]);
+    let row_when = |gpu_pids| {
+        let rows = table.system_rows(gpu_pids, now);
+        rows.into_iter().find(|row| row.pid == child.pid())
+    };
+    assert!(row_when(&on_gpu).is_some_and(|row| row.uses_gpu));
+    assert!(row_when(&on_gpu).is_some_and(|row| row.uses_gpu));
+    let row = row_when(&HashSet::new()).expect("still running");
+    assert_eq!((row.uses_gpu, row.device_uuid.as_str()), (false, ""));
+    assert!(row.command.contains("sleep"), "{}", row.command);
+    assert_eq!(table.state.lock().unwrap().full_refreshes, 1);
+}
+
+/// A user name that could not be looked up when a process was first seen is
+/// looked up again at the next full read.
+#[test]
+fn a_full_read_looks_up_the_user_again() {
+    let table = ProcessTable::default();
+    let now = Instant::now();
+    let own = std::process::id();
+    let user_in = |rows: Vec<ProcessInfo>| {
+        let row = rows.into_iter().find(|row| row.pid == own);
+        row.expect("this process").user
+    };
+    let user = user_in(table.system_rows(&HashSet::new(), now));
+    let mut state = table.state.lock().unwrap();
+    // What the row holds after a lookup that failed for the moment.
+    state.rows.get_mut(&own).unwrap().user = "4294967294".to_string();
+    drop(state);
+    let later = now + FULL_REFRESH_MAX_AGE;
+    assert_eq!(user_in(table.system_rows(&HashSet::new(), later)), user);
+}
+
 /// A reader that matches process names gets the whole table every time.
 #[test]
 fn a_reader_that_needs_process_names_turns_sampling_off() {

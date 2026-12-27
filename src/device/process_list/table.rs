@@ -39,21 +39,26 @@ use crate::utils::system::with_global_system;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const FULL_REFRESH_INTERVAL: u32 = 5;
 
-/// The longest time between two of those reads. A caller with a long interval
-/// has little to gain from fewer of them, and would show a process minutes
-/// after it started. Five collections at the default API interval.
+/// The first collection this long after one of those reads makes another. A
+/// caller with a long interval has little to gain from fewer of them, and would
+/// show a process minutes after it started. Five collections at the default API
+/// interval.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const FULL_REFRESH_MAX_AGE: Duration = Duration::from_secs(15);
 
 /// [`collect_process_rows_scoped`] for a caller that repeats it.
 ///
 /// With [`ProcessScope::All`] on Linux and macOS, sysinfo reads the whole
-/// process table only on every fifth collection. In between, the known
-/// processes are sampled natively, which gives current CPU, memory, state and
-/// run time for each of them and drops the ones that exited. A process that
-/// does not use a GPU is therefore reported up to four collections, and at
-/// most about 15 seconds, after it started. A GPU process is always reported
-/// at once. Everything else is the same as with the function.
+/// process table only on every fifth collection, or on the first one 15 seconds
+/// after the last read. In between, the known processes are sampled natively,
+/// which gives current CPU, memory, state and run time for each of them and
+/// drops the ones that exited. A process that does not use a GPU is therefore
+/// reported up to four collections, and at most about 15 seconds, later than
+/// with the function. A GPU process is always reported at once. Everything else
+/// is the same.
+///
+/// No reader on macOS lists system processes so far, so there this never reads
+/// the table.
 #[derive(Default)]
 pub struct ProcessTable {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -134,13 +139,21 @@ impl ProcessTable {
                 &mut state.rows,
             );
             // A process that started to use the GPU since the last full read.
+            // From here on it is known like the others, so it stays listed when
+            // it lets go of the GPU.
             let unknown: HashSet<u32> = gpu_pids
                 .iter()
                 .filter(|pid| !state.rows.contains_key(pid))
                 .copied()
                 .collect();
             if !unknown.is_empty() {
-                rows.extend(refresh_pids(system, &unknown, process_row_refresh_kind()));
+                let found = refresh_pids(system, &unknown, process_row_refresh_kind());
+                // The start of the interval its next CPU reading covers.
+                state.sampler.sample(found.iter().map(|row| row.pid));
+                state
+                    .rows
+                    .extend(found.iter().map(|row| (row.pid, row.clone())));
+                rows.extend(found);
                 rows.sort_by_key(|row| row.pid);
             }
             rows

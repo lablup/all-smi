@@ -39,7 +39,8 @@ pub const DRM_PID_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(Debug, Default)]
 pub struct DrmPidCache {
     pub(super) pids: HashSet<u32>,
-    /// When every process was last looked at.
+    /// When every process was last looked at. A walk that could not list
+    /// `/proc` does not count.
     last_full: Option<Instant>,
 }
 
@@ -86,7 +87,8 @@ pub fn scan_intel_drm_fds(
     intel_drm_basenames: &HashMap<String, usize>,
     proc_root: &Path,
 ) -> Vec<DrmFdRecord> {
-    scan_all(intel_drm_basenames, proc_root).records
+    let pids = process_ids(proc_root).into_iter().flatten();
+    scan_pids(pids, intel_drm_basenames, proc_root).records
 }
 
 /// [`scan_intel_drm_fds`] that looks at every process only once per
@@ -95,7 +97,9 @@ pub fn scan_intel_drm_fds(
 /// Almost all of the walk's cost is the `read_link` per fd of processes that
 /// never touch the GPU. The fds of a cached process are read again every time,
 /// so its memory is current and another DRM fd it opens is seen at once. A
-/// process that closed its last DRM fd or exited leaves the cache.
+/// process that exited leaves the cache with this walk, one that only closed
+/// its last DRM fd with the next full one, so it may open the GPU again before
+/// that and is not taken for a new process.
 ///
 /// Between two full walks the records are ordered by PID.
 pub fn scan_intel_drm_fds_cached(
@@ -107,16 +111,18 @@ pub fn scan_intel_drm_fds_cached(
     let fresh = cache
         .last_full
         .is_some_and(|at| now.saturating_duration_since(at) < DRM_PID_RESCAN_INTERVAL);
-    let scan = if fresh {
-        let mut pids: Vec<u32> = cache.pids.iter().copied().collect();
-        pids.sort_unstable();
-        scan_pids(pids, intel_drm_basenames, proc_root)
-    } else {
-        let scan = scan_all(intel_drm_basenames, proc_root);
+    if !fresh && let Some(pids) = process_ids(proc_root) {
+        let scan = scan_pids(pids, intel_drm_basenames, proc_root);
         cache.last_full = Some(now);
-        scan
-    };
-    cache.pids = scan.pids;
+        cache.pids = scan.pids;
+        return scan.records;
+    }
+    let mut pids: Vec<u32> = cache.pids.iter().copied().collect();
+    pids.sort_unstable();
+    let scan = scan_pids(pids, intel_drm_basenames, proc_root);
+    cache
+        .pids
+        .retain(|pid| scan.pids.contains(pid) || proc_root.join(pid.to_string()).exists());
     scan.records
 }
 
@@ -129,15 +135,13 @@ struct Scan {
     pids: HashSet<u32>,
 }
 
-/// Look at every process under `proc_root`.
-fn scan_all(intel_drm_basenames: &HashMap<String, usize>, proc_root: &Path) -> Scan {
-    let Ok(entries) = std::fs::read_dir(proc_root) else {
-        return scan_pids([], intel_drm_basenames, proc_root);
-    };
+/// Every process under `proc_root`, or `None` when it cannot be listed.
+fn process_ids(proc_root: &Path) -> Option<impl Iterator<Item = u32>> {
+    let entries = std::fs::read_dir(proc_root).ok()?;
     let pids = entries
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
-    scan_pids(pids, intel_drm_basenames, proc_root)
+    Some(pids)
 }
 
 /// Look at `pids`, at most [`MAX_GPU_PROCESSES`] of those holding a DRM fd.

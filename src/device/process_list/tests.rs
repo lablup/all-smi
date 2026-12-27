@@ -593,22 +593,22 @@ fn process_setting_names_round_trip() {
 
 /// A process that does nothing, stopped when dropped.
 #[cfg(unix)]
-pub(in crate::device::process_list) struct Sleeper(std::process::Child);
+pub(in crate::device) struct Sleeper(std::process::Child);
 
 #[cfg(unix)]
 impl Sleeper {
-    pub(in crate::device::process_list) fn spawn() -> Self {
+    pub(in crate::device) fn spawn() -> Self {
         let child = crate::utils::command::new_command("sleep")
             .arg("600")
             .spawn();
         Self(child.expect("spawn sleep"))
     }
 
-    pub(in crate::device::process_list) fn pid(&self) -> u32 {
+    pub(in crate::device) fn pid(&self) -> u32 {
         self.0.id()
     }
 
-    pub(in crate::device::process_list) fn stop(&mut self) {
+    pub(in crate::device) fn stop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -621,9 +621,9 @@ impl Drop for Sleeper {
     }
 }
 
-/// The metadata lookup of the AMD plugin and the Intel reader: rows for the
-/// requested PIDs only, and a `System` that never held the others or keeps the
-/// ones that exited (issue #577).
+/// The metadata lookup of the AMD plugin: rows for the requested PIDs only, and
+/// a `System` that never held the others or keeps the ones that exited (issue
+/// #577).
 #[cfg(unix)]
 #[test]
 fn refresh_rows_for_pids_reads_and_keeps_only_those_processes() {
@@ -645,6 +645,39 @@ fn refresh_rows_for_pids_reads_and_keeps_only_those_processes() {
     assert_eq!(rows[0].pid, second.pid());
     let held: Vec<u32> = system.processes().keys().map(|pid| pid.as_u32()).collect();
     assert_eq!(held, [second.pid()], "an exited process must not stay");
+}
+
+/// The Intel reader's lookup works on the shared table, which a whole-system
+/// pass may keep filled. It drops its own earlier processes once they exited
+/// and leaves all others alone, so its cost does not follow the size of the
+/// table (issue #577).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lookup_in_the_shared_table_leaves_unrelated_processes_alone() {
+    let mut system = System::new().expect("system information");
+    let (mut unrelated, mut earlier) = (Sleeper::spawn(), Sleeper::spawn());
+    let (idle, current) = (Sleeper::spawn(), Sleeper::spawn());
+    let filled = [&unrelated, &earlier, &idle, &current].map(|p| Pid::from_u32(p.pid()));
+    let kind = process_row_refresh_kind();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&filled), true, kind);
+
+    let mut seen = HashSet::new();
+    let on_gpu = HashSet::from([earlier.pid(), idle.pid()]);
+    let rows = refresh_rows_in_shared_table(&mut system, &on_gpu, &mut seen);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.uses_gpu));
+
+    unrelated.stop();
+    earlier.stop();
+    let on_gpu = HashSet::from([current.pid()]);
+    let rows = refresh_rows_in_shared_table(&mut system, &on_gpu, &mut seen);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pid, current.pid());
+    let held = |pid| system.process(Pid::from_u32(pid)).is_some();
+    assert!(!held(earlier.pid()), "an exited GPU process must not stay");
+    assert!(held(unrelated.pid()), "a process nobody asked for was read");
+    // The one that left the GPU alive is looked at until it exits.
+    assert_eq!(seen, HashSet::from([idle.pid(), current.pid()]));
 }
 
 /// Time to look up the metadata of 5 GPU processes, by reading every process

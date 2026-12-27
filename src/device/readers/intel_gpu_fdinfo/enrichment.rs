@@ -26,6 +26,7 @@
 //! a consistent `ProcessInfo` shape.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use super::GpuProcessUsage;
 use crate::device::types::ProcessInfo;
@@ -41,21 +42,31 @@ use crate::device::types::ProcessInfo;
 /// `ProcessInfo.device_uuid` against `GpuInfo.uuid` see consistent
 /// identifiers.
 ///
-/// Only the GPU PIDs are refreshed and turned into rows (issue #504):
-/// the rest of the process table is never read.
+/// Only the GPU PIDs are refreshed and turned into rows (issue #504). Of the
+/// rest of the shared process table, only earlier GPU processes are looked at,
+/// to drop the ones that exited.
 pub fn intel_process_infos_from_usages(
     usages: Vec<GpuProcessUsage>,
     card_uuids: &HashMap<usize, String>,
 ) -> Vec<ProcessInfo> {
-    use crate::device::process_list::refresh_rows_for_pids;
+    use crate::device::process_list::refresh_rows_in_shared_table;
     use crate::utils::with_global_system;
 
-    if usages.is_empty() {
+    /// The GPU processes this function has put into the shared table, which
+    /// lives as long as this set.
+    static SEEN: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Mutex::default);
+
+    // Whatever a panic left behind is still a set of PIDs to look at.
+    let lock_seen = || SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    // An idle GPU costs nothing once its last process is gone from the table.
+    if usages.is_empty() && lock_seen().is_empty() {
         return Vec::new();
     }
 
     let gpu_pids: HashSet<u32> = usages.iter().map(|u| u.pid).collect();
-    let system_processes = with_global_system(|system| refresh_rows_for_pids(system, &gpu_pids));
+    let system_processes = with_global_system(|system| {
+        refresh_rows_in_shared_table(system, &gpu_pids, &mut lock_seen())
+    });
     let process_map: HashMap<u32, &ProcessInfo> =
         system_processes.iter().map(|p| (p.pid, p)).collect();
 

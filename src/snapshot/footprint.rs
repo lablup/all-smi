@@ -49,8 +49,12 @@ fn section<T>(section: &Option<Vec<T>>, heap_of: impl Fn(&T) -> usize) -> usize 
 }
 
 fn detail(map: &HashMap<String, String>) -> usize {
-    // One control byte per bucket, and at most 7 of 8 buckets in use.
-    let buckets = map.capacity() * 8 / 7;
+    // One control byte per bucket. Their number is a power of two, and at
+    // most 7 of 8 are in use (3 of 4 in the smallest table).
+    let buckets = match map.capacity() {
+        0 => 0,
+        capacity => (capacity * 8 / 7).next_power_of_two(),
+    };
     let entries: usize = map.iter().map(|(k, v)| text(&[k, v])).sum();
     allocation(buckets * (size_of::<(String, String)>() + 1)) + entries
 }

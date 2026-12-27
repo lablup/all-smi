@@ -537,10 +537,54 @@ fn a_cached_scan_forgets_processes_that_left_the_gpu() {
     fs::remove_file(dir.path().join("30/fdinfo/0")).unwrap();
     let (records, _) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(1));
     assert!(records.is_empty());
-    assert_eq!(cache.pids, HashSet::from([30]), "it still holds a DRM fd");
+    assert_eq!(
+        cache.pids,
+        HashSet::from([20, 30]),
+        "the exited one is gone"
+    );
 
     let (_, links) = cached_scan(dir.path(), &mut cache, start + Duration::from_secs(2));
-    assert_eq!(links, 10);
+    assert_eq!(links, 9 + 10, "nor is it looked at again");
+
+    // The next full walk keeps only the one that holds a DRM fd.
+    cached_scan(dir.path(), &mut cache, start + DRM_PID_RESCAN_INTERVAL);
+    assert_eq!(cache.pids, HashSet::from([30]));
+}
+
+/// A known process that opens the GPU again, say for its next job, does not
+/// wait for the next full walk.
+#[test]
+fn a_known_process_that_reopens_the_gpu_is_seen_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    make_busy_proc(dir.path(), 10);
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    let mut pids_at = |secs| {
+        let now = start + Duration::from_secs(secs);
+        scanned_pids(&cached_scan(dir.path(), &mut cache, now).0)
+    };
+    assert_eq!(pids_at(0), [10]);
+    fs::remove_file(dir.path().join("10/fd/0")).unwrap();
+    assert!(pids_at(1).is_empty());
+    make_proc_fd(dir.path(), 10, 50, "renderD128", XE_CLIENT);
+    assert_eq!(pids_at(2), [10]);
+}
+
+/// A full walk that cannot list `/proc`, for example because the process is
+/// out of file descriptors, is made again on the next tick and not after the
+/// interval.
+#[test]
+fn a_full_walk_that_failed_is_repeated_on_the_next_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let mut cache = DrmPidCache::default();
+    let start = Instant::now();
+    assert!(cached_scan(&root, &mut cache, start).0.is_empty());
+
+    make_busy_proc(&root, 10);
+    let next = start + Duration::from_secs(1);
+    let (records, links) = cached_scan(&root, &mut cache, next);
+    assert_eq!((scanned_pids(&records), links), (vec![10], 100));
 }
 
 #[test]
@@ -552,4 +596,29 @@ fn a_cached_scan_without_gpu_processes_still_waits_for_the_interval() {
     assert_eq!(cached_scan(dir.path(), &mut cache, start).1, 90);
     let next = start + Duration::from_secs(1);
     assert_eq!(cached_scan(dir.path(), &mut cache, next).1, 0);
+}
+
+// ----- the metadata lookup (issue #577) -----
+
+/// The last GPU process leaves the shared process table once it exited, also
+/// when no other one follows.
+#[test]
+fn an_exited_gpu_process_is_dropped_when_the_gpu_becomes_idle() {
+    use crate::device::process_list::tests::Sleeper;
+    use crate::utils::with_global_system;
+
+    let mut child = Sleeper::spawn();
+    let pid = child.pid();
+    let usage = GpuProcessUsage {
+        pid,
+        card_index: 0,
+        used_memory_bytes: 1,
+    };
+    let rows = intel_process_infos_from_usages(vec![usage], &HashMap::new());
+    assert!(rows[0].command.contains("sleep"), "{}", rows[0].command);
+
+    child.stop();
+    assert!(intel_process_infos_from_usages(Vec::new(), &HashMap::new()).is_empty());
+    let held = with_global_system(|system| system.process(sysinfo::Pid::from_u32(pid)).is_some());
+    assert!(!held);
 }

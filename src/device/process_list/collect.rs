@@ -101,11 +101,41 @@ pub fn collect_process_rows_scoped<R: AsRef<dyn GpuReader>>(
 ///
 /// For a reader that needs the name, user, CPU and memory of its accelerator
 /// processes: the cost follows their number and not that of all processes.
-/// Processes in `system` that have exited are dropped, so a caller that only
-/// ever asks for some PIDs does not collect the dead ones. PIDs that do not
-/// exist have no row.
+/// PIDs that do not exist have no row.
+///
+/// `system` must be a table that nothing else fills. Every other process in it
+/// is looked at to drop the ones that exited, so a caller that only ever asks
+/// for some PIDs does not collect the dead ones. In a table that a whole-system
+/// pass keeps filled, that would read every process on the host each time.
 pub fn refresh_rows_for_pids(system: &mut System, pids: &HashSet<u32>) -> Vec<ProcessInfo> {
-    drop_exited_processes(system, pids);
+    let others: Vec<Pid> = system
+        .processes()
+        .keys()
+        .filter(|pid| !pids.contains(&pid.as_u32()))
+        .copied()
+        .collect();
+    drop_exited_processes(system, &others);
+    refresh_pids(system, pids, process_row_refresh_kind())
+}
+
+/// [`refresh_rows_for_pids`] for a `system` that others may fill as well.
+///
+/// `seen` holds the PIDs of earlier calls. Besides `pids`, only those are
+/// looked at to drop the ones that exited, and all other processes in `system`
+/// stay as they are.
+#[cfg(target_os = "linux")]
+pub(crate) fn refresh_rows_in_shared_table(
+    system: &mut System,
+    pids: &HashSet<u32>,
+    seen: &mut HashSet<u32>,
+) -> Vec<ProcessInfo> {
+    let earlier: Vec<Pid> = seen
+        .difference(pids)
+        .map(|pid| Pid::from_u32(*pid))
+        .collect();
+    drop_exited_processes(system, &earlier);
+    seen.retain(|pid| system.process(Pid::from_u32(*pid)).is_some());
+    seen.extend(pids);
     refresh_pids(system, pids, process_row_refresh_kind())
 }
 
@@ -120,21 +150,15 @@ pub(super) fn refresh_pids(
     rows_for_pids(system, pids)
 }
 
-/// Drop processes that exited since they last used a GPU.
+/// Drop those of `pids` that exited since they last used a GPU.
 ///
 /// A refresh limited to some PIDs only removes dead entries among those PIDs,
-/// so without this every GPU process that ever ran would stay in the shared
-/// table (on Windows together with an open process handle).
-fn drop_exited_processes(system: &mut System, gpu_pids: &HashSet<u32>) {
-    let others: Vec<Pid> = system
-        .processes()
-        .keys()
-        .filter(|pid| !gpu_pids.contains(&pid.as_u32()))
-        .copied()
-        .collect();
-    if !others.is_empty() {
+/// so without this every GPU process that ever ran would stay in the table (on
+/// Windows together with an open process handle).
+fn drop_exited_processes(system: &mut System, pids: &[Pid]) {
+    if !pids.is_empty() {
         system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&others),
+            ProcessesToUpdate::Some(pids),
             true,
             ProcessRefreshKind::nothing().without_tasks(),
         );
