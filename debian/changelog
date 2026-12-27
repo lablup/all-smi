@@ -1,3 +1,13 @@
+all-smi (0.31.3-0) jammy; urgency=medium
+
+  * Added the Home and End keys to the TUI (#559).
+  * Fixed the process list scrolling past the last visible row while a filter is on (#559).
+  * Corrected the energy counter name in the CLI help (#559).
+  * Documented all commands and options in the man page (#559).
+  * Signed the source package with debsign for Ubuntu 26.04 runners (#558).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Sun, 27 Dec 2026 21:00:00 +0900
+
 all-smi (0.31.2-0) jammy; urgency=medium
 
   * Kept saving energy totals after the WAL file could not be opened (#555, #557).

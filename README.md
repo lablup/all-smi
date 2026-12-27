@@ -114,6 +114,7 @@ Configuration is optional. To keep an exporter running across reboots, follow th
 
 ## Recent Updates
 
+- **v0.31.3 (2026/12/27):** Added the Home and End keys to the TUI, stopped the process list from scrolling past the last row while a filter is on, and corrected the metrics reference and man page.
 - **v0.31.2 (2026/12/24):** Kept saving energy totals after the WAL file was briefly unavailable, let the API server exit while an `/events` client is connected, and updated all dependencies, including security fixes in `russh`.
 - **v0.31.1 (2026/12/24):** Updated `serde_json` for three security advisories and replaced yanked dependencies.
 - **v0.31.0 (2026/12/24):** Fixed Apple Silicon CPU power reading 0 W without sudo, stopped reporting Ryzen APU package power as GPU power on Windows, and omitted power values that cannot be read instead of showing 0 W.

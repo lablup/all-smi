@@ -2,6 +2,19 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
+## v0.31.3 (2026/12/27)
+
+- Added the Home and End keys to the GPU list, the process list, and the Users tab. The TUI help listed them, but nothing handled them (#559).
+- Fixed Down and Page Down moving past the last visible process while the GPU process filter or a filter query hides rows, which could leave the list blank (#559).
+- Corrected the energy counter name in the CLI help to `all_smi_energy_consumed_joules_total` (#559).
+- Added the `snapshot`, `record`, and `doctor` commands, the SSH, replay, alert, and config options, and the current key bindings to the man page (#559).
+- Corrected `API.md`: device labels are `gpu`, `instance`, `gpu_uuid`, and `gpu_index`, series that all-smi does not export are gone, and the AWS Neuron, process, and missing CPU and chassis series are listed (#559).
+- Updated the developer, testing, architecture, and PPA guides to match the current code (#559).
+- Fixed source package signing for the Launchpad PPA on Ubuntu 26.04 runners (#558).
+- Moved the container tests to Rust 1.97, the minimum version all-smi builds with (#558).
+
+[Full changelog](https://github.com/lablup/all-smi/compare/v0.31.2...v0.31.3)
+
 ## v0.31.2 (2026/12/24)
 
 - Fixed energy totals no longer being saved for the rest of the process when the WAL file could not be opened once, which happened on Windows while another process briefly held it. all-smi now waits up to a second on Windows, keeps the energy pending, and tries again on every flush and at shutdown (#555).
