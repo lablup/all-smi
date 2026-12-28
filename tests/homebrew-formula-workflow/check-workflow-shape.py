@@ -73,20 +73,41 @@ def check(workflow: dict, raw: str) -> list[tuple[bool, str, str]]:
         )
     )
 
-    # The tap token must reach exactly one step, through that step's `env:`,
-    # and it must be read there and nowhere else. One `secrets.` reference in
-    # the whole file is that shape; a second one is a second exposure.
-    references = raw.count(f"secrets.{TAP_SECRET}")
+    # Only the scoped token action may read the App credentials.
+    issuers = [step for _, step in steps_of(workflow) if step.get("id") == "tap-token"]
+    credentials = {
+        "client-id": "${{ secrets.HOMEBREW_APP_CLIENT_ID }}",
+        "private-key": "${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}",
+    }
+    results.append(
+        (
+            len(issuers) == 1
+            and issuers[0].get("uses", "").startswith("actions/create-github-app-token@")
+            and issuers[0].get("with") == {
+                **credentials,
+                "owner": "lablup",
+                "repositories": "homebrew-tap",
+                "permission-contents": "write",
+            }
+            and raw.count("secrets.HOMEBREW_APP_") == 2
+            and f"secrets.{TAP_SECRET}" not in raw
+            and workflow["jobs"]["update-homebrew"].get("environment") == "packaging",
+            "only the Homebrew App can issue a tap-scoped write token",
+            "check App inputs, environment and secret references",
+        )
+    )
+    output = "${{ steps.tap-token.outputs.token }}"
     carriers = [
-        f"{job}/{step.get('name')}"
-        for job, step in steps_of(workflow)
+        (step.get("name"), step["env"][TAP_SECRET])
+        for _, step in steps_of(workflow)
         if TAP_SECRET in (step.get("env") or {})
     ]
     results.append(
         (
-            references == 1 and len(carriers) == 1,
-            f"{TAP_SECRET} is read once, into one step's env:",
-            f"{references} secrets.{TAP_SECRET} references, carried by: {carriers}",
+            raw.count("steps.tap-token.outputs.token") == 1
+            and carriers == [("Commit and push changes to tap", output)],
+            "only the push step consumes the installation token",
+            f"unexpected token carriers: {carriers}",
         )
     )
 
