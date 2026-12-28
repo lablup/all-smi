@@ -96,17 +96,18 @@ This overwrites `debian/changelog`. Without a tag, the script processes the late
 
 ## Rust Toolchain
 
-The build uses the versioned `rustc-X.Y` and `cargo-X.Y` packages that match the minimum Rust version in `Cargo.toml`. The Ubuntu archives do not carry a new enough version for the supported distributions, so the packages come from the `~lablup/+archive/ubuntu/rustc-release` PPA, which the target PPA must list as a dependency. See "Rust Version Requirements" in [README.packaging](README.packaging) for the current version and the state of each distribution.
+The build uses the versioned `rustc-X.Y` and `cargo-X.Y` packages named in `debian/control`. They must be at least the minimum Rust version in `Cargo.toml`, and may be newer. The Ubuntu archives do not carry a new enough version for the supported distributions, so the packages come from the `~lablup/+archive/ubuntu/rustc-release` PPA, which the target PPA must list as a dependency. See "Rust Version Requirements" in [README.packaging](README.packaging) for the current version and the state of each distribution.
 
 `debian/rules` prefers the versioned toolchain, falls back to the unversioned `rustc` and `cargo`, and stops the build if the selected version is too old.
 
 ### Raising the Rust Version
 
 1. Confirm that the new `rustc-X.Y` and `cargo-X.Y` packages are published in the `rustc-release` PPA for every target distribution and architecture
-2. Update `rust-version` in both `Cargo.toml` files
-3. Update `Build-Depends` in `debian/control` and `debian/control.source`, and the version checks in `debian/rules` and `debian/rules.source` (CI requires each pair to stay byte-identical)
-4. Update `vendor_rust` and `toolchain_source` in `.github/workflows/launchpad_ppa.yml`
-5. Update the `rust:X.Y` container images in `Makefile` and `tests/*.sh`, and the versions in `DEVELOPERS.md` and `debian/README.packaging`
+2. Update `Build-Depends` in `debian/control` and `debian/control.source`, and the version checks in `debian/rules` and `debian/rules.source` (CI requires each pair to stay byte-identical)
+3. Update `vendor_rust` and `toolchain_source` in `.github/workflows/launchpad_ppa.yml`
+4. Update the versions in `debian/README.packaging`
+
+To raise the minimum Rust version for building from source as well, also update `rust-version` in both `Cargo.toml` files, the `rust:X.Y` container images in `Makefile` and `tests/*.sh`, and `DEVELOPERS.md`.
 
 ### Why Not rustup?
 
