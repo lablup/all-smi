@@ -69,6 +69,17 @@ __pycache__/
 /.claude/
 /worktrees/
 
+# Agent instructions and working notes kept on each developer's machine
+/CLAUDE.md
+/GEMINI.md
+/docs/CONTAINER_PID_MAPPING.md
+/docs/DEBUG_PID_MAPPING.md
+/docs/SECURE_CONTAINER_MONITORING.md
+/fix-prometheus-info-metric-issue.md
+/sample_metric_furiosa.md
+/tests/.gitignore
+/tests/README.md
+
 # Written by start-mock-cluster.sh
 /mock-cluster.pids
 
@@ -80,7 +91,21 @@ __pycache__/
 !/TECHNICAL_REPORTS/[1-3][0-9][0-9]-*
 !/TECHNICAL_REPORTS/4[0-2][0-9]-*
 !/TECHNICAL_REPORTS/43[0-2]-*
+# Local reports whose numbers fall inside the patterns above
+/TECHNICAL_REPORTS/275-multirow-braille-sparkline-max-pooling-*
+/TECHNICAL_REPORTS/276-soft-auto-range-trend-cues-*
+/TECHNICAL_REPORTS/277-btop-multirow-activity-panel-graphs-*
+/TECHNICAL_REPORTS/279-height-gradient-multirow-graphs-*
+/TECHNICAL_REPORTS/281-remove-cpu-panel-left-margin-*
+/TECHNICAL_REPORTS/302-remove-obsolete-sudo-help-*
+/TECHNICAL_REPORTS/303-local-cpu-sort-shortcut-*
+/TECHNICAL_REPORTS/312-intel-mac-support-*
+/TECHNICAL_REPORTS/313-homebrew-intel-artifact-*
+/TECHNICAL_REPORTS/348-windows-gpu-dxgi-pdh-*
 /TECHNICAL_REPORTS/360-promote-gpu-fan-speed-field-*
+/TECHNICAL_REPORTS/383-refresh-service-help-backend-*
+/TECHNICAL_REPORTS/391-rust-dependency-refresh-*
+/TECHNICAL_REPORTS/409-dirs-zstd-major-bumps-*
 
 # Project maintenance (custom)
 tmp.pb
