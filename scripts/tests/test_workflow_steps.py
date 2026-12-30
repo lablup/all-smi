@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import yaml
 from workflow_yaml import ACTIONS, WORKFLOWS, Sandbox, step_body
 
 PROTOC = step_body(ACTIONS / "setup-protoc" / "action.yml", "Install protoc (if cache miss)")
@@ -105,6 +106,31 @@ def test_rcodesign_with_the_expected_checksum_is_installed(sandbox: Sandbox) -> 
 
 
 # --- key material
+
+
+def test_cleanup_runs_even_when_signing_setup_fails(sandbox: Sandbox) -> None:
+    steps = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]["sign-macos"]["steps"]
+    names = [step["name"] for step in steps]
+    index = names.index("Clean up macOS signing files")
+    assert names.index("Sign macOS binary") < index < names.index("Notarize macOS binary")
+    cleanup = steps[index]
+    assert cleanup["if"] == "always()"
+
+    # Setup can fail before exporting PEM_FILE or entering the signing step.
+    files = [sandbox.temp / name for name in ("original.p12", "signing.pem")]
+    for path in files:
+        path.touch()
+    for _ in range(2):
+        result = sandbox.run(cleanup["run"])
+        assert result.returncode == 0, result.stderr
+        assert not any(path.exists() for path in files)
+
+
+def test_promotion_requires_successful_attestation() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+    promote = jobs["promote-release"]
+    assert "attest" in promote["needs"]
+    assert "&& needs.attest.result == 'success' &&" in " ".join(promote["if"].split())
 
 
 def test_certificate_password_is_not_an_argument() -> None:
