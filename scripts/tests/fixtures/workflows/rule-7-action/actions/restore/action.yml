@@ -1,0 +1,9 @@
+name: Restore
+description: Restores a cache inside a composite action
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: target
+        key: target

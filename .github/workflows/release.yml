@@ -1,7 +1,7 @@
 name: Release
 
 # SECURITY: this repository is public and this workflow schedules jobs on
-# a self-hosted runner (the Windows box that builds x86_64 and signs ARM64).
+# a self-hosted runner (the Windows box that builds x86_64 and signs both).
 # Both triggers below are maintainer-only: `release: published` requires push
 # access to publish a release, and `workflow_dispatch` requires write access.
 # Neither can be fired by a pull request, so a fork PR can never run code on a
@@ -20,7 +20,7 @@ on:
         type: choice
         options: ['true','false']
       release_tag:
-        description: 'Tag to build from AND upload artifacts to (e.g. v1.2.3). Empty = build the dispatched ref.'
+        description: 'Tag to build from AND upload artifacts to (e.g. v1.2.3). Empty = dry run: build and sign the dispatched ref, publish nothing.'
         required: false
       targets:
         description: 'Platform families to build (comma-separated: windows, linux, macos, or all). Empty = all.'
@@ -28,20 +28,40 @@ on:
         default: ''
         type: string
 
+# Building, signing and publishing are separate trust domains, one per job:
+#
+#   build         compiles third-party code, so it holds no secret and no
+#                 write scope
+#   sign-*        hold the signing credentials; they run nothing from the tag
+#                 being released and compile nothing
+#   publish       holds the write token; it only uploads finished archives
+#
+# Code that runs in one step of a job can influence every later step of that
+# job (PATH, the workspace, background processes), which is why the boundary is
+# the job and not the step. The self-hosted Windows runner both builds x86_64
+# and signs, so there the separation is only as strong as the runner's own
+# isolation between jobs (#574). scripts/check-workflow-hardening.py enforces the
+# split in CI. A job that needs more than read access asks for it itself.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Resolve which platforms to build into a matrix. A real release always
   # builds every target; the `targets` input only filters manual dispatch
   # runs (empty => all). The build job's matrix is generated from this so
   # there is a single source of truth for the platform list.
+  #
+  # It also resolves the release tag, once, for every later job. An empty
+  # `release_tag` on a dispatch yields an empty tag: a dry run that builds and
+  # signs everything and skips publish, attest and promote-release.
   setup:
-    name: Resolve build matrix
+    name: Resolve build matrix and tag
     runs-on: ubuntu-latest
     outputs:
       includes: ${{ steps.resolve.outputs.includes }}
       all_assets: ${{ steps.resolve.outputs.all_assets }}
+      tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
       - name: Resolve target platforms
         id: resolve
@@ -107,11 +127,70 @@ jobs:
           all_assets="$(printf '%s' "$ALL" | jq -c '[ .[] | .asset_name + .archive_ext ]')"
           echo "all_assets=$all_assets" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout workflow actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          path: .workflow-actions
+          persist-credentials: false
+
+      - name: Resolve release tag
+        id: tag
+        uses: ./.workflow-actions/.github/actions/resolve-release-tag
+        with:
+          tag: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
+          github-token: ${{ github.token }}
+
+      # Found out here rather than after an hour of building and notarizing.
+      - name: Require a published release for the tag
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" --json tagName -q .tagName; then
+            echo "::error::$TAG has no published release to upload to; create it first"
+            exit 1
+          fi
+
+      # Fully qualified, so a branch with the same name as the tag cannot be
+      # built in its place.
+      - name: Resolve source ref
+        id: ref
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      # debian_build.yml runs after this workflow and reads the tag from here.
+      # A `workflow_run` event does not carry it, and "the newest release" is
+      # not necessarily the one this run built. Empty for a dry run.
+      - name: Record the release tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir -p release-tag
+          printf '%s\n' "$TAG" > release-tag/tag
+
+      - name: Upload the release tag
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tag
+          path: release-tag/tag
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Build ${{ matrix.target }}
     needs: setup
     runs-on: ${{ matrix.os }}
-    environment: packaging
 
     strategy:
       fail-fast: false
@@ -119,8 +198,6 @@ jobs:
         include: ${{ fromJSON(needs.setup.outputs.includes) }}
 
     env:
-      BIN_NAME: all-smi
-      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
       # Must match the release asset filename version in protoc releases (e.g. "30.2" or "32.0-rc-2")
       PROTOC_VERSION: "31.1"
 
@@ -133,13 +210,16 @@ jobs:
       # recover, dispatch this workflow from a branch carrying the fixed
       # release.yml and pass the old tag as release_tag: the fixed workflow runs,
       # but the old tag's source is what gets built and uploaded.
-      #   - release event      -> the published release's tag
-      #   - workflow_dispatch  -> the release_tag input, when provided
-      #   - otherwise          -> the exact commit that triggered the run
+      # The setup job resolves which source that is: the release's tag, the
+      # release_tag input, or the commit that triggered a dry run.
+      #
+      # `persist-credentials: false` because everything below runs third-party
+      # build scripts, and by default the job token stays in .git/config.
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.sha }}
+          ref: ${{ needs.setup.outputs.ref }}
+          persist-credentials: false
 
       # 1.2) The composite actions this workflow calls.
       #
@@ -161,6 +241,7 @@ jobs:
           sparse-checkout: .github/actions
           sparse-checkout-cone-mode: false
           path: .workflow-actions
+          persist-credentials: false
 
       # 1.5) Pin Cargo/rustup to persistent paths on the Windows self-hosted
       # runner so registry/git/target survive workspace cleanup between jobs.
@@ -174,21 +255,10 @@ jobs:
           echo "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
           echo "RUSTUP_HOME=C:\.rustup" >> $env:GITHUB_ENV
 
-      # 2) Cache Cargo build artifacts
-      # Skipped on the self-hosted Windows box, which has a persistent
-      # CARGO_HOME and RUSTUP_HOME (configured above), so the Actions cache
-      # would only mirror state already on disk.
-      - name: Cache cargo
-        if: matrix.target != 'x86_64-pc-windows-msvc'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ matrix.target }}-
+      # 2) No Actions cache here, neither for cargo nor for protoc. Any run on
+      # `main` can write the entries a release would restore, so a release
+      # could link objects it did not compile. Releases are infrequent enough
+      # to pay for a full build.
 
       # 3) Install Rust toolchain
       - name: Install Rust toolchain
@@ -198,7 +268,17 @@ jobs:
 
       # 4) Add target architecture
       - name: Add target architecture
-        run: rustup target add ${{ matrix.target }}
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
+
+      - name: Add target architecture (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$env:TARGET"
 
       # 4.5) clang for ring and aws-lc-sys on Windows on ARM64 (issue #459)
       - name: Setup clang (Windows ARM64 only)
@@ -219,20 +299,28 @@ jobs:
           sudo apt update
           sudo apt install -y libdrm-dev libdrm-amdgpu1
 
-      # 6) Setup protoc (cached) - skip on Windows as TPU support is Linux-only
+      # 6) Setup protoc - skip on Windows as TPU support is Linux-only
       - name: Setup protoc
         if: runner.os != 'Windows'
         uses: ./.workflow-actions/.github/actions/setup-protoc
         with:
           version: ${{ env.PROTOC_VERSION }}
           platform: ${{ matrix.protoc_platform }}
+          cache: 'false'
 
       # 7) Build the release binary
+      # cargo reads the target from CARGO_BUILD_TARGET, so one line serves both
+      # bash and the PowerShell default of the Windows runners.
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} --locked -p all-smi
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p all-smi
 
       - name: Build and verify AMD runtime plugin (Linux glibc only)
         if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
         run: |
           set -euo pipefail
           echo "AMD_PLUGIN_BUILT=false" >> "$GITHUB_ENV"
@@ -240,9 +328,9 @@ jobs:
             echo "::notice::The selected source tag predates the AMD companion crate; preserving the self-healing old-tag release path."
             exit 0
           fi
-          CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release --target ${{ matrix.target }} --locked -p all-smi-amd-plugin
-          BIN="target/${{ matrix.target }}/release/${{ matrix.artifact_name }}"
-          PLUGIN="target/${{ matrix.target }}/release/liball_smi_amd.so"
+          CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release --target "$TARGET" --locked -p all-smi-amd-plugin
+          BIN="target/$TARGET/release/$ARTIFACT_NAME"
+          PLUGIN="target/$TARGET/release/liball_smi_amd.so"
           test -f "$PLUGIN"
           if objdump -p "$BIN" | grep -q 'NEEDED.*libdrm'; then
             echo "::error::$BIN inherits libdrm even though AMD is runtime-loaded"
@@ -258,7 +346,112 @@ jobs:
           test "$(jq -r '.checks[] | select(.id=="amd.libamdgpu_top.abi") | .status' "$report")" = pass
           echo "AMD_PLUGIN_BUILT=true" >> "$GITHUB_ENV"
 
-      # 8) macOS code signing
+      # 8) Package and checksum the Linux binaries, which are not signed
+      - name: Package Linux binary (tar.gz)
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+          ASSET_NAME: ${{ matrix.asset_name }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="target/$TARGET/release"
+          mkdir -p package
+          cp "$BIN_DIR/$ARTIFACT_NAME" package/
+          if [ "${AMD_PLUGIN_BUILT:-false}" = true ]; then
+            cp "$BIN_DIR/liball_smi_amd.so" package/
+          fi
+          cp docs/man/all-smi.1 package/
+          # Without these, the archive records the runner's account, and
+          # unpacking it as root hands the files to whoever has that uid.
+          tar --owner=0 --group=0 --numeric-owner -C package -czf "$ASSET_NAME.tar.gz" .
+
+      - name: Generate checksum (Linux)
+        if: runner.os == 'Linux'
+        env:
+          FILE: ${{ matrix.asset_name }}${{ matrix.archive_ext }}
+        run: sha256sum "$FILE" > "$FILE.sha256"
+
+      - name: Upload the archive for publishing (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.asset_name }}
+          path: |
+            ${{ matrix.asset_name }}${{ matrix.archive_ext }}
+            ${{ matrix.asset_name }}${{ matrix.archive_ext }}.sha256
+          if-no-files-found: error
+
+      # 9) Hand the macOS and Windows binaries to the signing jobs
+      #
+      # They are packaged there, after signing, so no unsigned archive ever
+      # exists for these platforms. The signing job does not check out the
+      # tag, so the man page the macOS archive ships travels along. Kept long
+      # enough to re-run a signing job after fixing a certificate or runner.
+      - name: Stage the unsigned macOS binary
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p unsigned
+          cp "target/$TARGET/release/$ARTIFACT_NAME" docs/man/all-smi.1 unsigned/
+
+      - name: Hand off the unsigned macOS binary for signing
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.target }}
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Hand off the unsigned Windows binary for signing
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+          if-no-files-found: error
+          retention-days: 5
+
+  # ============================================================================
+  # Sign, notarize and package the macOS binary
+  # ============================================================================
+  sign-macos:
+    name: Sign aarch64-apple-darwin
+    needs: [setup, build]
+    # !cancelled() so a failed leg of another platform does not hold back this
+    # one. If the macOS leg itself failed, the artifact download below fails.
+    if: ${{ !cancelled() && needs.setup.result == 'success' && contains(needs.setup.outputs.includes, 'aarch64-apple-darwin') }}
+    runs-on: macos-15
+    environment: packaging
+
+    env:
+      ARTIFACT_NAME: all-smi
+      ASSET: all-smi-macos-aarch64.zip
+      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+
+    steps:
+      # Only the signing action, from the ref that supplied this workflow.
+      # Nothing here comes from the tag except the artifact.
+      - name: Checkout workflow actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          path: .workflow-actions
+          persist-credentials: false
+
+      - name: Download the unsigned binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-aarch64-apple-darwin
+          path: unsigned
+
+      # macOS code signing
       #
       # rcodesign, not Apple's codesign, and therefore no keychain at all.
       #
@@ -284,7 +477,6 @@ jobs:
       # began deleting installed binaries as malware. codesign had verified
       # those signatures happily, because nothing ever checked the authority.
       - name: Prepare signing certificate and tools
-        if: runner.os == 'macOS'
         uses: ./.workflow-actions/.github/actions/macos-signing-setup
         with:
           certificate: ${{ secrets.DEV_ID_CERT_P12 }}
@@ -293,24 +485,26 @@ jobs:
           # certificate fails the job rather than degrading quietly.
           required: "true"
 
-      # Sign into `package/` rather than in place. `target/` is restored from
-      # actions/cache across runs, so signing the build output there would put
-      # a signed binary into the cache; every later step reads the staged copy
-      # instead, and the packaging step below zips this same directory.
+      # Sign into `package/` rather than in place, so a signed and an unsigned
+      # copy are never confused: every later step reads the staged copy, and
+      # the packaging step below zips this same directory.
       - name: Sign macOS binary
-        if: runner.os == 'macOS'
         run: |
+          # This step is the only one that needs the extracted private key, so
+          # the key does not outlive it, whether signing succeeds or not.
+          trap 'rm -f "$PEM_FILE"' EXIT
           set -euo pipefail
 
-          BIN="target/${{ matrix.target }}/release/${{ matrix.artifact_name }}"
+          BIN="unsigned/$ARTIFACT_NAME"
           if [ ! -f "$BIN" ]; then
             echo "::error::binary to sign not found: $BIN"
             exit 1
           fi
 
           mkdir -p package
-          STAGED="package/${{ matrix.artifact_name }}"
+          STAGED="package/$ARTIFACT_NAME"
           cp "$BIN" "$STAGED"
+          # Workflow artifacts do not keep the executable bit.
           chmod +x "$STAGED"
 
           # A composite action cannot enforce `required` on its inputs at
@@ -359,14 +553,18 @@ jobs:
           fi
           echo "Signed as $BUNDLE_ID with a Developer ID Application authority and the hardened runtime"
 
-      # 8.5) macOS notarization via App Store Connect API key
+      # Setup can fail before exporting PEM_FILE or installing the signing trap.
+      - name: Clean up macOS signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/original.p12" "$RUNNER_TEMP/signing.pem"
+
+      # macOS notarization via App Store Connect API key
       # We submit a temporary zip wrapping the already-codesigned binary
       # (notarytool only accepts .zip/.dmg/.pkg). Stapling is intentionally
       # skipped: `xcrun stapler` only operates on .app/.dmg/.pkg containers,
       # not on bare Mach-O executables. Gatekeeper verifies the notarization
       # ticket online at first launch instead.
       - name: Notarize macOS binary
-        if: runner.os == 'macOS'
         env:
           AC_API_KEY_ID: ${{ secrets.AC_API_KEY_ID }}
           AC_API_ISSUER_ID: ${{ secrets.AC_API_ISSUER_ID }}
@@ -374,10 +572,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          # The staged copy the signing step produced. Notarizing the build
-          # output in target/ would submit an unsigned binary, which
-          # notarytool rejects.
-          BIN="package/${{ matrix.artifact_name }}"
+          # The staged copy the signing step produced. The one in unsigned/
+          # would be rejected by notarytool.
+          BIN="package/$ARTIFACT_NAME"
           NOTARIZE_ZIP="${RUNNER_TEMP}/notarize.zip"
           KEY_FILE="${RUNNER_TEMP}/AuthKey.p8"
 
@@ -444,31 +641,15 @@ jobs:
             echo "::warning::spctl assessment did not pass yet; ticket may still be propagating"
           fi
 
-      # 9) Package binaries
-      - name: Package Linux binary (tar.gz)
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          BIN_DIR=target/${{ matrix.target }}/release
-          mkdir -p package
-          cp "$BIN_DIR/${{ matrix.artifact_name }}" package/
-          if [ "${AMD_PLUGIN_BUILT:-false}" = true ]; then
-            cp "$BIN_DIR/liball_smi_amd.so" package/
-          fi
-          cp docs/man/all-smi.1 package/
-          tar -C package -czf ${{ matrix.asset_name }}.tar.gz .
-
       # `package/` already holds the signed binary, staged and sealed by the
-      # signing step above. Copying it again from target/ here would replace it
-      # with the unsigned build output and ship an unsigned, notarization-less
+      # signing step above. Copying it again from unsigned/ here would replace
+      # it with the unsigned build output and ship an unsigned, notarization-less
       # artifact whose zip still looked correct.
       - name: Package macOS binary (zip)
-        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
 
-          ASSET="${{ matrix.asset_name }}.zip"
-          STAGED="package/${{ matrix.artifact_name }}"
+          STAGED="package/$ARTIFACT_NAME"
 
           if [ ! -f "$STAGED" ]; then
             echo "::error::signed binary not found at $STAGED; the signing step must run before packaging"
@@ -492,106 +673,69 @@ jobs:
             exit 1
           fi
 
-          cp docs/man/all-smi.1 package/
+          cp unsigned/all-smi.1 package/
           # ditto preserves the exec bit and the embedded signature.
           ditto -c -k --sequesterRsrc package "$ASSET"
 
-      # Sign the Windows binary before packaging so the .zip artifact contains
-      # the signed .exe. Signing runs on the self-hosted runner whose private
-      # key lives in Google Cloud KMS (Sectigo EV cert). This is a PUBLIC repo,
-      # so the certificate paths and the KMS key identifier are NOT committed:
-      # scripts/sign-windows.ps1 reads them from the env vars below, which are
-      # injected from repository secrets (GitHub masks secret values in logs).
-      #
-      # Only the x86_64 build runs on that signing box. The aarch64 build
-      # (issue #459) runs on a GitHub-hosted `windows-11-arm` runner, which
-      # has no access to the KMS-backed key, so it hands its unsigned binary
-      # to the sign-windows-arm64 job below instead of packaging it here.
-      - name: Sign Windows binary with signtool
-        if: runner.os == 'Windows' && matrix.target == 'x86_64-pc-windows-msvc'
-        shell: pwsh
-        env:
-          # Required (configure as repository secrets):
-          WINDOWS_SIGN_CERT_PATH: ${{ secrets.WINDOWS_SIGN_CERT_PATH }}
-          WINDOWS_SIGN_CA_CERT_PATH: ${{ secrets.WINDOWS_SIGN_CA_CERT_PATH }}
-          WINDOWS_SIGN_KEY_CONTAINER: ${{ secrets.WINDOWS_SIGN_KEY_CONTAINER }}
-          # Optional overrides (unset -> non-sensitive script defaults are used):
-          WINDOWS_SIGNTOOL_PATH: ${{ secrets.WINDOWS_SIGNTOOL_PATH }}
-          WINDOWS_SIGN_CSP: ${{ secrets.WINDOWS_SIGN_CSP }}
-          WINDOWS_SIGN_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
-        run: |
-          ./scripts/sign-windows.ps1 "target/${{ matrix.target }}/release/${{ matrix.artifact_name }}"
+      - name: Generate checksum
+        run: shasum -a 256 "$ASSET" > "$ASSET.sha256"
 
-      # Authenticode signing hashes the PE file and never runs it, so the x64
-      # signtool on the signing box can sign this ARM64 binary. Packaging,
-      # checksum and release upload happen there, after signing, so no
-      # unsigned ARM64 archive is ever uploaded to a release.
-      - name: Hand off unsigned Windows ARM64 binary for signing
-        if: matrix.target == 'aarch64-pc-windows-msvc'
-        uses: actions/upload-artifact@v7
+      - name: Upload the archive for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+          name: dist-all-smi-macos-aarch64
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
           if-no-files-found: error
-          retention-days: 1
-
-      - name: Package Windows binary (zip)
-        if: runner.os == 'Windows' && matrix.target != 'aarch64-pc-windows-msvc'
-        shell: pwsh
-        run: |
-          $BIN = "target/${{ matrix.target }}/release/${{ matrix.artifact_name }}"
-          $ASSET = "${{ matrix.asset_name }}.zip"
-          New-Item -ItemType Directory -Force -Path package
-          Copy-Item $BIN -Destination package/
-          Compress-Archive -Path package/* -DestinationPath $ASSET
-
-      # 10) Generate checksum
-      - name: Generate checksum (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: |
-          FILE="${{ matrix.asset_name }}${{ matrix.archive_ext }}"
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            sha256sum "$FILE" > "$FILE.sha256"
-          else
-            shasum -a 256 "$FILE" > "$FILE.sha256"
-          fi
-
-      - name: Generate checksum (Windows)
-        if: runner.os == 'Windows' && matrix.target != 'aarch64-pc-windows-msvc'
-        shell: pwsh
-        run: |
-          $FILE = "${{ matrix.asset_name }}${{ matrix.archive_ext }}"
-          $hash = (Get-FileHash -Path $FILE -Algorithm SHA256).Hash.ToLower()
-          "$hash  $FILE" | Out-File -FilePath "$FILE.sha256" -Encoding ASCII -NoNewline
-
-      # 11) Upload release artifacts and checksum
-      - name: Upload release artifacts
-        if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch') && matrix.target != 'aarch64-pc-windows-msvc'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
-          files: |
-            ${{ matrix.asset_name }}${{ matrix.archive_ext }}
-            ${{ matrix.asset_name }}${{ matrix.archive_ext }}.sha256
 
   # ============================================================================
-  # Sign, package and upload the Windows ARM64 binary on the signing box
+  # Sign and package the Windows binaries on the signing box
   # ============================================================================
-  sign-windows-arm64:
-    name: Sign aarch64-pc-windows-msvc
+  # The private key lives in Google Cloud KMS (Sectigo EV cert) and only this
+  # runner can use it. This is a PUBLIC repo, so the certificate paths and the
+  # KMS key identifier are NOT committed: scripts/sign-windows.ps1 reads them
+  # from the env vars below, which are injected from repository secrets (GitHub
+  # masks secret values in logs).
+  #
+  # Authenticode signing hashes the PE file and never runs it, so the x64
+  # signtool here signs the ARM64 binary too.
+  sign-windows:
+    name: Sign ${{ matrix.target }}
     needs: [setup, build]
     # !cancelled() so a failed leg of another platform does not hold back the
-    # ARM64 asset; each build leg uploads independently, and so does this one.
-    # If the ARM64 leg itself failed, the artifact download below fails.
-    if: ${{ !cancelled() && contains(needs.setup.outputs.includes, 'aarch64-pc-windows-msvc') }}
+    # Windows assets. If a Windows leg itself failed, the artifact download
+    # below fails for that target only.
+    if: ${{ !cancelled() && needs.setup.result == 'success' && contains(needs.setup.outputs.includes, '-pc-windows-msvc') }}
     runs-on: windows-on-macmini02-x64
     environment: packaging
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, asset_name: all-smi-windows-x86_64, machine: '0x8664' }
+          - { target: aarch64-pc-windows-msvc, asset_name: all-smi-windows-aarch64, machine: '0xAA64' }
+
     env:
-      TARGET: aarch64-pc-windows-msvc
-      ASSET: all-smi-windows-aarch64.zip
+      ASSET: ${{ matrix.asset_name }}.zip
 
     steps:
+      # This runner keeps its workspace between jobs, including the one that
+      # ran third-party build scripts, and both targets use the same file
+      # names. Start empty, so nothing left behind is run or packaged.
+      - name: Empty the shared workspace
+        shell: pwsh
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          Get-ChildItem -LiteralPath $ws -Force -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          $left = @(Get-ChildItem -LiteralPath $ws -Force -ErrorAction SilentlyContinue)
+          if ($left.Count -gt 0) {
+            $left | ForEach-Object { Write-Output "left behind: $($_.Name)" }
+            throw "could not empty $ws before signing"
+          }
+
       # Only the signing script is needed, taken from the ref that supplied
       # this workflow (as with .workflow-actions in the build job), so a tag
       # that predates this job can still be signed through a dispatch.
@@ -611,17 +755,20 @@ jobs:
           sparse-checkout: scripts/sign-windows.ps1
           sparse-checkout-cone-mode: false
           path: .signing-scripts
+          persist-credentials: false
 
       - name: Download unsigned binary
         uses: actions/download-artifact@v8
         with:
-          name: unsigned-${{ env.TARGET }}
+          name: unsigned-${{ matrix.target }}
           path: unsigned
 
-      # Refuse anything that is not an ARM64 PE, so a mixed-up artifact can
-      # never be signed and shipped under the aarch64 asset name.
+      # Refuse a PE for any other machine, so a mixed-up artifact can never be
+      # signed and shipped under the wrong asset name.
       - name: Check PE machine type
         shell: pwsh
+        env:
+          MACHINE: ${{ matrix.machine }}
         run: |
           $bin = "unsigned/all-smi.exe"
           $bytes = [IO.File]::ReadAllBytes($bin)
@@ -630,17 +777,19 @@ jobs:
             throw "$bin is not a PE file"
           }
           $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
-          if ($machine -ne 0xAA64) {
-            throw ("$bin has PE machine type 0x{0:X4}, expected 0xAA64 (ARM64)" -f $machine)
+          if ($machine -ne [Convert]::ToUInt16($env:MACHINE, 16)) {
+            throw ("$bin has PE machine type 0x{0:X4}, expected $env:MACHINE" -f $machine)
           }
-          Write-Host "PE machine type: ARM64"
+          Write-Host "PE machine type: $env:MACHINE"
 
-      - name: Sign Windows ARM64 binary with signtool
+      - name: Sign Windows binary with signtool
         shell: pwsh
         env:
+          # Required (configure as repository secrets):
           WINDOWS_SIGN_CERT_PATH: ${{ secrets.WINDOWS_SIGN_CERT_PATH }}
           WINDOWS_SIGN_CA_CERT_PATH: ${{ secrets.WINDOWS_SIGN_CA_CERT_PATH }}
           WINDOWS_SIGN_KEY_CONTAINER: ${{ secrets.WINDOWS_SIGN_KEY_CONTAINER }}
+          # Optional overrides (unset -> non-sensitive script defaults are used):
           WINDOWS_SIGNTOOL_PATH: ${{ secrets.WINDOWS_SIGNTOOL_PATH }}
           WINDOWS_SIGN_CSP: ${{ secrets.WINDOWS_SIGN_CSP }}
           WINDOWS_SIGN_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
@@ -659,7 +808,7 @@ jobs:
           }
           Write-Host "Signed by: $($sig.SignerCertificate.Subject)"
 
-      - name: Package Windows ARM64 binary (zip)
+      - name: Package Windows binary (zip)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
@@ -668,22 +817,160 @@ jobs:
           $hash = (Get-FileHash -Path $env:ASSET -Algorithm SHA256).Hash.ToLower()
           "$hash  $env:ASSET" | Out-File -FilePath "$env:ASSET.sha256" -Encoding ASCII -NoNewline
 
-      - name: Upload release artifacts
-        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v3
+      - name: Upload the archive for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
-          files: |
+          name: dist-${{ matrix.asset_name }}
+          path: |
             ${{ env.ASSET }}
             ${{ env.ASSET }}.sha256
+          if-no-files-found: error
+
+  # ============================================================================
+  # Software bill of materials
+  # ============================================================================
+  # Its own job because it compiles a third-party tool. A failure must not
+  # hold back a release: the document is not in `all_assets`, and without
+  # `continue-on-error` it would mark the whole run failed, which stops the
+  # Debian and Homebrew workflows.
+  sbom:
+    name: Generate SBOM
+    needs: setup
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    env:
+      CARGO_CYCLONEDX_VERSION: "0.5.10"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.setup.outputs.ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        # As in the build job.
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Install cargo-cyclonedx
+        run: cargo install --locked cargo-cyclonedx --version "$CARGO_CYCLONEDX_VERSION"
+
+      # One document per workspace member is written next to its Cargo.toml;
+      # the one for the all-smi package is the root's.
+      - name: Generate the CycloneDX document
+        env:
+          TAG: ${{ needs.setup.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --format json --target all --override-filename sbom
+          mkdir -p dist
+          mv sbom.json "dist/all-smi-${TAG:-$GITHUB_SHA}.cdx.json"
+          test "$(jq -r '.metadata.component.name' dist/*.cdx.json)" = all-smi
+
+      - name: Upload the SBOM for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-sbom
+          path: dist/
+          if-no-files-found: error
+
+  # ============================================================================
+  # Upload everything to the release
+  # ============================================================================
+  # The only job here that can write release assets. It checks out nothing and
+  # runs nothing but `gh`.
+  publish:
+    name: Upload release assets
+    needs: [setup, build, sign-macos, sign-windows, sbom]
+    # !cancelled() so the platforms that succeeded are uploaded even when
+    # another one failed; promote-release decides whether the set is complete.
+    # No tag means a dry run.
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.setup.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-all-smi-*
+          merge-multiple: true
+          path: dist
+
+      # Kept apart from the archives, so nothing the SBOM job uploads can take
+      # the place of one. A pattern, because it may be missing.
+      - name: Download the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-sbom
+          merge-multiple: true
+          path: sbom
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # No checkout here, so `gh` cannot infer the repository.
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.setup.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/*.tar.gz dist/*.zip)
+          if [ "${#archives[@]}" -eq 0 ]; then
+            echo "::error::no build produced an archive; nothing to upload"
+            exit 1
+          fi
+          gh release upload "$TAG" dist/* sbom/*.cdx.json --clobber
+
+  # ============================================================================
+  # Build provenance
+  # ============================================================================
+  # Records which workflow run produced each archive; users check it with
+  # `gh attestation verify`. On a recovery dispatch the attestation names the
+  # dispatched ref, because that is what supplied this workflow, while the
+  # source that was built is the tag's.
+  #
+  # A failure here fails the run, so the Debian and Homebrew workflows wait
+  # for "Re-run failed jobs": the README promises an attestation per archive.
+  attest:
+    name: Attest build provenance
+    needs: [setup, publish]
+    # An explicit result check: a signing job skipped by the `targets` filter
+    # would otherwise skip this job through the implicit success().
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-all-smi-*
+          merge-multiple: true
+          path: dist
+
+      - name: Attest the archives
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
 
   # ============================================================================
   # Microsoft Teams release notification (Power Automate Workflows webhook)
   # ============================================================================
   notify-teams:
     name: Notify Teams on release
-    needs: [build, sign-windows-arm64]
-    if: github.event_name == 'release'
+    needs: [build, sign-macos, sign-windows, publish]
+    # Explicit results, because the implicit success() also counts the SBOM job
+    # that `publish` waits for.
+    if: >-
+      !cancelled() &&
+      github.event_name == 'release' &&
+      needs.build.result == 'success' &&
+      needs.sign-macos.result == 'success' &&
+      needs.sign-windows.result == 'success' &&
+      needs.publish.result == 'success'
     runs-on: ubuntu-latest
     permissions: {}
 
@@ -734,7 +1021,9 @@ jobs:
   promote-release:
     name: Promote pre-release to release
     runs-on: ubuntu-latest
-    needs: [setup, build, sign-windows-arm64]
+    needs: [setup, build, sign-macos, sign-windows, publish, attest]
+    permissions:
+      contents: write
     # A dispatch has to be able to finish a release too, not only build one.
     # The recovery path this workflow documents (dispatch a fixed release.yml
     # at an old tag) previously stopped at "artifacts uploaded": promotion ran
@@ -742,14 +1031,17 @@ jobs:
     # forever. That also silently stalls Homebrew, which resolves the version
     # through `releases/latest` and therefore never sees a pre-release.
     #
-    # sign-windows-arm64 is skipped when a dispatch does not build the windows
-    # family. A skipped need would skip this job too, so its result is checked
-    # explicitly: skipped is fine (the asset check below still decides), a
-    # failed ARM64 signing keeps the release a pre-release.
+    # A signing job is skipped when a dispatch does not build its platform
+    # family. A skipped need would skip this job too, so the results are
+    # checked explicitly: skipped is fine (the asset check below still
+    # decides), a failed signing keeps the release a pre-release.
     if: >-
       !cancelled() &&
       needs.build.result == 'success' &&
-      (needs.sign-windows-arm64.result == 'success' || needs.sign-windows-arm64.result == 'skipped') &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') &&
+      (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') &&
+      needs.publish.result == 'success' &&
+      needs.attest.result == 'success' &&
       ((github.event_name == 'release' && github.event.release.prerelease) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''))
     steps:
@@ -764,7 +1056,7 @@ jobs:
           # while reporting success. GH_REPO is what actually fixes it; the
           # explicit emptiness check below is what stops it being silent again.
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
+          TAG: ${{ needs.setup.outputs.tag }}
           ALL_ASSETS: ${{ needs.setup.outputs.all_assets }}
         run: |
           set -euo pipefail

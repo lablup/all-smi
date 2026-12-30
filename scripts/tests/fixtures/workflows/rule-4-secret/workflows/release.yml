@@ -1,0 +1,13 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Builds
+        run: cargo build --release
+      - name: Signs in the same job, with a repository secret
+        env:
+          SIGN_KEY: ${{ secrets.SIGN_KEY }}
+        run: ./sign

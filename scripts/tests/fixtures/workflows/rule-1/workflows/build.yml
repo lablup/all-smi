@@ -1,0 +1,9 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Interpolates an input
+        run: echo "${{ github.event.inputs.name }}"

@@ -1,0 +1,78 @@
+name: "Resolve release tag"
+description: >-
+  Validate a candidate release tag and confirm that it exists as a tag, before
+  any job checks it out, packages it, or passes it to a shell.
+
+inputs:
+  tag:
+    description: "Candidate tag (e.g. v1.2.3). May be empty."
+    required: false
+    default: ""
+  fallback:
+    description: >-
+      What an empty `tag` means: `none` yields empty outputs, `latest-release`
+      uses the latest full release (drafts and prereleases excluded).
+    required: false
+    default: "none"
+  github-token:
+    description: "Token for the read-only API calls."
+    required: true
+
+outputs:
+  tag:
+    description: "The validated tag, or empty."
+    value: ${{ steps.resolve.outputs.tag }}
+  version:
+    description: "The tag without its leading `v`, or empty."
+    value: ${{ steps.resolve.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve release tag
+      id: resolve
+      shell: bash
+      env:
+        CANDIDATE: ${{ inputs.tag }}
+        FALLBACK: ${{ inputs.fallback }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        export LC_ALL=C
+
+        # `%q` keeps a rejected value on one line, so it cannot start another
+        # workflow command in the log.
+        reject() {
+          printf '::error::%s: %q\n' "$1" "$2"
+          exit 1
+        }
+
+        case "$FALLBACK" in
+          none|latest-release) ;;
+          *) reject "unknown fallback" "$FALLBACK" ;;
+        esac
+
+        tag="$CANDIDATE"
+        if [ -z "$tag" ]; then
+          if [ "$FALLBACK" = none ]; then
+            echo "No release tag given"
+            printf 'tag=\nversion=\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)"
+        fi
+
+        # A git tag may contain most shell metacharacters, so accept only what
+        # a release tag needs. The same set update_homebrew_formula.yml uses.
+        if ! [[ "$tag" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+          reject "not a release tag" "$tag"
+        fi
+
+        # A branch or a commit is not enough: only an existing tag may be
+        # built and uploaded under its name.
+        ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" -q .ref)" \
+          || reject "could not find the tag" "$tag"
+        [ "$ref" = "refs/tags/$tag" ] || reject "could not find the tag" "$tag"
+
+        echo "Release tag: $tag"
+        printf 'tag=%s\nversion=%s\n' "$tag" "${tag#v}" >> "$GITHUB_OUTPUT"

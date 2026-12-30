@@ -63,6 +63,12 @@ sudo apt install all-smi
 
 On glibc Linux, keep `liball_smi_amd.so` with the downloaded binary for AMD monitoring. The main binary can run without it. No container image is published.
 
+Release archives after v0.31.3 carry a build provenance attestation, which shows that this repository's release workflow produced them. Check a download with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify all-smi-linux-x86_64.tar.gz --repo lablup/all-smi
+```
+
 ## Quick start
 
 ### Monitor this machine

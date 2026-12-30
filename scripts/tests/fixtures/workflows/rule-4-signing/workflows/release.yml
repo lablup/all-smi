@@ -1,0 +1,10 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    environment: packaging
+    steps:
+      - name: Builds next to the signing secrets
+        run: cargo build --release

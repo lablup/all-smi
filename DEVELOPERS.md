@@ -469,6 +469,7 @@ CI (`ci.yml`) runs on every pull request to `main` and on pushes to `main` and `
 4. **Windows ARM64**: clippy, library tests, and a release build
 5. **Packaging Sync Check**: the duplicated files under `debian/` and `packaging/` match
 6. **systemd and launchd Service Smoke Tests**: install, start, and stop the service
+7. **Workflow Hardening**: `scripts/check-workflow-hardening.py` checks the structure of every workflow, and `scripts/tests/` runs the shell bodies of the release steps that validate tags and downloads. Run both locally after editing a workflow: install `scripts/requirements-ci.txt`, then run the script and `python3 -m pytest scripts/tests/test_workflow_*.py scripts/tests/test_resolve_release_tag.py`
 
 `windows-selfhosted.yml` runs fmt, clippy, library tests, and a service smoke test on a Windows x86_64 machine. `docs.yml` checks documentation links.
 
@@ -489,9 +490,13 @@ Dependabot proposes new stable versions, or do it by hand:
 Releases are automated via GitHub Actions:
 
 1. Publish a GitHub pre-release with a `vX.Y.Z` tag. Pushing a tag alone does not start a build
-2. `release.yml` builds, signs, and uploads the binaries, then promotes the pre-release to a full release
+2. `release.yml` builds, signs, and uploads the binaries in separate jobs, attests their provenance, then promotes the pre-release to a full release
 3. After it succeeds, `debian_build.yml` attaches the Debian packages to the release and `update_homebrew_formula.yml` updates the Homebrew tap
 4. Run the "Upload to Launchpad PPA" workflow by hand; see the [PPA guide](debian/README_PPA.md)
+
+To test a change to the release pipeline, dispatch `release.yml` from the branch with an empty `release_tag`. Everything is built and signed, and nothing is published. The Debian and Homebrew workflows still start afterwards; the first finds no tag and stops, the second finds the formula already current.
+
+To rebuild an existing release, dispatch it with that release's tag. Signing and publishing wait for every build leg, so if one runner is unavailable, cancel the run and dispatch the tag with `targets` set to the families that can be built (for example `linux,macos`), then dispatch the rest later. The release is promoted once every archive is present. A run that uses a `release.yml` from v0.31.3 or earlier, such as a re-run of an old release, records no tag for `debian_build.yml`, which then fails; dispatch that workflow with the tag instead.
 
 ### Platform Builds
 

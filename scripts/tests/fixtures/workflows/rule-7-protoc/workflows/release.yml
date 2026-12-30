@@ -1,0 +1,10 @@
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/setup-protoc
+        with:
+          platform: linux-x86_64

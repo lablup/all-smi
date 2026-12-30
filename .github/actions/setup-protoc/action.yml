@@ -2,18 +2,23 @@ name: "Setup protoc (cache + install)"
 description: "Cache and install protoc, then add bin to PATH"
 inputs:
   version:
-    description: "protoc version (e.g., 31.1 or 32.0-rc-2)"
+    description: "protoc version (e.g., 31.1 or 32.0-rc-2); needs a checksum in the install step"
     required: false
     default: "31.1"
   platform:
     description: "protobuf release archive suffix (e.g., linux-x86_64, linux-aarch_64, osx-aarch_64)"
     required: true
+  cache:
+    description: "'false' downloads protoc instead of restoring it from the Actions cache. Release builds use this, because other workflows can write the cache."
+    required: false
+    default: "true"
 
 runs:
   using: "composite"
   steps:
     - name: Restore protoc cache
       id: cache-protoc
+      if: inputs.cache == 'true'
       uses: actions/cache@v6
       with:
         path: ~/.local/protoc-${{ inputs.version }}
@@ -22,14 +27,40 @@ runs:
     - name: Install protoc (if cache miss)
       if: steps.cache-protoc.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PLATFORM: ${{ inputs.platform }}
       run: |
-        set -euxo pipefail
-        PB_REL="https://github.com/protocolbuffers/protobuf/releases"
-        curl -fsSL --retry 3 --retry-delay 5 "$PB_REL/download/v${{ inputs.version }}/protoc-${{ inputs.version }}-${{ inputs.platform }}.zip" -o protoc.zip
-        mkdir -p "$HOME/.local/protoc-${{ inputs.version }}"
-        unzip -o protoc.zip -d "$HOME/.local/protoc-${{ inputs.version }}"
-        rm -f protoc.zip
+        set -euo pipefail
+
+        # SHA-256 of the release archives. protobuf publishes no checksum
+        # files; these were cross-checked against the protoc binaries the same
+        # project publishes to Maven Central.
+        case "$VERSION-$PLATFORM" in
+          31.1-linux-x86_64)   SHA256=96553041f1a91ea0efee963cb16f462f5985b4d65365f3907414c360044d8065 ;;
+          31.1-linux-aarch_64) SHA256=6c554de11cea04c56ebf8e45b54434019b1cd85223d4bbd25c282425e306ecc2 ;;
+          31.1-osx-aarch_64)   SHA256=4aeea0a34b0992847b03a8489a8dbedf3746de01109b74cc2ce9b6888a901ed9 ;;
+          *)
+            echo "::error::no checksum recorded for protoc $VERSION on $PLATFORM; add one to setup-protoc/action.yml"
+            exit 1
+            ;;
+        esac
+
+        ARCHIVE="$RUNNER_TEMP/protoc.zip"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$ARCHIVE" \
+          "https://github.com/protocolbuffers/protobuf/releases/download/v$VERSION/protoc-$VERSION-$PLATFORM.zip"
+        # Not every macOS version has sha256sum.
+        if command -v sha256sum >/dev/null; then
+          echo "$SHA256  $ARCHIVE" | sha256sum -c -
+        else
+          echo "$SHA256  $ARCHIVE" | shasum -a 256 -c -
+        fi
+        mkdir -p "$HOME/.local/protoc-$VERSION"
+        unzip -qo "$ARCHIVE" -d "$HOME/.local/protoc-$VERSION"
+        rm -f "$ARCHIVE"
 
     - name: Add protoc to PATH
       shell: bash
-      run: echo "$HOME/.local/protoc-${{ inputs.version }}/bin" >> "$GITHUB_PATH"
+      env:
+        VERSION: ${{ inputs.version }}
+      run: echo "$HOME/.local/protoc-$VERSION/bin" >> "$GITHUB_PATH"

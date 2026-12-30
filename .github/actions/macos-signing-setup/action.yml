@@ -6,7 +6,10 @@ description: >-
 
   Mirrored from lablup/bssh, which adopted this procedure after an "Apple
   Distribution" certificate shipped in its releases and was later revoked.
-  Keep the two in sync when either changes.
+  Keep the two in sync when either changes. This copy has diverged in two
+  places that bssh should adopt: the p12 password reaches openssl through the
+  environment instead of its arguments, and the rcodesign archive is checked
+  against a recorded SHA-256 before it is unpacked.
 
 inputs:
   certificate:
@@ -117,10 +120,13 @@ runs:
         echo "Using $OPENSSL_BIN ($("$OPENSSL_BIN" version))"
 
         echo "=== Extracting certificate to PEM ==="
+        # The password is named, not passed: arguments are visible to every
+        # process on the machine.
+        #
         # stderr is deliberately kept. openssl writes diagnostics here, not key
         # material, and without them a failure surfaces only as "exit code 1".
         if ! "$OPENSSL_BIN" pkcs12 -in "$RUNNER_TEMP/original.p12" \
-          -passin "pass:$APPLE_CERTIFICATE_PASSWORD" \
+          -passin env:APPLE_CERTIFICATE_PASSWORD \
           -legacy -nodes -out "$RUNNER_TEMP/signing.pem"; then
           echo "::error::openssl could not extract the signing certificate from the p12"
           rm -f "$RUNNER_TEMP/original.p12" "$RUNNER_TEMP/signing.pem"
@@ -193,13 +199,21 @@ runs:
         # errSecInternalComponent, while the same certificate signed cleanly
         # on a GitHub-hosted runner: codesign depends on host keychain and
         # SecurityAgent state that a headless runner does not reliably have.
+        # The checksums below belong to this version; change them together. They
+        # are the values the upstream release publishes next to each archive.
         RCODESIGN_VERSION="0.29.0"
         RCODESIGN_DIR="$HOME/.rcodesign"
         RCODESIGN_BIN="$RCODESIGN_DIR/rcodesign"
 
         case "$(uname -m)" in
-          arm64|aarch64) RCODESIGN_ARCH="aarch64" ;;
-          x86_64)        RCODESIGN_ARCH="x86_64" ;;
+          arm64|aarch64)
+            RCODESIGN_ARCH="aarch64"
+            RCODESIGN_SHA256="d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a"
+            ;;
+          x86_64)
+            RCODESIGN_ARCH="x86_64"
+            RCODESIGN_SHA256="14ef11bedd51a8d95eafd767939ae96d5900e5a61511bef75bb21db6e7c74140"
+            ;;
           *)
             echo "::error::no rcodesign release build for $(uname -m)"
             exit 1
@@ -219,9 +233,14 @@ runs:
           echo "rcodesign $RCODESIGN_VERSION already installed"
         else
           echo "Installing rcodesign $RCODESIGN_VERSION for $RCODESIGN_ARCH..."
+          # This binary is handed the private key, so it is verified before
+          # anything is unpacked.
+          RCODESIGN_ARCHIVE="$RUNNER_TEMP/rcodesign.tar.gz"
+          curl -fsSL -o "$RCODESIGN_ARCHIVE" "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}/apple-codesign-${RCODESIGN_VERSION}-${RCODESIGN_ARCH}-apple-darwin.tar.gz"
+          echo "$RCODESIGN_SHA256  $RCODESIGN_ARCHIVE" | shasum -a 256 -c -
           mkdir -p "$RCODESIGN_DIR"
-          curl -fsSL "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}/apple-codesign-${RCODESIGN_VERSION}-${RCODESIGN_ARCH}-apple-darwin.tar.gz" \
-            | tar xz -C "$RCODESIGN_DIR" --strip-components=1
+          tar xzf "$RCODESIGN_ARCHIVE" -C "$RCODESIGN_DIR" --strip-components=1
+          rm -f "$RCODESIGN_ARCHIVE"
           echo "Installed: $("$RCODESIGN_BIN" --version)"
         fi
 
