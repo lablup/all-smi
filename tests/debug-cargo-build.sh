@@ -20,7 +20,7 @@ docker run -it --rm \
     -v "$PROJECT_ROOT":/all-smi \
     -v "$CARGO_CACHE_DIR":/usr/local/cargo/registry \
     -w /all-smi \
-    rust:1.97 \
+    rust:1.101 \
     /bin/bash -c "
         echo '=== Container Info ==='
         echo 'Memory limits:'
