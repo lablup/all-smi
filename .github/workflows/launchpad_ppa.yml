@@ -29,14 +29,14 @@ jobs:
       matrix:
         include:
           - distro: jammy
-            vendor_rust: "1.99.1"
-            toolchain_source: "Requires Rust 1.99+ from ~lablup/+archive/ubuntu/rustc-release"
+            vendor_rust: "1.101.0"
+            toolchain_source: "Requires Rust 1.101+ from ~lablup/+archive/ubuntu/rustc-release"
           - distro: noble
-            vendor_rust: "1.99.1"
-            toolchain_source: "Requires Rust 1.99+ from ~lablup/+archive/ubuntu/rustc-release"
+            vendor_rust: "1.101.0"
+            toolchain_source: "Requires Rust 1.101+ from ~lablup/+archive/ubuntu/rustc-release"
           - distro: resolute
-            vendor_rust: "1.99.1"
-            toolchain_source: "Requires a Rust 1.99+ toolchain"
+            vendor_rust: "1.101.0"
+            toolchain_source: "Requires Rust 1.101+ from ~lablup/+archive/ubuntu/rustc-release"
 
     steps:
     - name: Checkout code

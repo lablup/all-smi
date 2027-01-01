@@ -21,7 +21,7 @@ This guide provides comprehensive information for developers and contributors wo
 ### Prerequisites
 
 #### Required Tools
-- **Rust**: 1.97 or later (the minimum is declared in `Cargo.toml`), installed via [rustup](https://rustup.rs/), which downloads the exact version in `rust-toolchain.toml` on the first `cargo` command. To use another installed version, set `RUSTUP_TOOLCHAIN` (for example `RUSTUP_TOOLCHAIN=1.97.1`)
+- **Rust**: 1.101 or later (the minimum is declared in `Cargo.toml`), installed via [rustup](https://rustup.rs/), which downloads the exact version in `rust-toolchain.toml` on the first `cargo` command. To use another installed version, set `RUSTUP_TOOLCHAIN` (for example `RUSTUP_TOOLCHAIN=1.101.0`)
 - **Cargo**: Comes with Rust installation
 - **Git**: For version control
 - **protoc**: Protocol buffer compiler (only required for Linux builds, which compile the Google TPU gRPC client)
@@ -446,14 +446,14 @@ make docker-test-container-api
 make docker-test-container-view
 ```
 
-> **Note:** These targets run all-smi inside a stock `rust:1.97` container with the source bind-mounted, to exercise its container-awareness code paths. The project does not build or publish a container image of its own. See [Installation](README.md#installation) for the supported ways to install all-smi.
+> **Note:** These targets run all-smi inside a stock `rust:1.101` container with the source bind-mounted, to exercise its container-awareness code paths. The project does not build or publish a container image of its own. See [Installation](README.md#installation) for the supported ways to install all-smi.
 
 ### Docker Development Tips
 
 1. **Cache Management**: The Makefile creates `.cargo-cache` for faster rebuilds
 2. **Resource Limits**: Containers are limited to 2-4GB RAM and 1.5-2.5 CPUs
 3. **Volume Mounts**: Source code is mounted for live development
-4. **Base Image**: Uses `rust:1.97`; `rustup` in the container then installs the version in `rust-toolchain.toml` for builds of the mounted source
+4. **Base Image**: Uses `rust:1.101`; `rustup` in the container then installs the version in `rust-toolchain.toml` for builds of the mounted source
 
 ## CI/CD Process
 

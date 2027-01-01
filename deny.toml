@@ -13,7 +13,6 @@ yanked = "deny"
 # Remove an entry when the upstream change named in its reason is released.
 # cargo-deny warns about an entry that no longer matches anything.
 ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "zbus is reached only through cgroups-rs, whose `systemd` and `manager` modules use it. all-smi imports only `cgroups_rs::fs` (src/device/container_info.rs), which opens no D-Bus connection. Remove when a cgroups-rs release depends on zbus >= 6.9.0 or makes it optional; 0.5.1 is the latest." },
     { id = "RUSTSEC-2026-0186", reason = "memmap2 is reached only through luwen-kmd, which maps device memory and calls none of the affected advise_range and flush_range functions. Remove when a luwen-kmd release depends on memmap2 >= 0.9.11; 0.10.0 is the latest." },
 ]
 
