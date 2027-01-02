@@ -1,4 +1,4 @@
-.TH ALL-SMI 1 "December 27, 2026" "all-smi 0.31.3" "User Commands"
+.TH ALL-SMI 1 "January 2, 2027" "all-smi 0.32.0-rc.1" "User Commands"
 .SH NAME
 all-smi \- Command-line utility for monitoring GPU hardware
 .SH SYNOPSIS
@@ -984,7 +984,7 @@ whose registered binary path is not the running executable, unless
 value (\fBREG_MULTI_SZ\fR) under
 \fIHKLM\\SYSTEM\\CurrentControlSet\\Services\\all\-smi\fR.
 .TP
-.I %PROGRAMDATA%\\all-smi\\logs\\all-smi.<date>.log
+.I %PROGRAMDATA%\eall-smi\elogs\eall-smi.<date>.log
 Rolling log written by the Windows service, because stdout is void under the
 Service Control Manager. Daily rotation, last 14 files retained, \fBinfo\fR
 level unless \fBRUST_LOG\fR says otherwise.

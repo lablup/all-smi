@@ -1,3 +1,15 @@
+all-smi (0.32.0~rc.1-0) jammy; urgency=medium
+
+  * Added optional bearer token authentication for TCP clients (#596).
+  * Limited default process exports to processes using accelerators (#585).
+  * Stopped reporting stale metrics when collection stalled (#592).
+  * Fixed timeouts when vendor tools produced large responses (#584).
+  * Reduced memory use during recording playback (#598).
+  * Restricted system service installation to trusted paths by default (#595).
+  * Raised the minimum Rust version to 1.101 (#603).
+
+ -- Jeongkyu Shin <inureyes@gmail.com>  Sat, 02 Jan 2027 19:31:00 +0900
+
 all-smi (0.31.3-0) jammy; urgency=medium
 
   * Added the Home and End keys to the TUI (#559).

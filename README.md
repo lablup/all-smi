@@ -120,6 +120,8 @@ Configuration is optional. To keep an exporter running across reboots, follow th
 
 ## Recent Updates
 
+- **v0.32.0-rc.1 (2027/01/02):** Added optional API authentication, restricted default process exports to processes using accelerators, and stopped serving stale metrics when collection stalled.
+
 - **v0.31.3 (2026/12/27):** Added the Home and End keys to the TUI, stopped the process list from scrolling past the last row while a filter is on, and corrected the metrics reference and man page.
 - **v0.31.2 (2026/12/24):** Kept saving energy totals after the WAL file was briefly unavailable, let the API server exit while an `/events` client is connected, and updated all dependencies, including security fixes in `russh`.
 - **v0.31.1 (2026/12/24):** Updated `serde_json` for three security advisories and replaced yanked dependencies.

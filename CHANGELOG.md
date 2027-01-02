@@ -2,7 +2,7 @@
 
 [Home](README.md) · [Release downloads](https://github.com/lablup/all-smi/releases)
 
-## Unreleased
+## v0.32.0-rc.1 (2027/01/02)
 
 - **Breaking:** `all-smi api --processes` now exports only processes that use an accelerator. On NVIDIA, Jetson, and Tenstorrent hosts and on Windows hosts with AMD or Intel GPUs it used to export every process on the host. Set `--process-scope all`, `[api] process_scope = "all"`, or `ALL_SMI_API_PROCESS_SCOPE=all` to restore that. all-smi cannot attribute processes to Tenstorrent devices, so a Tenstorrent host needs `all` to export any (#566).
 - Added `--process-command full|argv0|omit` (`process_command`, `ALL_SMI_API_PROCESS_COMMAND`) to limit the command lines in `/metrics`, `/snapshot`, and `/events`. An unknown value for this or for the scope stops all-smi with an error (#566).
@@ -134,6 +134,19 @@
 - The AMD reader reads only GPU processes instead of all of them, and their full command line is now shown instead of the process name in brackets. `all-smi api --processes` exports it as well; `--process-command argv0` or `omit` limits it (#577).
 - `/snapshot` and `/events` serialize their bodies outside the async workers, at most four at a time, and `/snapshot` no longer copies the body for each request. The bodies of a frame are freed when the next one is published, and frames hold at most 4 KiB of each command line, of which 256 bytes are exported, so the count in the truncation marker covers at most those 4 KiB (#577).
 - Library: `FrameBus::body_for` is async and returns `BodyError`, `AppState` has a new `heavy_version` field, `ReplayFrame` has a private field, and `process_list::ProcessTable` and `refresh_rows_for_pids` are new (#577).
+- Corrected the Windows service instructions to reset permissions on the energy WAL directory before granting access (#599).
+- Pinned the Rust toolchain used by CI and release builds (#583).
+- Added automated checks for dependency advisories and untrusted sources (#583).
+- Separated compilation, signing and release uploads into jobs with distinct permissions (#586).
+- Required successful build attestations before promoting a release (#586).
+- Added a CycloneDX dependency list to the release workflow (#586).
+- Changed Debian packaging to use the tag recorded by the triggering release run (#586).
+- Restricted Homebrew updates to a GitHub App token scoped to the tap repository (#602).
+- Raised the minimum Rust version for source builds and the AMD plugin to 1.101 (#603).
+- Updated the Launchpad build toolchain to Rust 1.101 (#600, #603).
+- Updated `zbus` and `zvariant` to address security advisories (#603).
+
+[Full changelog](https://github.com/lablup/all-smi/compare/v0.31.3...v0.32.0-rc.1)
 
 ## v0.31.3 (2026/12/27)
 
